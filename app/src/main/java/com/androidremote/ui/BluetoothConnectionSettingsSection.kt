@@ -1,15 +1,9 @@
 package com.androidremote.ui
 
-import android.Manifest
-import android.bluetooth.BluetoothAdapter
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.os.Build
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -175,7 +169,9 @@ private fun TransportOptionRow(
  */
 @Composable
 fun BluetoothConnectionSettingsSection(
-    viewModel: ConnectionViewModel
+    viewModel: ConnectionViewModel,
+    onRequestBluetoothPermissions: ((Boolean) -> Unit) -> Unit = { it(false) },
+    onRequestBluetoothDiscoverable: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val diag by viewModel.bluetoothDiagnostics.collectAsState()
@@ -188,32 +184,6 @@ fun BluetoothConnectionSettingsSection(
         (connectionState as ConnectionState.Connected).channel == ConnectionChannel.BLUETOOTH
     val isBtConnecting = connectionState is ConnectionState.Connecting &&
         (connectionState as ConnectionState.Connecting).channel == ConnectionChannel.BLUETOOTH
-
-    val btPermissions = remember {
-        buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                add(Manifest.permission.BLUETOOTH_CONNECT)
-                add(Manifest.permission.BLUETOOTH_ADVERTISE)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }.toTypedArray()
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            results[Manifest.permission.BLUETOOTH_CONNECT] == true
-        } else {
-            true
-        }
-        viewModel.refreshBluetoothDiagnostics()
-        if (granted) {
-            viewModel.prepareBluetoothHidProfile()
-        }
-    }
 
     // 1. Perfil Bluetooth guardado e independiente del perfil Wi-Fi
     Card(
@@ -246,10 +216,11 @@ fun BluetoothConnectionSettingsSection(
             ) {
                 OutlinedButton(
                     onClick = {
-                        if (btPermissions.isNotEmpty()) {
-                            permissionLauncher.launch(btPermissions)
-                        } else {
-                            viewModel.prepareBluetoothHidProfile()
+                        onRequestBluetoothPermissions { granted ->
+                            viewModel.refreshBluetoothDiagnostics()
+                            if (granted) {
+                                viewModel.prepareBluetoothHidProfile()
+                            }
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -258,15 +229,7 @@ fun BluetoothConnectionSettingsSection(
                     Text(stringResource(R.string.bt_btn_permissions_init), fontSize = 12.sp)
                 }
                 OutlinedButton(
-                    onClick = {
-                        try {
-                            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
-                                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120)
-                            }
-                            context.startActivity(intent)
-                        } catch (_: Exception) {
-                        }
-                    },
+                    onClick = onRequestBluetoothDiscoverable,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -478,8 +441,13 @@ fun BluetoothConnectionSettingsSection(
     if (!isBtConnected && !isBtConnecting) {
         Button(
             onClick = {
-                if (btPermissions.isNotEmpty() && diag.runtimePermissions.status != HidCapabilityStatus.OK) {
-                    permissionLauncher.launch(btPermissions)
+                if (diag.runtimePermissions.status != HidCapabilityStatus.OK) {
+                    onRequestBluetoothPermissions { granted ->
+                        viewModel.refreshBluetoothDiagnostics()
+                        if (granted) {
+                            viewModel.connectBluetoothHid()
+                        }
+                    }
                 } else {
                     viewModel.connectBluetoothHid()
                 }

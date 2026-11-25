@@ -1,12 +1,15 @@
 package com.androidremote
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -144,9 +147,22 @@ private enum class SettingsSection(
 
 class MainActivity : ComponentActivity() {
 
+    private var onBluetoothPermissionsResult: ((Boolean) -> Unit)? = null
+
     // Android 13+: necesario para mostrar la notificación persistente de conexión.
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    // Android 12+: lanzador seguro alojado directamente en ComponentActivity (nunca depende de localizedContext).
+    private val bluetoothPermissionsLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                results[Manifest.permission.BLUETOOTH_CONNECT] == true
+            } else {
+                true
+            }
+            onBluetoothPermissionsResult?.invoke(granted)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -173,7 +189,8 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(
                 LocalConfiguration provides localizedConfig,
-                LocalContext provides localizedContext
+                LocalContext provides localizedContext,
+                LocalActivityResultRegistryOwner provides this@MainActivity
             ) {
                 AndroidRemoteTheme(
                     appearanceMode = appearanceMode,
@@ -183,10 +200,50 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        AndroidRemoteRootScreen(viewModel = viewModel)
+                        AndroidRemoteRootScreen(
+                            viewModel = viewModel,
+                            onRequestBluetoothPermissions = { onResult ->
+                                requestBluetoothPermissionsSafely(onResult)
+                            },
+                            onRequestBluetoothDiscoverable = {
+                                requestBluetoothDiscoverableSafely()
+                            }
+                        )
                     }
                 }
             }
+        }
+    }
+
+    private fun requestBluetoothPermissionsSafely(onResult: (Boolean) -> Unit) {
+        val perms = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+                add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (perms.isEmpty()) {
+            onResult(true)
+            return
+        }
+        onBluetoothPermissionsResult = onResult
+        try {
+            bluetoothPermissionsLauncher.launch(perms.toTypedArray())
+        } catch (_: Exception) {
+            onResult(false)
+        }
+    }
+
+    private fun requestBluetoothDiscoverableSafely() {
+        try {
+            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+                putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
         }
     }
 
@@ -202,7 +259,9 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AndroidRemoteRootScreen(
-    viewModel: ConnectionViewModel = viewModel()
+    viewModel: ConnectionViewModel = viewModel(),
+    onRequestBluetoothPermissions: ((Boolean) -> Unit) -> Unit = { it(false) },
+    onRequestBluetoothDiscoverable: () -> Unit = {}
 ) {
     val connectionState by viewModel.connectionState.collectAsState()
     val selectedChannel by viewModel.selectedChannel.collectAsState()
@@ -309,6 +368,8 @@ private fun AndroidRemoteRootScreen(
                 selectedSection = activeSettingsSection,
                 onSelectSection = { viewModel.updateLastSettingsTab(it.tabId) },
                 onBackToWorkspace = { activeScreen = AppScreen.WORKSPACE },
+                onRequestBluetoothPermissions = onRequestBluetoothPermissions,
+                onRequestBluetoothDiscoverable = onRequestBluetoothDiscoverable,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -323,6 +384,8 @@ private fun DedicatedSettingsScreen(
     selectedSection: SettingsSection,
     onSelectSection: (SettingsSection) -> Unit,
     onBackToWorkspace: () -> Unit,
+    onRequestBluetoothPermissions: ((Boolean) -> Unit) -> Unit = { it(false) },
+    onRequestBluetoothDiscoverable: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val sections = SettingsSection.entries
@@ -482,6 +545,8 @@ private fun DedicatedSettingsScreen(
                     SettingsSection.CONNECTION -> {
                         WifiConnectionScreen(
                             viewModel = viewModel,
+                            onRequestBluetoothPermissions = onRequestBluetoothPermissions,
+                            onRequestBluetoothDiscoverable = onRequestBluetoothDiscoverable,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -780,6 +845,8 @@ private fun SwappableKeyboardTrackpadLayout(
 @Composable
 private fun WifiConnectionScreen(
     viewModel: ConnectionViewModel,
+    onRequestBluetoothPermissions: ((Boolean) -> Unit) -> Unit = { it(false) },
+    onRequestBluetoothDiscoverable: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val selectedChannel by viewModel.selectedChannel.collectAsState()
@@ -846,7 +913,11 @@ private fun WifiConnectionScreen(
         )
 
         if (selectedChannel == ConnectionChannel.BLUETOOTH) {
-            BluetoothConnectionSettingsSection(viewModel = viewModel)
+            BluetoothConnectionSettingsSection(
+                viewModel = viewModel,
+                onRequestBluetoothPermissions = onRequestBluetoothPermissions,
+                onRequestBluetoothDiscoverable = onRequestBluetoothDiscoverable
+            )
             BackgroundExecutionCard()
         } else {
         // Sección de descubrimiento automático en la red local ("BUSCAR PC")

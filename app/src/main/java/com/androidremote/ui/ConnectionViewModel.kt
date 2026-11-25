@@ -140,129 +140,6 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
     private var isServiceBound = false
-
-    init {
-        // Refleja en la UI el estado real del transporte que vive en el servicio.
-        // Si la Activity se recrea, el nuevo ViewModel se enlaza al mismo servicio y recupera el estado.
-        viewModelScope.launch {
-            transportRef.collectLatest { transport ->
-                if (transport == null) {
-                    val last = _connectionState.value
-                    if (last is ConnectionState.Connected || last is ConnectionState.Connecting) {
-                        _connectionState.value = ConnectionState.Disconnected
-                    }
-                    _pingState.value = PingState.Idle
-                    _remoteInputStatus.value = RemoteInputStatus.NORMAL
-                    scrollResidualWheelUnits = 0f
-                    arrowScrollResidualWheelUnits = 0f
-                    clearAllPendingReleaseStates()
-                    _mouseHoldState.value = MouseHoldState()
-                } else {
-                    coroutineScope {
-                        launch {
-                            transport.remoteInputStatus.collect { status ->
-                                _remoteInputStatus.value = if (_connectionState.value is ConnectionState.Connected) {
-                                    status
-                                } else {
-                                    RemoteInputStatus.NORMAL
-                                }
-                            }
-                        }
-                        launch {
-                            var wasConnectedInObserver = false
-                            transport.connectionState.collect { state ->
-                                _connectionState.value = state
-                                // Sin conexión no puede haber botones retenidos: el receptor los suelta.
-                                if (state !is ConnectionState.Connected) {
-                                    val droppedFromConnected = wasConnectedInObserver
-                                    wasConnectedInObserver = false
-                                    cancelActiveInertia()
-                                    _remoteInputStatus.value = RemoteInputStatus.NORMAL
-                                    scrollResidualWheelUnits = 0f
-                                    arrowScrollResidualWheelUnits = 0f
-                                    clearAllPendingReleaseStates()
-                                    _mouseHoldState.value = MouseHoldState()
-                                    if (state is ConnectionState.Error) {
-                                        when {
-                                            state.isServerBusy -> {
-                                                _autoConnectStatus.value = AutoConnectStatus.ServerBusy
-                                                if (autoConnectJob?.isActive != true) {
-                                                    startReconnectSupervisorIfEligible(
-                                                        transport = transport,
-                                                        initialFailure = ReconnectFailureKind.SERVER_BUSY
-                                                    )
-                                                }
-                                            }
-                                            state.isCertificateMismatch || state.isIdentityMismatch -> {
-                                                cancelPendingAutoConnect()
-                                                _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
-                                            }
-                                            state.isAuthRequired -> {
-                                                cancelPendingAutoConnect()
-                                                // Si había un registro pendiente de confirmación (corte tras PAIR_COMMIT) y Windows no guardó, limpiarlo.
-                                                val pendingRid = _savedComputerProfile.value?.receiverId?.trim().orEmpty()
-                                                if (pendingRid.isNotEmpty() && trustStore.getTrustedReceiver(pendingRid)?.isPendingCommit == true) {
-                                                    trustStore.removeTrustedReceiver(pendingRid)
-                                                    _trustedReceivers.value = trustStore.getAllTrustedReceivers()
-                                                }
-                                                _autoConnectStatus.value = AutoConnectStatus.PairingRequired
-                                                val host = lastAttemptedHost
-                                                val port = lastAttemptedPort
-                                                if (!lastAttemptWasAutoConnect && !host.isNullOrBlank() && port in 1..65535 && _pairingDialogState.value == null) {
-                                                    openPairingDialog(host, port, lastAttemptedName ?: host)
-                                                }
-                                            }
-                                            state.isRetrying -> {
-                                                _autoConnectStatus.value = AutoConnectStatus.Reconnecting
-                                            }
-                                            else -> {
-                                                if (droppedFromConnected || (autoConnectJob?.isActive != true && !lastAttemptWasAutoConnect)) {
-                                                    startReconnectSupervisorIfEligible(
-                                                        transport = transport,
-                                                        initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else if (state is ConnectionState.Disconnected && droppedFromConnected) {
-                                        startReconnectSupervisorIfEligible(
-                                            transport = transport,
-                                            initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
-                                        )
-                                    }
-                                } else {
-                                    wasConnectedInObserver = true
-                                    onHandshakeConnected(state)
-                                }
-                            }
-                        }
-                        launch { transport.pingState.collect { _pingState.value = it } }
-                        launch {
-                            transport.lastDisconnectWasManual.collect { wasManual ->
-                                if (wasManual) {
-                                    onManualDisconnectObserved()
-                                }
-                            }
-                        }
-                        launch {
-                            triggerLaunchAutoConnectIfNeeded(transport)
-                        }
-                        launch {
-                            bluetoothTransportRef.collectLatest { bt ->
-                                bt?.diagnostics?.collect { _bluetoothDiagnostics.value = it }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        isServiceBound = appContext.bindService(
-            Intent(appContext, RemoteConnectionService::class.java),
-            serviceConnection,
-            Context.BIND_AUTO_CREATE
-        )
-        registerNetworkCallback()
-    }
     private val lanDiscovery = LanPcDiscovery(application.applicationContext, viewModelScope)
 
     private val initialPointerConfig = loadPointerConfigFromPrefs()
@@ -377,12 +254,139 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val pingState: StateFlow<PingState> = _pingState.asStateFlow()
     val discoveryState: StateFlow<PcDiscoveryState> = lanDiscovery.discoveryState
 
-    private fun loadSelectedChannelFromPrefs(): ConnectionChannel {
-        val raw = prefs.getString(KEY_SELECTED_CHANNEL, ConnectionChannel.WIFI.name)
-        return when (raw?.trim()?.uppercase()) {
-            ConnectionChannel.BLUETOOTH.name -> ConnectionChannel.BLUETOOTH
-            else -> ConnectionChannel.WIFI
+    // Inicializado AL FINAL tras declarar todas las propiedades para evitar cualquier NullPointerException
+    // por orden de inicialización de propiedades en Kotlin (Fase D.3.4.1).
+    init {
+        viewModelScope.launch {
+            transportRef.collectLatest { transport ->
+                if (transport == null) {
+                    val last = _connectionState.value
+                    if (last is ConnectionState.Connected || last is ConnectionState.Connecting) {
+                        _connectionState.value = ConnectionState.Disconnected
+                    }
+                    _pingState.value = PingState.Idle
+                    _remoteInputStatus.value = RemoteInputStatus.NORMAL
+                    scrollResidualWheelUnits = 0f
+                    arrowScrollResidualWheelUnits = 0f
+                    clearAllPendingReleaseStates()
+                    _mouseHoldState.value = MouseHoldState()
+                } else {
+                    coroutineScope {
+                        launch {
+                            transport.remoteInputStatus.collect { status ->
+                                _remoteInputStatus.value = if (_connectionState.value is ConnectionState.Connected) {
+                                    status
+                                } else {
+                                    RemoteInputStatus.NORMAL
+                                }
+                            }
+                        }
+                        launch {
+                            var wasConnectedInObserver = false
+                            transport.connectionState.collect { state ->
+                                _connectionState.value = state
+                                if (state !is ConnectionState.Connected) {
+                                    val droppedFromConnected = wasConnectedInObserver
+                                    wasConnectedInObserver = false
+                                    cancelActiveInertia()
+                                    _remoteInputStatus.value = RemoteInputStatus.NORMAL
+                                    scrollResidualWheelUnits = 0f
+                                    arrowScrollResidualWheelUnits = 0f
+                                    clearAllPendingReleaseStates()
+                                    _mouseHoldState.value = MouseHoldState()
+                                    if (state is ConnectionState.Error) {
+                                        when {
+                                            state.isServerBusy -> {
+                                                _autoConnectStatus.value = AutoConnectStatus.ServerBusy
+                                                if (autoConnectJob?.isActive != true) {
+                                                    startReconnectSupervisorIfEligible(
+                                                        transport = transport,
+                                                        initialFailure = ReconnectFailureKind.SERVER_BUSY
+                                                    )
+                                                }
+                                            }
+                                            state.isCertificateMismatch || state.isIdentityMismatch -> {
+                                                cancelPendingAutoConnect()
+                                                _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+                                            }
+                                            state.isAuthRequired -> {
+                                                cancelPendingAutoConnect()
+                                                val pendingRid = _savedComputerProfile.value?.receiverId?.trim().orEmpty()
+                                                if (pendingRid.isNotEmpty() && trustStore.getTrustedReceiver(pendingRid)?.isPendingCommit == true) {
+                                                    trustStore.removeTrustedReceiver(pendingRid)
+                                                    _trustedReceivers.value = trustStore.getAllTrustedReceivers()
+                                                }
+                                                _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+                                                val host = lastAttemptedHost
+                                                val port = lastAttemptedPort
+                                                if (!lastAttemptWasAutoConnect && !host.isNullOrBlank() && port in 1..65535 && _pairingDialogState.value == null) {
+                                                    openPairingDialog(host, port, lastAttemptedName ?: host)
+                                                }
+                                            }
+                                            state.isRetrying -> {
+                                                _autoConnectStatus.value = AutoConnectStatus.Reconnecting
+                                            }
+                                            else -> {
+                                                if (droppedFromConnected || (autoConnectJob?.isActive != true && !lastAttemptWasAutoConnect)) {
+                                                    startReconnectSupervisorIfEligible(
+                                                        transport = transport,
+                                                        initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else if (state is ConnectionState.Disconnected && droppedFromConnected) {
+                                        startReconnectSupervisorIfEligible(
+                                            transport = transport,
+                                            initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
+                                        )
+                                    }
+                                } else {
+                                    wasConnectedInObserver = true
+                                    onHandshakeConnected(state)
+                                }
+                            }
+                        }
+                        launch { transport.pingState.collect { _pingState.value = it } }
+                        launch {
+                            transport.lastDisconnectWasManual.collect { wasManual ->
+                                if (wasManual) {
+                                    onManualDisconnectObserved()
+                                }
+                            }
+                        }
+                        launch {
+                            triggerLaunchAutoConnectIfNeeded(transport)
+                        }
+                        launch {
+                            bluetoothTransportRef.collectLatest { bt ->
+                                bt?.diagnostics?.collect { _bluetoothDiagnostics.value = it }
+                            }
+                        }
+                    }
+                }
+            }
         }
+        isServiceBound = try {
+            appContext.bindService(
+                Intent(appContext, RemoteConnectionService::class.java),
+                serviceConnection,
+                Context.BIND_AUTO_CREATE
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Error enlazando RemoteConnectionService al iniciar", e)
+            false
+        }
+        registerNetworkCallback()
+    }
+
+    private fun loadSelectedChannelFromPrefs(): ConnectionChannel {
+        val raw = try {
+            prefs.getString(KEY_SELECTED_CHANNEL, ConnectionChannel.WIFI.name)
+        } catch (_: Exception) {
+            null
+        }
+        return parsePersistedChannel(raw)
     }
 
     /**
@@ -1207,7 +1211,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         if (_selectedChannel.value == ConnectionChannel.BLUETOOTH) {
-            val btProfile = btTrustStore.getAuthorizedProfile() ?: return
+            val bt = bluetoothTransportRef.value
+            if (bt == null || !bt.isReadyForStartupAutoConnect()) {
+                // Separate preferred transport from readiness: never crash or silently switch to Wi-Fi
+                bt?.refreshDiagnostics()
+                return
+            }
             if (!AutoConnectSessionGate.hasAttemptedLaunchAutoConnect.compareAndSet(false, true)) {
                 return
             }
@@ -2479,6 +2488,11 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val TAG = "ConnectionViewModel"
         private const val PREFS_NAME = "android_remote_connection_prefs"
         private const val KEY_SELECTED_CHANNEL = "connection_selected_channel"
+
+        fun parsePersistedChannel(raw: String?): ConnectionChannel = when (raw?.trim()?.uppercase()) {
+            ConnectionChannel.BLUETOOTH.name -> ConnectionChannel.BLUETOOTH
+            else -> ConnectionChannel.WIFI
+        }
         private const val KEY_IP = "wifi_ip"
         private const val KEY_PORT = "wifi_port"
         private const val KEY_AUTO_RECONNECT = "wifi_auto_reconnect"

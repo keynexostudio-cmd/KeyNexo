@@ -53,11 +53,22 @@ class BluetoothHidTransport(
     private val _diagnostics = MutableStateFlow(BluetoothHidDiagnosticsState())
     val diagnostics: StateFlow<BluetoothHidDiagnosticsState> = _diagnostics.asStateFlow()
 
+    private val jobLock = Any()
     private var proxyWaitJob: Job? = null
     private var flushLoopJob: Job? = null
+    @Volatile
     private var isProxyConnected: Boolean = false
+    @Volatile
     private var isAppRegistered: Boolean = false
+    @Volatile
     private var pendingAutoConnectAddress: String? = null
+
+    fun isReadyForStartupAutoConnect(): Boolean =
+        gateway.getSdkInt() >= 28 &&
+            gateway.isAdapterPresent() &&
+            gateway.isBluetoothEnabled() &&
+            gateway.hasRequiredRuntimePermissions() &&
+            trustRepo.getAuthorizedProfile() != null
 
     fun refreshDiagnostics() {
         val sdk = gateway.getSdkInt()
@@ -565,15 +576,17 @@ class BluetoothHidTransport(
     }
 
     private fun startFlushLoop() {
-        flushLoopJob?.cancel()
-        flushLoopJob = scope.launch {
-            while (isActive) {
-                delay(moveFlushIntervalMs)
-                val host = _diagnostics.value.connectedHostAddress
-                if (host != null && _connectionState.value is ConnectionState.Connected) {
-                    val packets = inputState.flushPendingMovementAndScroll()
-                    if (packets.isNotEmpty()) {
-                        submitPackets(host, packets)
+        synchronized(jobLock) {
+            flushLoopJob?.cancel()
+            flushLoopJob = scope.launch {
+                while (isActive) {
+                    delay(moveFlushIntervalMs)
+                    val host = _diagnostics.value.connectedHostAddress
+                    if (host != null && _connectionState.value is ConnectionState.Connected) {
+                        val packets = inputState.flushPendingMovementAndScroll()
+                        if (packets.isNotEmpty()) {
+                            submitPackets(host, packets)
+                        }
                     }
                 }
             }
@@ -581,8 +594,10 @@ class BluetoothHidTransport(
     }
 
     private fun stopFlushLoop() {
-        flushLoopJob?.cancel()
-        flushLoopJob = null
+        synchronized(jobLock) {
+            flushLoopJob?.cancel()
+            flushLoopJob = null
+        }
     }
 
     private fun submitPackets(host: String, packets: List<HidReportPacket>) {

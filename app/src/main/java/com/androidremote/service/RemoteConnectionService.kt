@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.androidremote.MainActivity
 import com.androidremote.R
 import com.androidremote.data.security.DeviceKeystoreManager
@@ -121,7 +122,10 @@ class RemoteConnectionService : Service() {
             ACTION_CONNECT -> handleConnectWifi(intent)
             ACTION_CONNECT_BLUETOOTH -> handleConnectBluetooth(intent)
             ACTION_PREPARE_BLUETOOTH -> handlePrepareBluetooth()
-            ACTION_DISCONNECT -> router.disconnect(isUserInitiated = true)
+            ACTION_DISCONNECT -> {
+                isPreparingBluetooth = false
+                router.disconnect(isUserInitiated = true)
+            }
             ACTION_REFRESH_LOCALE -> {
                 createNotificationChannel()
                 if (isForeground) {
@@ -133,17 +137,22 @@ class RemoteConnectionService : Service() {
         return START_NOT_STICKY
     }
 
+    private var isPreparingBluetooth = false
+
     private fun handlePrepareBluetooth() {
         router.switchChannelSafely(ConnectionChannel.BLUETOOTH)
         val locCtx = AppLocaleHelper.localizedContext(this)
+        isPreparingBluetooth = true
         if (!promoteToForeground(buildNotification(locCtx.getString(R.string.bt_notif_preparing)))) {
+            isPreparingBluetooth = false
+            bluetoothTransport.refreshDiagnostics()
             stopSelf()
             return
         }
         releaseWifiLock()
         bluetoothTransport.initializeProfileWithRetries()
         if (observeJob?.isActive != true) {
-            startObserving(ignoreInitial = null)
+            startObserving(ignoreInitial = router.connectionState.value)
         }
     }
 
@@ -153,7 +162,10 @@ class RemoteConnectionService : Service() {
         val locCtx = AppLocaleHelper.localizedContext(this)
 
         router.switchChannelSafely(ConnectionChannel.BLUETOOTH)
+        isPreparingBluetooth = true
         if (!promoteToForeground(buildNotification(locCtx.getString(R.string.notif_connecting, labelFor(address))))) {
+            isPreparingBluetooth = false
+            bluetoothTransport.refreshDiagnostics()
             stopSelf()
             return
         }
@@ -175,6 +187,7 @@ class RemoteConnectionService : Service() {
         val target = "$host:$port"
         val locCtx = AppLocaleHelper.localizedContext(this)
 
+        isPreparingBluetooth = false
         router.switchChannelSafely(ConnectionChannel.WIFI)
 
         if (!promoteToForeground(buildNotification(locCtx.getString(R.string.notif_connecting, labelFor(target))))) {
@@ -251,8 +264,9 @@ class RemoteConnectionService : Service() {
                 }
             }
             is ConnectionState.Disconnected -> {
-                // Keep foreground alive during Bluetooth HID profile registration if user explicitly prepared it
-                if (!isBt || !bluetoothTransport.diagnostics.value.isAppRegistered) {
+                // Keep foreground alive while Bluetooth HID is actively preparing or registered
+                val btKeepAlive = isBt && (isPreparingBluetooth || bluetoothTransport.diagnostics.value.isAppRegistered)
+                if (!btKeepAlive) {
                     shutdown()
                 } else {
                     updateNotificationFor(state)
@@ -296,6 +310,7 @@ class RemoteConnectionService : Service() {
     }
 
     private fun shutdown() {
+        isPreparingBluetooth = false
         observeJob?.cancel()
         releaseWifiLock()
         if (isForeground) {
@@ -358,8 +373,18 @@ class RemoteConnectionService : Service() {
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
-        registerReceiver(bluetoothSystemReceiver, filter)
-        btReceiverRegistered = true
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                bluetoothSystemReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            btReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo registrar el receptor de eventos Bluetooth", e)
+            btReceiverRegistered = false
+        }
     }
 
     private fun unregisterBluetoothReceiver() {

@@ -1,0 +1,342 @@
+<resources>
+    <string name="app_name">Android Remote</string>
+
+    <!-- Settings header & tabs -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_back_cd">Back to workspace</string>
+    <string name="tab_connection">Connection</string>
+    <string name="tab_mouse">Mouse</string>
+    <string name="tab_keyboard">Keyboard</string>
+    <string name="tab_appearance">Theme</string>
+
+    <!-- Connection status badges & banners -->
+    <string name="status_connected">Connected</string>
+    <string name="status_connecting">Connecting</string>
+    <string name="status_error">Error</string>
+    <string name="status_disconnected">Disconnected</string>
+    <string name="banner_disconnected">Not connected to PC. Tap here to open Connection.</string>
+
+    <!-- Connection screen -->
+    <string name="conn_status_disconnected_title">DISCONNECTED</string>
+    <string name="conn_status_disconnected_detail">Use \'SEARCH PC\' or enter the IP address manually.</string>
+    <string name="conn_status_connecting_title">CONNECTING… (Attempt %1$d)</string>
+    <string name="conn_status_connecting_detail">Target: %1$s</string>
+    <string name="conn_status_connected_title">CONNECTED</string>
+    <string name="conn_status_connected_detail">PC: %1$s (%2$s)</string>
+    <string name="conn_status_error_retrying_title">ERROR (RECONNECTING)</string>
+    <string name="conn_status_error_title">CONNECTION ERROR</string>
+
+    <string name="conn_modality_title">Connection Mode</string>
+    <string name="conn_modality_active">Active: %1$s (Bluetooth, USB Root HID, and USB Receiver planned for upcoming stages).</string>
+    <string name="channel_wifi">Wi-Fi</string>
+    <string name="channel_bluetooth">Bluetooth</string>
+    <string name="channel_usb_root_hid">Direct USB (Root HID)</string>
+    <string name="channel_usb_windows_receiver">USB (Windows Receiver)</string>
+
+    <string name="conn_discovery_title">Automatic Network Discovery</string>
+    <string name="conn_discovery_searching_btn">SEARCHING FOR PC…</string>
+    <string name="conn_discovery_search_again_btn">SEARCH PC AGAIN</string>
+    <string name="conn_discovery_search_btn">SEARCH PC</string>
+    <string name="conn_discovery_idle_desc">Tap \'SEARCH PC\' to automatically find your Windows PC on the Wi-Fi network.</string>
+    <string name="conn_discovery_searching_desc">Scanning local Wi-Fi network via UDP…</string>
+    <string name="conn_discovery_results_title">PCs found (%1$d) — Tap one to connect:</string>
+    <string name="conn_discovery_empty_title">No active PC found</string>
+    <string name="conn_discovery_empty_desc">Make sure the receiver is running on Windows, both devices are on the same Wi-Fi network, and tap \'SEARCH PC AGAIN\'.</string>
+    <string name="conn_discovery_pc_meta">IP: %1$s  •  Port: %2$d</string>
+    <string name="conn_discovery_action_switch">SWITCH</string>
+    <string name="conn_discovery_action_connect">CONNECT</string>
+
+    <string name="conn_manual_title">Manual Connection (IP &amp; Port)</string>
+    <string name="conn_manual_ip_label">PC IP Address</string>
+    <string name="conn_manual_ip_placeholder">e.g. 192.168.1.50</string>
+    <string name="conn_manual_port_label">TCP Port</string>
+    <string name="conn_manual_auto_reconnect_title">Auto-reconnect</string>
+    <string name="conn_manual_auto_reconnect_desc">Retries automatically if Wi-Fi drops</string>
+    <string name="conn_btn_connect_wifi">CONNECT VIA WI-FI</string>
+    <string name="conn_btn_disconnect">DISCONNECT</string>
+    <string name="conn_btn_cancel">CANCEL CONNECTION</string>
+
+    <!-- Automatic connection & saved computer (Phase A.2) -->
+    <string name="conn_auto_section_title">Automatic connection</string>
+    <string name="conn_auto_remember_title">Remember last computer</string>
+    <string name="conn_auto_remember_desc">Save the details of the last connected computer.</string>
+    <string name="conn_auto_launch_title">Automatically connect on launch</string>
+    <string name="conn_auto_launch_desc">Attempt to connect to the last computer when AndroidRemote opens.</string>
+    <string name="conn_saved_pc_title">Last computer</string>
+    <string name="conn_saved_pc_empty">No saved computer.</string>
+    <string name="conn_saved_pc_meta">IP: %1$s  •  Port: %2$d  •  %3$s</string>
+    <string name="conn_saved_pc_forget_btn">Forget saved computer</string>
+    <string name="conn_saved_pc_forget_dialog_title">Forget saved computer?</string>
+    <string name="conn_saved_pc_forget_dialog_msg">Saved details for %1$s will be removed. Any active connection will remain open.</string>
+    <string name="conn_saved_pc_forget_confirm">Forget</string>
+    <string name="conn_saved_pc_forget_cancel">Cancel</string>
+    <string name="conn_auto_status_connecting">Connecting to the last computer...</string>
+    <string name="conn_auto_status_searching">Searching for the saved computer...</string>
+    <string name="conn_auto_status_unavailable">Computer unavailable.</string>
+    <string name="conn_auto_status_connected">Connected to %1$s.</string>
+    <string name="conn_status_busy_title">PC BUSY</string>
+    <string name="conn_status_server_busy">Another device is already connected to this PC.</string>
+
+    <!-- Secure Pairing & Trust Management (Phase C.2) -->
+    <string name="pair_dialog_title">Pair Computer</string>
+    <string name="pair_dialog_subtitle">Enter the 3-digit code shown on %1$s</string>
+    <string name="pair_status_verifying">Verifying 3-digit code…</string>
+    <string name="pair_status_waiting_windows">Waiting for authorization on Windows…</string>
+    <string name="pair_btn_cancel">Cancel</string>
+    <string name="pair_err_invalid_code">Incorrect code (%1$d attempts remaining).</string>
+    <string name="pair_err_exhausted">Attempt limit reached. Generate a new code on Windows.</string>
+    <string name="pair_err_expired">The pairing code expired. Generate a new code on Windows.</string>
+    <string name="pair_err_not_enabled">Pairing is not active on Windows. Click \'Pair new device\' on your PC.</string>
+    <string name="pair_err_rejected">Authorization was rejected on Windows.</string>
+    <string name="pair_err_channel_mismatch">Security verification failed. Connection aborted.</string>
+    <string name="conn_status_pairing_required_title">PAIRING REQUIRED</string>
+    <string name="conn_status_pairing_required_detail">Tap the computer to enter the 3-digit pairing code.</string>
+    <string name="conn_status_cert_mismatch_title">SECURITY WARNING</string>
+    <string name="conn_status_cert_mismatch_detail">The computer\'s security identity changed unexpectedly. Connection blocked.</string>
+    <string name="conn_remove_trust_btn">Remove trusted computer</string>
+    <string name="conn_remove_trust_dialog_title">Remove trusted computer?</string>
+    <string name="conn_remove_trust_dialog_msg">Cryptographic trust for %1$s will be removed. You will need to enter a 3-digit pairing code next time.</string>
+    <string name="conn_remove_trust_confirm">Remove</string>
+
+    <string name="conn_ping_title">Connection Test</string>
+    <string name="conn_ping_idle">Tap the button to test communication (PING / PONG).</string>
+    <string name="conn_ping_sending">Sending PING to PC…</string>
+    <string name="conn_ping_pong">PONG received in %1$d ms (Time: %2$s | Total: %3$d)</string>
+    <string name="conn_ping_failed">PING failed: %1$s</string>
+    <string name="conn_ping_btn">SEND PING (TEST)</string>
+
+    <string name="bg_exec_title">Background Connection</string>
+    <string name="bg_exec_unrestricted">Battery: unrestricted for Android Remote.</string>
+    <string name="bg_exec_restricted">Battery: optimized. To prevent HyperOS from closing the connection, disable battery restrictions.</string>
+    <string name="bg_exec_btn_remove_restriction">REMOVE BATTERY RESTRICTION</string>
+    <string name="bg_exec_btn_app_settings">APP SETTINGS (AUTOSTART / BATTERY)</string>
+
+    <string name="err_invalid_ip">Enter a valid IP address.</string>
+    <string name="err_invalid_port">Port must be between 1 and 65535.</string>
+    <string name="err_start_service">Could not start connection service: %1$s</string>
+    <string name="err_unknown">unknown error</string>
+    <string name="err_no_active_connection">No active connection to PC.</string>
+
+    <!-- Foreground notification -->
+    <string name="notif_channel_name">PC Connection</string>
+    <string name="notif_channel_desc">Android Remote connection status with your Windows PC.</string>
+    <string name="notif_connecting">Connecting to %1$s…</string>
+    <string name="notif_connecting_attempt">Connecting to %1$s… (attempt %2$d)</string>
+    <string name="notif_connected">Connected to %1$s</string>
+    <string name="notif_reconnecting">Connection lost. Reconnecting automatically…</string>
+    <string name="notif_disconnected">Disconnected</string>
+    <string name="notif_action_disconnect">Disconnect</string>
+
+    <!-- Workspace: Trackpad -->
+    <string name="trackpad_title_default">TRACKPAD</string>
+    <string name="trackpad_title_left_locked">LEFT HELD</string>
+    <string name="trackpad_title_middle_locked">MMB HELD</string>
+    <string name="trackpad_title_right_locked">RIGHT HELD</string>
+    <string name="trackpad_subtitle_left_locked">Slide to drag. Tap trackpad or LEFT to release.</string>
+    <string name="trackpad_subtitle_middle_locked">Slide to orbit. Tap trackpad or MIDDLE to release.</string>
+    <string name="trackpad_subtitle_right_locked">Right button held. Tap trackpad or RIGHT to release.</string>
+    <string name="trackpad_subtitle_connected">Slide a finger to move the cursor on Windows</string>
+    <string name="trackpad_subtitle_disconnected">Connect your PC in \'Connection\' to move the cursor</string>
+    <string name="cd_status_connected">Connected to PC</string>
+    <string name="cd_status_connecting">Connecting to PC</string>
+    <string name="cd_status_reconnecting">Reconnecting to PC</string>
+    <string name="cd_status_disconnected">Disconnected from PC</string>
+
+    <!-- Workspace: Mouse buttons -->
+    <string name="mouse_left">LEFT</string>
+    <string name="mouse_left_locked">LEFT LOCKED</string>
+    <string name="mouse_right">RIGHT</string>
+    <string name="mouse_right_locked">RIGHT LOCKED</string>
+    <string name="cd_mouse_left">Left mouse button</string>
+    <string name="cd_mouse_left_locked">Left mouse button locked</string>
+    <string name="cd_mouse_middle">Middle mouse button</string>
+    <string name="cd_mouse_middle_locked">Middle mouse button locked</string>
+    <string name="cd_mouse_right">Right mouse button</string>
+    <string name="cd_mouse_right_locked">Right mouse button locked</string>
+
+    <!-- Workspace: Toolbar -->
+    <string name="cd_toolbar_settings">Settings</string>
+    <string name="cd_toolbar_copy">Copy</string>
+    <string name="cd_toolbar_cut">Cut</string>
+    <string name="cd_toolbar_paste">Paste</string>
+    <string name="cd_toolbar_switch_window">Switch Window or Task View</string>
+    <string name="cd_toolbar_swap_restore">Restore keyboard on top and trackpad on bottom</string>
+    <string name="cd_toolbar_swap_toggle">Swap keyboard and trackpad position</string>
+    <string name="cd_toolbar_mode_numeric">Switch to numeric keyboard</string>
+    <string name="cd_toolbar_mode_alpha">Return to alphabetic keyboard</string>
+
+    <!-- Workspace: Keyboard labels & accessibility -->
+    <string name="key_delete">Del</string>
+    <string name="key_space">Space</string>
+    <string name="key_shift_numpad">Shift</string>
+    <string name="key_shift_lock_short">LOCK</string>
+    <string name="key_print_screen">Prt\nScn</string>
+    <string name="key_scroll_lock">Scr\nLock</string>
+    <string name="key_pause">Pause</string>
+    <string name="key_num_lock">Num\nLock</string>
+    <string name="key_insert">Ins</string>
+    <string name="key_home">Home</string>
+    <string name="key_page_up">Pg\nUp</string>
+    <string name="key_end">End</string>
+    <string name="key_page_down">Pg\nDn</string>
+    <string name="key_menu">Menu</string>
+    <string name="cd_shift_off">Uppercase off</string>
+    <string name="cd_shift_one_shot">Temporary uppercase active</string>
+    <string name="cd_shift_locked">Caps Lock active</string>
+    <string name="cd_dead_accent_none">Acute accent (short tap) or diaeresis (hold)</string>
+    <string name="cd_dead_accent_acute">Acute accent active</string>
+    <string name="cd_dead_accent_diaeresis">Diaeresis active</string>
+    <string name="cd_backspace_repeat">Backspace (hold to delete continuously)</string>
+
+    <!-- Settings: Mouse & Trackpad -->
+    <string name="mouse_group_movement">Pointer Movement</string>
+    <string name="mouse_sensitivity_label">Sensitivity</string>
+    <string name="mouse_sensitivity_desc">Base cursor speed.</string>
+    <string name="mouse_acceleration_label">Acceleration</string>
+    <string name="mouse_acceleration_desc">Faster cursor movement when sliding quickly.</string>
+    <string name="mouse_smoothing_label">Smoothing</string>
+    <string name="mouse_smoothing_desc">Reduces jitter and sudden movements.</string>
+    <string name="mouse_hold_duration_label">Button Hold Duration</string>
+    <string name="mouse_hold_duration_desc">Time to hold a mouse button before locking it (0.5 to 3.0 s).</string>
+    <string name="mouse_drag_release_label">Drag Release Method</string>
+    <string name="mouse_drag_release_desc">Applies to LEFT and RIGHT buttons (from the button or trackpad).</string>
+    <string name="mouse_drag_single_tap">Single Tap</string>
+    <string name="mouse_drag_double_tap">Double Tap</string>
+    <string name="mouse_double_tap_interval_label">Double-Tap Interval to Release</string>
+    <string name="mouse_double_tap_interval_desc">Maximum time between two taps on the trackpad or button to release drag (300 to 1200 ms).</string>
+
+    <string name="mouse_group_scroll">Scroll</string>
+    <string name="mouse_scroll_speed_label">SCROLL SPEED</string>
+    <string name="mouse_scroll_speed_desc" formatted="false">Vertical scroll speed on the right strip (10% to 100%).</string>
+
+    <string name="mouse_group_clicks">Clicks</string>
+    <string name="mouse_tap_to_click_label">Tap to Click</string>
+    <string name="mouse_tap_to_click_desc">A quick tap on the trackpad performs a left click; two taps double-click.</string>
+    <string name="mouse_tap_releases_label">Trackpad Tap Releases Buttons</string>
+    <string name="mouse_tap_releases_desc">Applies to locked left, right, and middle buttons.</string>
+
+    <string name="mouse_group_inertia">Inertia</string>
+    <string name="mouse_inertia_enabled">Inertia: ENABLED</string>
+    <string name="mouse_inertia_disabled">Inertia: DISABLED</string>
+    <string name="mouse_inertia_desc">The cursor keeps gliding briefly after lifting your finger.</string>
+    <string name="mouse_inertia_intensity_label">Impulse Strength</string>
+    <string name="mouse_inertia_intensity_desc">Strength of the glide impulse (independent of sensitivity).</string>
+    <string name="mouse_inertia_duration_label">Duration</string>
+    <string name="mouse_inertia_duration_desc">Maximum glide time after release.</string>
+    <string name="mouse_inertia_decel_label">Deceleration</string>
+    <string name="mouse_inertia_decel_desc">Higher value slows the cursor down sooner.</string>
+    <string name="mouse_btn_reset">RESET TO DEFAULTS</string>
+
+    <!-- Settings: Keyboard -->
+    <string name="kb_group_keyboard">Keyboard</string>
+    <string name="kb_special_pos_label">Special Keys Position</string>
+    <string name="kb_special_pos_desc">Places Ctrl, Alt, Win, Esc, Tab, Del, and Fn above or below the main keys without resizing the keyboard or trackpad.</string>
+    <string name="pos_top">Top</string>
+    <string name="pos_bottom">Bottom</string>
+
+    <string name="kb_toolbar_pos_label">Toolbar Position</string>
+    <string name="toolbar_pos_center">Center</string>
+    <string name="toolbar_pos_center_desc">Current position between mouse controls and keyboard.</string>
+    <string name="toolbar_pos_bottom">Bottom</string>
+    <string name="toolbar_pos_bottom_desc">Below the keyboard or mouse buttons.</string>
+
+    <string name="kb_size_label">Keyboard Size</string>
+    <string name="kb_size_desc">Adjusts key height; the trackpad adapts automatically to the remaining space.</string>
+    <string name="kb_size_normal">Normal</string>
+    <string name="kb_size_large">Large</string>
+    <string name="kb_size_extra_large">Extra Large</string>
+
+    <string name="kb_active_layout_title">Spanish Keyboard Active</string>
+    <string name="kb_active_layout_desc">Includes ñ, Shift with double-tap Caps Lock, ´ / ¨ dead key, 123/ABC numeric mode, and Windows/Blender shortcuts.</string>
+
+    <string name="kb_group_backspace">Backspace Repeat</string>
+    <string name="kb_backspace_auto_label">Auto-Repeat</string>
+    <string name="kb_backspace_auto_desc">Hold Backspace (⌫) to delete multiple characters without lifting your finger.</string>
+    <string name="kb_backspace_delay_label">Delay Before Repeat</string>
+    <string name="kb_backspace_delay_desc">Hold time before continuous deletion starts (250 to 800 ms).</string>
+    <string name="kb_backspace_speed_label">Repeat Speed</string>
+    <string name="kb_backspace_speed_desc">Interval between deletions (50 to 250 ms). Shorter interval = faster deletion.</string>
+
+    <string name="kb_group_haptics">Vibration on Press</string>
+    <string name="kb_haptics_toggle_label">Vibration on Press</string>
+    <string name="kb_haptics_toggle_desc">Brief tactile confirmation when pressing keys or mouse buttons.</string>
+    <string name="kb_haptics_engine_label">Haptic Engine</string>
+    <string name="haptic_engine_effect">Current (VibrationEffect)</string>
+    <string name="haptic_engine_native">Android Native (HapticFeedback)</string>
+
+    <string name="kb_haptics_trigger_label">Vibration Timing</string>
+    <string name="haptic_trigger_press">On Press</string>
+    <string name="haptic_trigger_press_desc">Vibrate immediately when touching a key.</string>
+    <string name="haptic_trigger_release">On Release</string>
+    <string name="haptic_trigger_release_desc">Vibrate when lifting your finger.</string>
+
+    <string name="kb_haptics_intensity_label">Intensity</string>
+    <string name="kb_haptics_native_note">The native engine uses system-managed intensity; Soft / Medium / Strong applies to VibrationEffect.</string>
+    <string name="haptic_intensity_soft">Soft</string>
+    <string name="haptic_intensity_medium">Medium</string>
+    <string name="haptic_intensity_strong">Strong</string>
+
+    <string name="kb_haptics_scope_label">Scope</string>
+    <string name="haptic_scope_kb_only">Keyboard Only</string>
+    <string name="haptic_scope_kb_and_mouse">Keyboard and Mouse Buttons</string>
+
+    <string name="kb_diag_temp_label">Temporary Diagnostics (C5.2-C7 / C5.2-C12)</string>
+    <string name="kb_diag_temp_desc">TEST OUTSIDE / TEST INSIDE compare outside vs inside AnimatedContent. DOWN vs UP shows TEST DOWN and TEST UP inside the keyboard. None send commands.</string>
+    <string name="diag_mode_off">Off</string>
+    <string name="diag_mode_outside">TEST OUTSIDE</string>
+    <string name="diag_mode_inside">TEST INSIDE</string>
+    <string name="diag_mode_down_up">DOWN vs UP</string>
+    <string name="kb_diag_predefined_label">Predefined Effects Test (C5.2-C9)</string>
+    <string name="kb_diag_predefined_desc">Triggers one system-optimized predefined effect (createPredefined) independently of the selected engine.</string>
+
+    <!-- Settings: Theme & Language -->
+    <string name="theme_group_language">App Language</string>
+    <string name="theme_language_desc">Applies immediately without disconnecting from Windows.</string>
+    <string name="lang_automatic">Automatic</string>
+    <string name="lang_spanish">Español</string>
+    <string name="lang_english">English</string>
+
+    <string name="theme_group_preview">Preview</string>
+    <string name="theme_btn_cancel">CANCEL</string>
+    <string name="theme_btn_apply">APPLY</string>
+    <string name="theme_btn_applied">APPLIED ✓</string>
+    <string name="theme_preview_locked">LOCKED 🔒</string>
+
+    <string name="theme_group_appearance">Appearance</string>
+    <string name="theme_appearance_desc">Choose a background tone or follow the system theme.</string>
+    <string name="appearance_dark">Dark</string>
+    <string name="appearance_light">Light</string>
+    <string name="appearance_soft_gray">Soft Gray</string>
+    <string name="appearance_cream">Cream / Beige</string>
+    <string name="appearance_automatic">Automatic</string>
+
+    <string name="theme_group_accent">Accent Color</string>
+    <string name="theme_accent_desc">Customize controls, sliders, and indicators in any appearance.</string>
+    <string name="accent_green">Green</string>
+    <string name="accent_blue">Blue</string>
+    <string name="accent_purple">Purple</string>
+    <string name="accent_orange">Orange</string>
+    <string name="theme_selected_badge">✓ Selected</string>
+
+    <string name="cd_delete_repeat">Delete key with press-and-hold auto-repeat</string>
+    <string name="cd_nav_back">Navigate back</string>
+    <string name="cd_nav_forward">Navigate forward</string>
+    <string name="cd_scroll_up">Scroll up, hold to repeat</string>
+    <string name="cd_scroll_down">Scroll down, hold to repeat</string>
+
+    <string name="input_status_normal">Normal control</string>
+    <string name="input_status_restricted">Input restricted by Windows</string>
+    <string name="input_status_elevated">Elevated control active</string>
+    <string name="input_status_recovering">Recovering control</string>
+
+    <string name="mouse_group_drag_activation">Persistent drag activation</string>
+    <string name="mouse_drag_mode_double_tap_label">Double-tap and hold</string>
+    <string name="mouse_drag_mode_double_tap_desc">Original gesture: double-tap and hold to drag. Ordinary clicks wait for the configured gesture protection interval.</string>
+    <string name="mouse_drag_mode_single_hold_label">Single-touch hold</string>
+    <string name="mouse_drag_mode_single_hold_desc">Low-latency mode: ordinary clicks have zero intentional waiting time after lifting your finger. Hold one finger still to start persistent drag.</string>
+    <string name="mouse_double_tap_protection_label">Gesture protection interval</string>
+    <string name="mouse_double_tap_protection_desc">Classification window for double-tap drag (150–600 ms). Shorter values speed up single clicks; longer values aid hand mobility.</string>
+    <string name="mouse_single_hold_activation_label">Activation time</string>
+    <string name="mouse_single_hold_activation_desc">Time to hold one finger still on the trackpad before locking left-button drag (250–1500 ms). Moving the finger cancels hold activation.</string>
+    <string name="mouse_drag_timing_restore">Restore 380 ms</string>
+</resources>

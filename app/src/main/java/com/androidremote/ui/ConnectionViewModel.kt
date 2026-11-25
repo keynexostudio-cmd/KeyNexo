@@ -1,0 +1,2080 @@
+package com.androidremote.ui
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.IBinder
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.androidremote.R
+import com.androidremote.data.security.DeviceKeystoreManager
+import com.androidremote.data.security.PairingCryptoClient
+import com.androidremote.data.security.PairingResult
+import com.androidremote.data.security.TrustedReceiverRecord
+import com.androidremote.data.security.TrustedReceiverStore
+import com.androidremote.data.transport.ConnectionChannel
+import com.androidremote.data.transport.ConnectionState
+import com.androidremote.data.transport.DiscoveredPc
+import com.androidremote.data.transport.LanPcDiscovery
+import com.androidremote.data.transport.PcDiscoveryState
+import com.androidremote.data.transport.PingState
+import com.androidremote.data.transport.RemoteInputStatus
+import com.androidremote.data.transport.RemoteTransport
+import com.androidremote.domain.input.PointerMovementProcessor
+import com.androidremote.domain.input.TrackpadTapGestureController
+import com.androidremote.domain.model.AppAccentTheme
+import com.androidremote.domain.model.AppAppearanceMode
+import com.androidremote.domain.model.AppLanguage
+import com.androidremote.domain.model.AutoConnectSettings
+import com.androidremote.domain.model.AutoConnectStatus
+import com.androidremote.domain.model.BackspaceRepeatConfig
+import com.androidremote.domain.model.DragReleaseMethod
+import com.androidremote.domain.model.PersistentDragActivationMode
+import com.androidremote.domain.model.HapticDiagTestMode
+import com.androidremote.domain.model.HapticEngine
+import com.androidremote.domain.model.HapticFeedbackConfig
+import com.androidremote.domain.model.HapticIntensity
+import com.androidremote.domain.model.KeyboardModifierMask
+import com.androidremote.domain.model.HapticScope
+import com.androidremote.domain.model.KeyboardHapticTriggerMode
+import com.androidremote.domain.model.KeyboardMode
+import com.androidremote.domain.model.KeyboardSize
+import com.androidremote.domain.model.MouseButton
+import com.androidremote.domain.model.MouseButtonAction
+import com.androidremote.domain.model.MouseHoldState
+import com.androidremote.service.RemoteConnectionService
+import com.androidremote.domain.model.PointerInertiaConfig
+import com.androidremote.domain.model.PointerMovementConfig
+import com.androidremote.domain.model.ProductivityAction
+import com.androidremote.domain.model.SavedComputerProfile
+import com.androidremote.domain.model.SettingsTabId
+import com.androidremote.domain.model.SpecialKeysPosition
+import com.androidremote.domain.model.ToolbarPosition
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+class ConnectionViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    // --- Puente hacia el servicio en primer plano (propietario real de la conexión TCP) ---
+    private val appContext: Application = application
+    private val transportRef = MutableStateFlow<RemoteTransport?>(null)
+    private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
+    private val _pingState = MutableStateFlow<PingState>(PingState.Idle)
+    private val _remoteInputStatus = MutableStateFlow(RemoteInputStatus.NORMAL)
+    val remoteInputStatus: StateFlow<RemoteInputStatus> = _remoteInputStatus.asStateFlow()
+
+    // Estado de botones retenidos (LMB, MMB, RMB). Se reinicia siempre que se pierde la conexión.
+    private val _mouseHoldState = MutableStateFlow(MouseHoldState())
+    val mouseHoldState: StateFlow<MouseHoldState> = _mouseHoldState.asStateFlow()
+    private var lastButtonToggleMs = 0L
+    private var lastProductivityActionMs = 0L
+    private var lastWorkspaceSwapMs = 0L
+
+    // Marcas de tiempo (elapsedRealtime) independientes del primer toque de liberación
+    // para LEFT y RIGHT en modo Double Tap; 0L significa que no hay primer toque pendiente.
+    private var pendingLeftReleaseFirstTapMs = 0L
+    private var pendingRightReleaseFirstTapMs = 0L
+
+    // Acumulador decimal de unidades de rueda (WHEEL_DELTA) para scroll continuo y suave.
+    private var scrollResidualWheelUnits = 0f
+    private var arrowScrollResidualWheelUnits = 0f
+    private var lastNavigationActionTimeMs = 0L
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as? RemoteConnectionService.LocalBinder
+            transportRef.value = binder?.transport
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            transportRef.value = null
+        }
+    }
+    private var isServiceBound = false
+
+    init {
+        // Refleja en la UI el estado real del transporte que vive en el servicio.
+        // Si la Activity se recrea, el nuevo ViewModel se enlaza al mismo servicio y recupera el estado.
+        viewModelScope.launch {
+            transportRef.collectLatest { transport ->
+                if (transport == null) {
+                    val last = _connectionState.value
+                    if (last is ConnectionState.Connected || last is ConnectionState.Connecting) {
+                        _connectionState.value = ConnectionState.Disconnected
+                    }
+                    _pingState.value = PingState.Idle
+                    _remoteInputStatus.value = RemoteInputStatus.NORMAL
+                    scrollResidualWheelUnits = 0f
+                    arrowScrollResidualWheelUnits = 0f
+                    clearAllPendingReleaseStates()
+                    _mouseHoldState.value = MouseHoldState()
+                } else {
+                    coroutineScope {
+                        launch {
+                            transport.remoteInputStatus.collect { status ->
+                                _remoteInputStatus.value = if (_connectionState.value is ConnectionState.Connected) {
+                                    status
+                                } else {
+                                    RemoteInputStatus.NORMAL
+                                }
+                            }
+                        }
+                        launch {
+                            transport.connectionState.collect { state ->
+                                _connectionState.value = state
+                                // Sin conexión no puede haber botones retenidos: el receptor los suelta.
+                                if (state !is ConnectionState.Connected) {
+                                    _remoteInputStatus.value = RemoteInputStatus.NORMAL
+                                    scrollResidualWheelUnits = 0f
+                                    arrowScrollResidualWheelUnits = 0f
+                                    clearAllPendingReleaseStates()
+                                    _mouseHoldState.value = MouseHoldState()
+                                    if (state is ConnectionState.Error) {
+                                        when {
+                                            state.isServerBusy -> _autoConnectStatus.value = AutoConnectStatus.ServerBusy
+                                            state.isCertificateMismatch -> _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+                                            state.isAuthRequired -> {
+                                                // Si había un registro pendiente de confirmación (corte tras PAIR_COMMIT) y Windows no guardó, limpiarlo.
+                                                val pendingRid = _savedComputerProfile.value?.receiverId?.trim().orEmpty()
+                                                if (pendingRid.isNotEmpty() && trustStore.getTrustedReceiver(pendingRid)?.isPendingCommit == true) {
+                                                    trustStore.removeTrustedReceiver(pendingRid)
+                                                    _trustedReceivers.value = trustStore.getAllTrustedReceivers()
+                                                }
+                                                _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+                                                val host = lastAttemptedHost
+                                                val port = lastAttemptedPort
+                                                if (!lastAttemptWasAutoConnect && !host.isNullOrBlank() && port in 1..65535 && _pairingDialogState.value == null) {
+                                                    openPairingDialog(host, port, lastAttemptedName ?: host)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    onHandshakeConnected(state)
+                                }
+                            }
+                        }
+                        launch { transport.pingState.collect { _pingState.value = it } }
+                        launch {
+                            transport.lastDisconnectWasManual.collect { wasManual ->
+                                if (wasManual) {
+                                    onManualDisconnectObserved()
+                                }
+                            }
+                        }
+                        launch {
+                            triggerLaunchAutoConnectIfNeeded(transport)
+                        }
+                    }
+                }
+            }
+        }
+        isServiceBound = appContext.bindService(
+            Intent(appContext, RemoteConnectionService::class.java),
+            serviceConnection,
+            Context.BIND_AUTO_CREATE
+        )
+    }
+    private val lanDiscovery = LanPcDiscovery(application.applicationContext, viewModelScope)
+
+    private val initialPointerConfig = loadPointerConfigFromPrefs()
+    private val pointerProcessor = PointerMovementProcessor(initialPointerConfig)
+
+    private val _pointerConfig = MutableStateFlow(initialPointerConfig)
+    val pointerConfig: StateFlow<PointerMovementConfig> = _pointerConfig.asStateFlow()
+
+    private val _accentTheme = MutableStateFlow(loadAccentThemeFromPrefs())
+    val accentTheme: StateFlow<AppAccentTheme> = _accentTheme.asStateFlow()
+
+    private val _appearanceMode = MutableStateFlow(loadAppearanceModeFromPrefs())
+    val appearanceMode: StateFlow<AppAppearanceMode> = _appearanceMode.asStateFlow()
+
+    private val _appLanguage = MutableStateFlow(loadAppLanguageFromPrefs())
+    val appLanguage: StateFlow<AppLanguage> = _appLanguage.asStateFlow()
+
+    private val _keyboardMode = MutableStateFlow(KeyboardMode.ALPHANUMERIC)
+    val keyboardMode: StateFlow<KeyboardMode> = _keyboardMode.asStateFlow()
+
+    private val _isWorkspaceSwapped = MutableStateFlow(loadWorkspaceSwappedFromPrefs())
+    val isWorkspaceSwapped: StateFlow<Boolean> = _isWorkspaceSwapped.asStateFlow()
+
+    private val _specialKeysPosition = MutableStateFlow(loadSpecialKeysPositionFromPrefs())
+    val specialKeysPosition: StateFlow<SpecialKeysPosition> = _specialKeysPosition.asStateFlow()
+
+    private val _toolbarPosition = MutableStateFlow(loadToolbarPositionFromPrefs())
+    val toolbarPosition: StateFlow<ToolbarPosition> = _toolbarPosition.asStateFlow()
+
+    private val _keyboardSize = MutableStateFlow(loadKeyboardSizeFromPrefs())
+    val keyboardSize: StateFlow<KeyboardSize> = _keyboardSize.asStateFlow()
+
+    private val _lastSettingsTab = MutableStateFlow(loadLastSettingsTabFromPrefs())
+    val lastSettingsTab: StateFlow<SettingsTabId> = _lastSettingsTab.asStateFlow()
+
+    private val settingsScrollPositions: MutableMap<SettingsTabId, Int> = mutableMapOf(
+        SettingsTabId.CONNECTION to prefs.getInt(KEY_SCROLL_CONNECTION, 0).coerceAtLeast(0),
+        SettingsTabId.MOUSE to prefs.getInt(KEY_SCROLL_MOUSE, 0).coerceAtLeast(0),
+        SettingsTabId.KEYBOARD to prefs.getInt(KEY_SCROLL_KEYBOARD, 0).coerceAtLeast(0),
+        SettingsTabId.APPEARANCE to prefs.getInt(KEY_SCROLL_APPEARANCE, 0).coerceAtLeast(0)
+    )
+
+    private val _hapticConfig = MutableStateFlow(loadHapticConfigFromPrefs())
+    val hapticConfig: StateFlow<HapticFeedbackConfig> = _hapticConfig.asStateFlow()
+
+    private val _backspaceRepeatConfig = MutableStateFlow(loadBackspaceRepeatConfigFromPrefs())
+    val backspaceRepeatConfig: StateFlow<BackspaceRepeatConfig> = _backspaceRepeatConfig.asStateFlow()
+
+    // Modo temporal de diagnóstico háptico en memoria (Etapa C5.2-C7, siempre inicia desactivado)
+    private val _hapticDiagTestMode = MutableStateFlow(HapticDiagTestMode.OFF)
+    val hapticDiagTestMode: StateFlow<HapticDiagTestMode> = _hapticDiagTestMode.asStateFlow()
+
+    private var inertiaJob: Job? = null
+
+    private val _selectedChannel = MutableStateFlow(ConnectionChannel.WIFI)
+    val selectedChannel: StateFlow<ConnectionChannel> = _selectedChannel.asStateFlow()
+
+    private val _ipAddress = MutableStateFlow(prefs.getString(KEY_IP, DEFAULT_IP) ?: DEFAULT_IP)
+    val ipAddress: StateFlow<String> = _ipAddress.asStateFlow()
+
+    private val _portText = MutableStateFlow(prefs.getString(KEY_PORT, DEFAULT_PORT) ?: DEFAULT_PORT)
+    val portText: StateFlow<String> = _portText.asStateFlow()
+
+    private val _autoReconnect = MutableStateFlow(prefs.getBoolean(KEY_AUTO_RECONNECT, true))
+    val autoReconnect: StateFlow<Boolean> = _autoReconnect.asStateFlow()
+
+    private val keystoreManager = DeviceKeystoreManager()
+    private val trustStore = TrustedReceiverStore(application.applicationContext, keystoreManager)
+
+    private val _autoConnectSettings = MutableStateFlow(loadAutoConnectSettingsFromPrefs())
+    val autoConnectSettings: StateFlow<AutoConnectSettings> = _autoConnectSettings.asStateFlow()
+
+    private val _savedComputerProfile = MutableStateFlow(loadSavedComputerProfileFromPrefs())
+    val savedComputerProfile: StateFlow<SavedComputerProfile?> = _savedComputerProfile.asStateFlow()
+
+    private val _autoConnectStatus = MutableStateFlow<AutoConnectStatus>(AutoConnectStatus.Idle)
+    val autoConnectStatus: StateFlow<AutoConnectStatus> = _autoConnectStatus.asStateFlow()
+
+    private val _pairingDialogState = MutableStateFlow<PairingDialogState?>(null)
+    val pairingDialogState: StateFlow<PairingDialogState?> = _pairingDialogState.asStateFlow()
+
+    private val _trustedReceivers = MutableStateFlow(trustStore.getAllTrustedReceivers())
+    val trustedReceivers: StateFlow<List<TrustedReceiverRecord>> = _trustedReceivers.asStateFlow()
+
+    private var pairingJob: Job? = null
+    private var lastAttemptedHost: String? = null
+    private var lastAttemptedPort: Int = 0
+    private var lastAttemptedName: String? = null
+    private var lastAttemptWasAutoConnect: Boolean = false
+
+    private var autoConnectJob: Job? = null
+    private val autoConnectGeneration = AtomicLong(0L)
+    private var pendingTargetDisplayName: String? = null
+    private var suppressNextPersistForActiveSession: Boolean = false
+
+    val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
+    val pingState: StateFlow<PingState> = _pingState.asStateFlow()
+    val discoveryState: StateFlow<PcDiscoveryState> = lanDiscovery.discoveryState
+
+    fun selectConnectionChannel(channel: ConnectionChannel) {
+        _selectedChannel.value = channel
+    }
+
+    fun updateIpAddress(value: String) {
+        _ipAddress.value = value
+        prefs.edit().putString(KEY_IP, value.trim()).apply()
+    }
+
+    fun updatePortText(value: String) {
+        val filtered = value.filter { it.isDigit() }.take(5)
+        _portText.value = filtered
+        prefs.edit().putString(KEY_PORT, filtered).apply()
+    }
+
+    fun updateAutoReconnect(enabled: Boolean) {
+        _autoReconnect.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_RECONNECT, enabled).apply()
+    }
+
+    fun updateAccentTheme(theme: AppAccentTheme) {
+        _accentTheme.value = theme
+        prefs.edit().putString(KEY_ACCENT_THEME, theme.prefValue).apply()
+    }
+
+    fun updateAppearanceSettings(
+        appearanceMode: AppAppearanceMode,
+        accentTheme: AppAccentTheme
+    ) {
+        _appearanceMode.value = appearanceMode
+        _accentTheme.value = accentTheme
+        prefs.edit()
+            .putString(KEY_APPEARANCE_MODE, appearanceMode.prefValue)
+            .putString(KEY_ACCENT_THEME, accentTheme.prefValue)
+            .apply()
+    }
+
+    private fun loadAccentThemeFromPrefs(): AppAccentTheme =
+        AppAccentTheme.fromPrefValue(
+            prefs.getString(KEY_ACCENT_THEME, AppAccentTheme.DEFAULT.prefValue)
+        )
+
+    private fun loadAppearanceModeFromPrefs(): AppAppearanceMode =
+        AppAppearanceMode.fromPrefValue(
+            prefs.getString(KEY_APPEARANCE_MODE, AppAppearanceMode.DEFAULT.prefValue)
+        )
+
+    private fun loadAppLanguageFromPrefs(): AppLanguage =
+        AppLanguage.fromPrefValue(
+            prefs.getString(KEY_APP_LANGUAGE, AppLanguage.DEFAULT.prefValue)
+        )
+
+    fun updateAppLanguage(language: AppLanguage) {
+        _appLanguage.value = language
+        prefs.edit().putString(KEY_APP_LANGUAGE, language.prefValue).apply()
+        if (_connectionState.value is ConnectionState.Connected || _connectionState.value is ConnectionState.Connecting) {
+            try {
+                appContext.startService(RemoteConnectionService.refreshLocaleIntent(appContext))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun loadWorkspaceSwappedFromPrefs(): Boolean =
+        prefs.getBoolean(KEY_WORKSPACE_SWAPPED, false)
+
+    private fun loadSpecialKeysPositionFromPrefs(): SpecialKeysPosition =
+        SpecialKeysPosition.fromPrefValue(
+            prefs.getString(KEY_SPECIAL_KEYS_POSITION, SpecialKeysPosition.DEFAULT.prefValue)
+        )
+
+    fun updateSpecialKeysPosition(position: SpecialKeysPosition) {
+        _specialKeysPosition.value = position
+        prefs.edit().putString(KEY_SPECIAL_KEYS_POSITION, position.prefValue).apply()
+    }
+
+    private fun loadToolbarPositionFromPrefs(): ToolbarPosition =
+        ToolbarPosition.fromPrefValue(
+            prefs.getString(KEY_TOOLBAR_POSITION, ToolbarPosition.DEFAULT.prefValue)
+        )
+
+    fun updateToolbarPosition(position: ToolbarPosition) {
+        _toolbarPosition.value = position
+        prefs.edit().putString(KEY_TOOLBAR_POSITION, position.prefValue).apply()
+    }
+
+    private fun loadKeyboardSizeFromPrefs(): KeyboardSize =
+        KeyboardSize.fromPrefValue(
+            prefs.getString(KEY_KEYBOARD_SIZE, KeyboardSize.DEFAULT.prefValue)
+        )
+
+    fun updateKeyboardSize(size: KeyboardSize) {
+        _keyboardSize.value = size
+        prefs.edit().putString(KEY_KEYBOARD_SIZE, size.prefValue).apply()
+    }
+
+    private fun loadLastSettingsTabFromPrefs(): SettingsTabId =
+        SettingsTabId.fromPrefValue(
+            prefs.getString(KEY_LAST_SETTINGS_TAB, SettingsTabId.DEFAULT.prefValue)
+        )
+
+    fun updateLastSettingsTab(tab: SettingsTabId) {
+        if (_lastSettingsTab.value == tab) return
+        _lastSettingsTab.value = tab
+        prefs.edit().putString(KEY_LAST_SETTINGS_TAB, tab.prefValue).apply()
+    }
+
+    fun getSavedSettingsScroll(tab: SettingsTabId): Int =
+        settingsScrollPositions[tab] ?: 0
+
+    fun saveSettingsScroll(tab: SettingsTabId, scrollPx: Int) {
+        val safePx = scrollPx.coerceAtLeast(0)
+        if (settingsScrollPositions[tab] == safePx) return
+        settingsScrollPositions[tab] = safePx
+        val prefKey = when (tab) {
+            SettingsTabId.CONNECTION -> KEY_SCROLL_CONNECTION
+            SettingsTabId.MOUSE -> KEY_SCROLL_MOUSE
+            SettingsTabId.KEYBOARD -> KEY_SCROLL_KEYBOARD
+            SettingsTabId.APPEARANCE -> KEY_SCROLL_APPEARANCE
+        }
+        prefs.edit().putInt(prefKey, safePx).apply()
+    }
+
+    private fun loadHapticConfigFromPrefs(): HapticFeedbackConfig = HapticFeedbackConfig(
+        enabled = prefs.getBoolean(KEY_HAPTIC_ENABLED, true),
+        intensity = HapticIntensity.fromPrefValue(
+            prefs.getString(KEY_HAPTIC_INTENSITY, HapticIntensity.DEFAULT.prefValue)
+        ),
+        scope = HapticScope.fromPrefValue(
+            prefs.getString(KEY_HAPTIC_SCOPE, HapticScope.DEFAULT.prefValue)
+        ),
+        engine = HapticEngine.fromPrefValue(
+            prefs.getString(KEY_HAPTIC_ENGINE, HapticEngine.DEFAULT.prefValue)
+        ),
+        triggerMode = KeyboardHapticTriggerMode.fromPrefValue(
+            prefs.getString(KEY_HAPTIC_TRIGGER_MODE, KeyboardHapticTriggerMode.DEFAULT.prefValue)
+        )
+    )
+
+    fun updateHapticEnabled(enabled: Boolean) {
+        val updated = _hapticConfig.value.copy(enabled = enabled)
+        _hapticConfig.value = updated
+        prefs.edit().putBoolean(KEY_HAPTIC_ENABLED, enabled).apply()
+    }
+
+    fun updateHapticIntensity(intensity: HapticIntensity) {
+        val updated = _hapticConfig.value.copy(intensity = intensity)
+        _hapticConfig.value = updated
+        prefs.edit().putString(KEY_HAPTIC_INTENSITY, intensity.prefValue).apply()
+    }
+
+    fun updateHapticScope(scope: HapticScope) {
+        val updated = _hapticConfig.value.copy(scope = scope)
+        _hapticConfig.value = updated
+        prefs.edit().putString(KEY_HAPTIC_SCOPE, scope.prefValue).apply()
+    }
+
+    fun updateHapticEngine(engine: HapticEngine) {
+        val updated = _hapticConfig.value.copy(engine = engine)
+        _hapticConfig.value = updated
+        prefs.edit().putString(KEY_HAPTIC_ENGINE, engine.prefValue).apply()
+    }
+
+    fun updateHapticTriggerMode(mode: KeyboardHapticTriggerMode) {
+        val updated = _hapticConfig.value.copy(triggerMode = mode)
+        _hapticConfig.value = updated
+        prefs.edit().putString(KEY_HAPTIC_TRIGGER_MODE, mode.prefValue).apply()
+    }
+
+    fun updateHapticDiagTestMode(mode: HapticDiagTestMode) {
+        _hapticDiagTestMode.value = mode
+    }
+
+    private fun loadBackspaceRepeatConfigFromPrefs(): BackspaceRepeatConfig = BackspaceRepeatConfig(
+        enabled = prefs.getBoolean(KEY_BACKSPACE_REPEAT_ENABLED, BackspaceRepeatConfig.DEFAULT_ENABLED),
+        initialDelayMs = prefs.getLong(KEY_BACKSPACE_INITIAL_DELAY_MS, BackspaceRepeatConfig.DEFAULT_INITIAL_DELAY_MS)
+            .toFloat()
+            .coerceIn(BackspaceRepeatConfig.INITIAL_DELAY_MS_RANGE)
+            .toLong(),
+        repeatIntervalMs = prefs.getLong(KEY_BACKSPACE_REPEAT_INTERVAL_MS, BackspaceRepeatConfig.DEFAULT_REPEAT_INTERVAL_MS)
+            .toFloat()
+            .coerceIn(BackspaceRepeatConfig.REPEAT_INTERVAL_MS_RANGE)
+            .toLong()
+    )
+
+    fun updateBackspaceRepeatEnabled(enabled: Boolean) {
+        val updated = _backspaceRepeatConfig.value.copy(enabled = enabled)
+        _backspaceRepeatConfig.value = updated
+        prefs.edit().putBoolean(KEY_BACKSPACE_REPEAT_ENABLED, enabled).apply()
+    }
+
+    fun updateBackspaceInitialDelayMs(delayMs: Long) {
+        val clamped = delayMs.toFloat()
+            .coerceIn(BackspaceRepeatConfig.INITIAL_DELAY_MS_RANGE)
+            .toLong()
+        val updated = _backspaceRepeatConfig.value.copy(initialDelayMs = clamped)
+        _backspaceRepeatConfig.value = updated
+        prefs.edit().putLong(KEY_BACKSPACE_INITIAL_DELAY_MS, clamped).apply()
+    }
+
+    fun updateBackspaceRepeatIntervalMs(intervalMs: Long) {
+        val clamped = intervalMs.toFloat()
+            .coerceIn(BackspaceRepeatConfig.REPEAT_INTERVAL_MS_RANGE)
+            .toLong()
+        val updated = _backspaceRepeatConfig.value.copy(repeatIntervalMs = clamped)
+        _backspaceRepeatConfig.value = updated
+        prefs.edit().putLong(KEY_BACKSPACE_REPEAT_INTERVAL_MS, clamped).apply()
+    }
+
+    /**
+     * Alterna la posición vertical entre teclado y trackpad con debounce de 250 ms y persistencia.
+     * No modifica la conexión TCP, el modo de teclado ni ningún botón de mouse bloqueado.
+     */
+    fun toggleWorkspaceSwap() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastWorkspaceSwapMs < WORKSPACE_SWAP_DEBOUNCE_MS) {
+            return
+        }
+        lastWorkspaceSwapMs = now
+        val updated = !_isWorkspaceSwapped.value
+        _isWorkspaceSwapped.value = updated
+        prefs.edit().putBoolean(KEY_WORKSPACE_SWAPPED, updated).apply()
+    }
+
+    fun searchPcsInNetwork() {
+        lanDiscovery.startSearch()
+    }
+
+    fun updateRememberLastComputer(enabled: Boolean) {
+        val current = _autoConnectSettings.value
+        val updated = current.copy(rememberLastComputer = enabled)
+        _autoConnectSettings.value = updated
+        prefs.edit().putBoolean(KEY_REMEMBER_LAST_COMPUTER, enabled).apply()
+        if (!enabled) {
+            cancelPendingAutoConnect()
+            clearSavedComputerProfile()
+            suppressNextPersistForActiveSession = true
+            _autoConnectStatus.value = AutoConnectStatus.Idle
+        }
+    }
+
+    fun updateAutoConnectOnLaunch(enabled: Boolean) {
+        val updated = _autoConnectSettings.value.copy(autoConnectOnLaunch = enabled)
+        _autoConnectSettings.value = updated
+        prefs.edit().putBoolean(KEY_AUTO_CONNECT_ON_LAUNCH, enabled).apply()
+        if (!enabled) {
+            cancelPendingAutoConnect()
+            _autoConnectStatus.value = AutoConnectStatus.Idle
+        }
+    }
+
+    fun forgetSavedComputer() {
+        cancelPendingAutoConnect()
+        clearSavedComputerProfile()
+        // Evita recrear el perfil inmediatamente si ya existe una sesión activa sin desconectarla.
+        // Conserva la confianza criptográfica local (removeTrustedComputer es una acción separada).
+        suppressNextPersistForActiveSession = true
+        _autoConnectStatus.value = AutoConnectStatus.Idle
+    }
+
+    fun removeTrustedComputer(receiverId: String) {
+        if (trustStore.removeTrustedReceiver(receiverId)) {
+            _trustedReceivers.value = trustStore.getAllTrustedReceivers()
+        }
+    }
+
+    fun isSavedComputerTrusted(): Boolean {
+        val rid = _savedComputerProfile.value?.receiverId?.trim().orEmpty()
+        return rid.isNotEmpty() && trustStore.getTrustedReceiver(rid) != null
+    }
+
+    fun openPairingDialog(host: String, port: Int, pcName: String) {
+        pairingJob?.cancel()
+        _pairingDialogState.value = PairingDialogState(
+            host = host.trim(),
+            port = port,
+            pcName = pcName.ifBlank { host.trim() }
+        )
+    }
+
+    fun onPairingDigitTap(digit: Char) {
+        val current = _pairingDialogState.value ?: return
+        if (!digit.isDigit() || current.digits.length >= 3) return
+        if (current.step == PairingDialogStep.VERIFYING || current.step == PairingDialogStep.WAITING_WINDOWS_APPROVAL) return
+
+        val nextDigits = current.digits + digit
+        val updated = current.copy(
+            digits = nextDigits,
+            step = PairingDialogStep.ENTER_CODE,
+            errorMessage = null
+        )
+        _pairingDialogState.value = updated
+
+        // Envío automático inmediato al introducir el 3.º dígito (preservando ceros iniciales como 007 / 073)
+        if (nextDigits.length == 3) {
+            submitThreeDigitPairing(updated)
+        }
+    }
+
+    fun onPairingBackspace() {
+        val current = _pairingDialogState.value ?: return
+        if (current.step == PairingDialogStep.VERIFYING || current.step == PairingDialogStep.WAITING_WINDOWS_APPROVAL) return
+        if (current.digits.isEmpty()) return
+        _pairingDialogState.value = current.copy(digits = current.digits.dropLast(1))
+    }
+
+    fun cancelPairingDialog() {
+        pairingJob?.cancel()
+        pairingJob = null
+        _pairingDialogState.value = null
+    }
+
+    private fun submitThreeDigitPairing(state: PairingDialogState) {
+        val locCtx = AppLocaleHelper.localizedContext(appContext, _appLanguage.value)
+        if (state.attemptsUsedOnAndroid >= 3) {
+            _pairingDialogState.value = state.copy(
+                digits = "",
+                step = PairingDialogStep.ERROR,
+                errorMessage = locCtx.getString(R.string.pair_err_exhausted)
+            )
+            return
+        }
+
+        pairingJob?.cancel()
+        _pairingDialogState.value = state.copy(
+            step = PairingDialogStep.VERIFYING,
+            errorMessage = null,
+            attemptsUsedOnAndroid = state.attemptsUsedOnAndroid + 1
+        )
+
+        pairingJob = viewModelScope.launch {
+            val result = PairingCryptoClient.executePairing(
+                host = state.host,
+                port = state.port,
+                threeDigitCode = state.digits,
+                keystoreManager = keystoreManager,
+                trustStore = trustStore,
+                onWaitingWindowsApproval = {
+                    val cur = _pairingDialogState.value
+                    if (cur != null) {
+                        _pairingDialogState.value = cur.copy(step = PairingDialogStep.WAITING_WINDOWS_APPROVAL)
+                    }
+                }
+            )
+
+            val cur = _pairingDialogState.value ?: return@launch
+            when (result) {
+                is PairingResult.Success -> {
+                    _trustedReceivers.value = trustStore.getAllTrustedReceivers()
+                    _pairingDialogState.value = null
+                    _autoConnectStatus.value = AutoConnectStatus.Idle
+                    pendingTargetDisplayName = result.displayName
+                    updateIpAddress(state.host)
+                    updatePortText(state.port.toString())
+                    startConnectionInternal(
+                        host = state.host,
+                        port = state.port,
+                        pcName = result.displayName,
+                        expectedReceiverId = result.receiverId,
+                        pinnedServerSpkiSha256 = result.pinnedSpkiSha256,
+                        maxInitialAttempts = 0,
+                        connectTimeoutMs = MANUAL_CONNECT_SOCKET_TIMEOUT_MS,
+                        isAutoConnect = false
+                    )
+                }
+
+                is PairingResult.InvalidCode -> {
+                    _pairingDialogState.value = cur.copy(
+                        digits = "",
+                        step = PairingDialogStep.ENTER_CODE,
+                        errorMessage = locCtx.getString(R.string.pair_err_invalid_code, result.attemptsRemaining)
+                    )
+                }
+
+                PairingResult.AttemptsExhausted -> {
+                    _pairingDialogState.value = cur.copy(
+                        digits = "",
+                        step = PairingDialogStep.ERROR,
+                        errorMessage = locCtx.getString(R.string.pair_err_exhausted)
+                    )
+                }
+
+                PairingResult.Expired -> {
+                    _pairingDialogState.value = cur.copy(
+                        digits = "",
+                        step = PairingDialogStep.ERROR,
+                        errorMessage = locCtx.getString(R.string.pair_err_expired)
+                    )
+                }
+
+                PairingResult.NotEnabledOnWindows -> {
+                    _pairingDialogState.value = cur.copy(
+                        digits = "",
+                        step = PairingDialogStep.ERROR,
+                        errorMessage = locCtx.getString(R.string.pair_err_not_enabled)
+                    )
+                }
+
+                PairingResult.RejectedByUser -> {
+                    _pairingDialogState.value = cur.copy(
+                        digits = "",
+                        step = PairingDialogStep.ERROR,
+                        errorMessage = locCtx.getString(R.string.pair_err_rejected)
+                    )
+                }
+
+                PairingResult.ChannelMismatch -> {
+                    _pairingDialogState.value = cur.copy(
+                        digits = "",
+                        step = PairingDialogStep.ERROR,
+                        errorMessage = locCtx.getString(R.string.pair_err_channel_mismatch)
+                    )
+                }
+
+                is PairingResult.Failed -> {
+                    _pairingDialogState.value = cur.copy(
+                        digits = "",
+                        step = PairingDialogStep.ERROR,
+                        errorMessage = result.reason
+                    )
+                }
+            }
+        }
+    }
+
+    private fun loadAutoConnectSettingsFromPrefs(): AutoConnectSettings = AutoConnectSettings(
+        rememberLastComputer = prefs.getBoolean(
+            KEY_REMEMBER_LAST_COMPUTER,
+            AutoConnectSettings.DEFAULT_REMEMBER_LAST_COMPUTER
+        ),
+        autoConnectOnLaunch = prefs.getBoolean(
+            KEY_AUTO_CONNECT_ON_LAUNCH,
+            AutoConnectSettings.DEFAULT_AUTO_CONNECT_ON_LAUNCH
+        )
+    )
+
+    private fun loadSavedComputerProfileFromPrefs(): SavedComputerProfile? {
+        val ip = prefs.getString(KEY_SAVED_PC_IP, null)?.trim().orEmpty()
+        val port = prefs.getInt(KEY_SAVED_PC_PORT, 0)
+        if (ip.isEmpty() || port !in 1..65535) {
+            return null
+        }
+        val name = prefs.getString(KEY_SAVED_PC_NAME, null)?.trim().orEmpty().ifEmpty { ip }
+        val connType = prefs.getString(KEY_SAVED_PC_CHANNEL, SavedComputerProfile.DEFAULT_CONNECTION_TYPE)
+            ?.trim().orEmpty().ifEmpty { SavedComputerProfile.DEFAULT_CONNECTION_TYPE }
+        val receiverId = prefs.getString(KEY_SAVED_PC_RECEIVER_ID, null)?.trim().orEmpty()
+        val schemaVersion = prefs.getInt(KEY_SAVED_PC_SCHEMA_VERSION, SavedComputerProfile.CURRENT_SCHEMA_VERSION)
+        return SavedComputerProfile(
+            displayName = name,
+            ipAddress = ip,
+            tcpPort = port,
+            connectionType = connType,
+            receiverId = receiverId,
+            schemaVersion = schemaVersion
+        )
+    }
+
+    private fun persistSavedComputerProfile(profile: SavedComputerProfile) {
+        _savedComputerProfile.value = profile
+        prefs.edit()
+            .putInt(KEY_SAVED_PC_SCHEMA_VERSION, profile.schemaVersion)
+            .putString(KEY_SAVED_PC_NAME, profile.displayName)
+            .putString(KEY_SAVED_PC_IP, profile.ipAddress)
+            .putInt(KEY_SAVED_PC_PORT, profile.tcpPort)
+            .putString(KEY_SAVED_PC_CHANNEL, profile.connectionType)
+            .putString(KEY_SAVED_PC_RECEIVER_ID, profile.receiverId)
+            .apply()
+    }
+
+    private fun clearSavedComputerProfile() {
+        _savedComputerProfile.value = null
+        prefs.edit()
+            .remove(KEY_SAVED_PC_SCHEMA_VERSION)
+            .remove(KEY_SAVED_PC_NAME)
+            .remove(KEY_SAVED_PC_IP)
+            .remove(KEY_SAVED_PC_PORT)
+            .remove(KEY_SAVED_PC_CHANNEL)
+            .remove(KEY_SAVED_PC_RECEIVER_ID)
+            .apply()
+    }
+
+    private fun onHandshakeConnected(state: ConnectionState.Connected) {
+        val resolvedHost = state.host.ifBlank { state.target.substringBefore(":").trim() }
+        val resolvedPort = if (state.port in 1..65535) {
+            state.port
+        } else {
+            state.target.substringAfter(":", "").toIntOrNull() ?: 45678
+        }
+        val resolvedName = state.pcName.trim()
+            .ifEmpty { pendingTargetDisplayName?.trim().orEmpty() }
+            .ifEmpty {
+                val existing = _savedComputerProfile.value
+                if (existing != null &&
+                    (existing.receiverId.isNotBlank() && existing.receiverId.equals(state.receiverId, ignoreCase = true) ||
+                        existing.ipAddress == resolvedHost)
+                ) {
+                    existing.displayName
+                } else {
+                    ""
+                }
+            }
+            .ifEmpty { resolvedHost }
+
+        if (state.receiverId.isNotBlank() && trustStore.getTrustedReceiver(state.receiverId)?.isPendingCommit == true) {
+            // Recuperación segura del Escenario F: Windows sí guardó y ECDSA se autenticó con éxito -> promover a comprometido.
+            trustStore.markCommitted(state.receiverId)
+            _trustedReceivers.value = trustStore.getAllTrustedReceivers()
+        }
+
+        if (_autoConnectStatus.value is AutoConnectStatus.ConnectingLast ||
+            _autoConnectStatus.value is AutoConnectStatus.SearchingSaved
+        ) {
+            _autoConnectStatus.value = AutoConnectStatus.ConnectedTo(resolvedName)
+        }
+
+        if (_autoConnectSettings.value.rememberLastComputer &&
+            !suppressNextPersistForActiveSession &&
+            resolvedHost.isNotBlank() &&
+            resolvedPort in 1..65535
+        ) {
+            val profile = SavedComputerProfile(
+                displayName = resolvedName,
+                ipAddress = resolvedHost,
+                tcpPort = resolvedPort,
+                connectionType = state.channel.name,
+                receiverId = state.receiverId.trim(),
+                schemaVersion = SavedComputerProfile.CURRENT_SCHEMA_VERSION
+            )
+            persistSavedComputerProfile(profile)
+
+            if (_ipAddress.value != resolvedHost) {
+                updateIpAddress(resolvedHost)
+            }
+            if (_portText.value != resolvedPort.toString()) {
+                updatePortText(resolvedPort.toString())
+            }
+        }
+    }
+
+    private fun onManualDisconnectObserved() {
+        AutoConnectSessionGate.manualDisconnectInCurrentSession.set(true)
+        cancelPendingAutoConnect()
+        _autoConnectStatus.value = AutoConnectStatus.Idle
+    }
+
+    private fun cancelPendingAutoConnect() {
+        autoConnectGeneration.incrementAndGet()
+        autoConnectJob?.cancel()
+        autoConnectJob = null
+    }
+
+    private fun isLocalNetworkAvailable(): Boolean {
+        return try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /**
+     * Inicia la conexión automática al último computador guardado una sola vez por sesión de proceso
+     * al abrir la aplicación, siempre que esté habilitada y no exista desconexión manual ni sesión activa.
+     */
+    private fun triggerLaunchAutoConnectIfNeeded(transport: RemoteTransport) {
+        if (AutoConnectSessionGate.manualDisconnectInCurrentSession.get()) {
+            return
+        }
+        val settings = _autoConnectSettings.value
+        if (!settings.rememberLastComputer || !settings.autoConnectOnLaunch) {
+            return
+        }
+        val profile = _savedComputerProfile.value ?: return
+
+        val currentState = transport.connectionState.value
+        if (currentState is ConnectionState.Connected || currentState is ConnectionState.Connecting) {
+            AutoConnectSessionGate.hasAttemptedLaunchAutoConnect.set(true)
+            return
+        }
+
+        if (!AutoConnectSessionGate.hasAttemptedLaunchAutoConnect.compareAndSet(false, true)) {
+            return
+        }
+
+        if (!isLocalNetworkAvailable()) {
+            _autoConnectStatus.value = AutoConnectStatus.Unavailable
+            return
+        }
+
+        val myGeneration = autoConnectGeneration.incrementAndGet()
+        autoConnectJob?.cancel()
+        autoConnectJob = viewModelScope.launch {
+            runAutoConnectFlow(profile = profile, generation = myGeneration, transport = transport)
+        }
+    }
+
+    private suspend fun runAutoConnectFlow(
+        profile: SavedComputerProfile,
+        generation: Long,
+        transport: RemoteTransport
+    ) {
+        fun isStale(): Boolean =
+            autoConnectGeneration.get() != generation ||
+                AutoConnectSessionGate.manualDisconnectInCurrentSession.get() ||
+                !_autoConnectSettings.value.rememberLastComputer ||
+                !_autoConnectSettings.value.autoConnectOnLaunch
+
+        if (isStale()) return
+
+        // Verificar que existe confianza criptográfica fijada (SPKI SHA-256) para el equipo guardado.
+        val expectedId = profile.receiverId.takeIf { it.isNotBlank() }
+        val trusted = expectedId?.let { trustStore.getTrustedReceiver(it) }
+        if (trusted == null) {
+            // Tras actualizar desde Fase B o si se eliminó la confianza: se requiere vinculación inicial de 3 dígitos.
+            _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+            return
+        }
+
+        // Paso 1: intento directo inmediato a la última IP conocida con pinning TLS estricto
+        _autoConnectStatus.value = AutoConnectStatus.ConnectingLast
+        pendingTargetDisplayName = profile.displayName
+        suppressNextPersistForActiveSession = false
+
+        val directStarted = startConnectionInternal(
+            host = profile.ipAddress,
+            port = profile.tcpPort,
+            pcName = profile.displayName,
+            expectedReceiverId = expectedId,
+            pinnedServerSpkiSha256 = trusted.pinnedServerSpkiSha256,
+            maxInitialAttempts = 1,
+            connectTimeoutMs = AUTO_CONNECT_SOCKET_TIMEOUT_MS,
+            isAutoConnect = true
+        )
+
+        if (!directStarted || isStale()) {
+            if (!isStale()) _autoConnectStatus.value = AutoConnectStatus.Unavailable
+            return
+        }
+
+        val directOutcome = awaitSingleConnectOutcome(transport, AUTO_CONNECT_DIRECT_WAIT_MS)
+        if (isStale()) return
+
+        if (directOutcome is ConnectionState.Connected) {
+            val connectedName = directOutcome.pcName.ifBlank { profile.displayName }
+            _autoConnectStatus.value = AutoConnectStatus.ConnectedTo(connectedName)
+            return
+        }
+
+        if (directOutcome is ConnectionState.Error && directOutcome.isServerBusy) {
+            _autoConnectStatus.value = AutoConnectStatus.ServerBusy
+            return
+        }
+
+        if (directOutcome is ConnectionState.Error && directOutcome.isAuthRequired) {
+            // Dispositivo revocado en Windows: no redescubrir ni reintentar en bucle.
+            _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+            return
+        }
+
+        val hadCertMismatchAtSavedIp = directOutcome is ConnectionState.Error && directOutcome.isCertificateMismatch
+
+        // Paso 2: si falló, no coincidió el receiverId o la IP ahora pertenece a otro receptor,
+        // redescubrir por UDP buscando el receiverId original (sin exponer credenciales al equipo erróneo).
+        _autoConnectStatus.value = AutoConnectStatus.SearchingSaved
+        val rediscovered = lanDiscovery.findReceiverById(targetReceiverId = expectedId)
+        if (isStale()) return
+
+        if (rediscovered == null) {
+            _autoConnectStatus.value = if (hadCertMismatchAtSavedIp) {
+                AutoConnectStatus.IdentityMismatch
+            } else {
+                AutoConnectStatus.Unavailable
+            }
+            return
+        }
+
+        if (hadCertMismatchAtSavedIp && rediscovered.ipAddress == profile.ipAddress) {
+            // Misma IP y mismo UUID pero certificado distinto: cambio inesperado de identidad criptográfica.
+            _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+            return
+        }
+
+        // Paso 3: conectar a la nueva IP descubierta exigiendo exactamente el mismo pinnedServerSpkiSha256
+        _autoConnectStatus.value = AutoConnectStatus.ConnectingLast
+        pendingTargetDisplayName = rediscovered.pcName.ifBlank { profile.displayName }
+        val rediscoveredStarted = startConnectionInternal(
+            host = rediscovered.ipAddress,
+            port = rediscovered.tcpPort,
+            pcName = rediscovered.pcName.ifBlank { profile.displayName },
+            expectedReceiverId = expectedId,
+            pinnedServerSpkiSha256 = trusted.pinnedServerSpkiSha256,
+            maxInitialAttempts = 1,
+            connectTimeoutMs = AUTO_CONNECT_SOCKET_TIMEOUT_MS,
+            isAutoConnect = true
+        )
+
+        if (!rediscoveredStarted || isStale()) {
+            if (!isStale()) _autoConnectStatus.value = AutoConnectStatus.Unavailable
+            return
+        }
+
+        val finalOutcome = awaitSingleConnectOutcome(transport, AUTO_CONNECT_DIRECT_WAIT_MS)
+        if (isStale()) return
+
+        when {
+            finalOutcome is ConnectionState.Connected -> {
+                val connectedName = finalOutcome.pcName.ifBlank { rediscovered.pcName.ifBlank { profile.displayName } }
+                _autoConnectStatus.value = AutoConnectStatus.ConnectedTo(connectedName)
+            }
+            finalOutcome is ConnectionState.Error && finalOutcome.isServerBusy -> {
+                _autoConnectStatus.value = AutoConnectStatus.ServerBusy
+            }
+            finalOutcome is ConnectionState.Error && finalOutcome.isCertificateMismatch -> {
+                _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+            }
+            finalOutcome is ConnectionState.Error && finalOutcome.isAuthRequired -> {
+                _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+            }
+            else -> {
+                _autoConnectStatus.value = AutoConnectStatus.Unavailable
+            }
+        }
+    }
+
+    private suspend fun awaitSingleConnectOutcome(
+        transport: RemoteTransport,
+        timeoutMs: Long
+    ): ConnectionState? {
+        // Espera breve a que el servicio arranque el intento (Connecting) o resuelva directamente.
+        return withTimeoutOrNull(timeoutMs) {
+            var sawConnecting = transport.connectionState.value is ConnectionState.Connecting
+            transport.connectionState.first { state ->
+                when (state) {
+                    is ConnectionState.Connecting -> {
+                        sawConnecting = true
+                        false
+                    }
+                    is ConnectionState.Connected -> true
+                    is ConnectionState.Error -> !state.isRetrying && sawConnecting
+                    is ConnectionState.Disconnected -> sawConnecting
+                }
+            }
+        }
+    }
+
+    fun selectAndConnectPc(pc: DiscoveredPc) {
+        cancelPendingAutoConnect()
+        AutoConnectSessionGate.manualDisconnectInCurrentSession.set(false)
+        suppressNextPersistForActiveSession = false
+        _autoConnectStatus.value = AutoConnectStatus.Idle
+        pendingTargetDisplayName = pc.pcName
+        updateIpAddress(pc.ipAddress)
+        updatePortText(pc.tcpPort.toString())
+
+        val trusted = pc.receiverId.takeIf { it.isNotBlank() }?.let { trustStore.getTrustedReceiver(it) }
+        if (trusted == null) {
+            openPairingDialog(pc.ipAddress, pc.tcpPort, pc.pcName)
+            return
+        }
+
+        startConnectionInternal(
+            host = pc.ipAddress,
+            port = pc.tcpPort,
+            pcName = pc.pcName,
+            expectedReceiverId = pc.receiverId.takeIf { it.isNotBlank() },
+            pinnedServerSpkiSha256 = trusted.pinnedServerSpkiSha256,
+            maxInitialAttempts = 0,
+            connectTimeoutMs = MANUAL_CONNECT_SOCKET_TIMEOUT_MS,
+            isAutoConnect = false
+        )
+    }
+
+    fun connectWifi() {
+        cancelPendingAutoConnect()
+        AutoConnectSessionGate.manualDisconnectInCurrentSession.set(false)
+        suppressNextPersistForActiveSession = false
+        _autoConnectStatus.value = AutoConnectStatus.Idle
+        pendingTargetDisplayName = null
+        val host = _ipAddress.value.trim()
+        val port = _portText.value.toIntOrNull() ?: 0
+        if (host.isEmpty() || port !in 1..65535) {
+            startConnectionInternal(host, port, null, null, null, 0, MANUAL_CONNECT_SOCKET_TIMEOUT_MS, false)
+            return
+        }
+
+        val saved = _savedComputerProfile.value
+        val trusted = if (saved != null && saved.ipAddress == host && saved.receiverId.isNotBlank()) {
+            trustStore.getTrustedReceiver(saved.receiverId)
+        } else {
+            trustStore.getAllTrustedReceivers().singleOrNull()
+        }
+
+        if (trusted == null) {
+            openPairingDialog(host, port, saved?.displayName ?: host)
+            return
+        }
+
+        startConnectionInternal(
+            host = host,
+            port = port,
+            pcName = trusted.displayName,
+            expectedReceiverId = trusted.receiverId,
+            pinnedServerSpkiSha256 = trusted.pinnedServerSpkiSha256,
+            maxInitialAttempts = 0,
+            connectTimeoutMs = MANUAL_CONNECT_SOCKET_TIMEOUT_MS,
+            isAutoConnect = false
+        )
+    }
+
+    /**
+     * Pide al servicio en primer plano que abra (o reutilice) la conexión TCP segura (TLS).
+     */
+    private fun startConnectionInternal(
+        host: String,
+        port: Int,
+        pcName: String?,
+        expectedReceiverId: String?,
+        pinnedServerSpkiSha256: String?,
+        maxInitialAttempts: Int,
+        connectTimeoutMs: Int,
+        isAutoConnect: Boolean
+    ): Boolean {
+        val locCtx = AppLocaleHelper.localizedContext(appContext, _appLanguage.value)
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty()) {
+            _connectionState.value = ConnectionState.Error(locCtx.getString(R.string.err_invalid_ip))
+            return false
+        }
+        if (port !in 1..65535) {
+            _connectionState.value = ConnectionState.Error(locCtx.getString(R.string.err_invalid_port))
+            return false
+        }
+        lastAttemptedHost = cleanHost
+        lastAttemptedPort = port
+        lastAttemptedName = pcName
+        lastAttemptWasAutoConnect = isAutoConnect
+
+        return try {
+            ContextCompat.startForegroundService(
+                appContext,
+                RemoteConnectionService.connectIntent(
+                    context = appContext,
+                    host = cleanHost,
+                    port = port,
+                    autoReconnect = _autoReconnect.value,
+                    pcName = pcName,
+                    expectedReceiverId = expectedReceiverId,
+                    maxInitialAttempts = maxInitialAttempts,
+                    connectTimeoutMs = connectTimeoutMs,
+                    pinnedServerSpkiSha256 = pinnedServerSpkiSha256
+                )
+            )
+            true
+        } catch (e: Exception) {
+            val detail = e.message ?: locCtx.getString(R.string.err_unknown)
+            _connectionState.value = ConnectionState.Error(
+                locCtx.getString(R.string.err_start_service, detail)
+            )
+            false
+        }
+    }
+
+    fun disconnectWifi() {
+        AutoConnectSessionGate.manualDisconnectInCurrentSession.set(true)
+        cancelPendingAutoConnect()
+        _autoConnectStatus.value = AutoConnectStatus.Idle
+        cancelActiveInertia()
+        // Suelta cualquier botón retenido antes de cerrar (el receptor también lo hace por seguridad).
+        releaseHeldMouseButtons()
+        // El servicio observa el estado Disconnected y se detiene solo (quita la notificación).
+        transportRef.value?.disconnect()
+    }
+
+    // --- Botones inferiores del mouse (toque rápido = clic o soltar; mantener = modo persistente) ---
+
+    /**
+     * Activa el arrastre persistente del botón izquierdo directamente desde el trackpad
+     * (doble toque + mantener el segundo toque durante [DRAG_HOLD_ACTIVATION_MS]).
+     * Reutiliza el estado persistente de LEFT en [_mouseHoldState] para que:
+     * - Levantar y reposicionar el dedo mantenga LEFT presionado.
+     * - Se muestre el indicador visual activo en el trackpad y en el botón IZQUIERDO.
+     * - Pueda liberarse tanto con un toque corto en el trackpad como tocando el botón IZQUIERDO.
+     */
+    fun onTrackpadPersistentDragLock() {
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+
+        val current = _mouseHoldState.value
+        if (current.isLeftButtonLocked) {
+            return
+        }
+
+        clearAllPendingReleaseStates()
+
+        // Exclusividad mutua: si otro botón estuviera bloqueado, liberarlo antes de presionar LEFT
+        if (current.isMiddleButtonHeld || current.isRightButtonLocked) {
+            releaseHeldMouseButtons()
+        }
+
+        cancelActiveInertia()
+        Log.d(TAG, "[TRACKPAD_DRAG_LOCK] Activating persistent LEFT drag -> sending single BTN|L|D")
+        transport.sendMouseButton(MouseButton.LEFT, MouseButtonAction.DOWN)
+        _mouseHoldState.value = MouseHoldState(isLeftButtonLocked = true)
+    }
+
+    /**
+     * Toque rápido sobre un botón inferior (LEFT, MIDDLE o RIGHT):
+     * - Si LEFT o RIGHT está bloqueado y se toca ese mismo botón, ejecuta la secuencia centralizada
+     *   de liberación [handleLockedDragButtonReleaseTap] según el método configurado (Single Tap o Double Tap).
+     * - Si MIDDLE está bloqueado y se toca MIDDLE, lo libera inmediatamente mediante [releaseHeldMouseButtons].
+     * - Si OTRO botón estaba bloqueado (p. ej. LEFT bloqueado y se toca RIGHT o MIDDLE), primero
+     *   libera el botón previamente bloqueado mediante [releaseHeldMouseButtons] y luego ejecuta
+     *   el clic normal (CLICK) del botón tocado.
+     * - Si ningún botón está bloqueado, realiza un clic normal (CLICK = presionar y soltar).
+     */
+    fun onMouseButtonQuickTap(targetButton: MouseButton) {
+        val current = _mouseHoldState.value
+        val isTargetLocked = when (targetButton) {
+            MouseButton.LEFT -> current.isLeftButtonLocked
+            MouseButton.MIDDLE -> current.isMiddleButtonHeld
+            MouseButton.RIGHT -> current.isRightButtonLocked
+        }
+        val anyButtonLocked = current.isLeftButtonLocked ||
+            current.isMiddleButtonHeld ||
+            current.isRightButtonLocked
+
+        Log.d(
+            TAG,
+            "[QUICK_TAP] target=$targetButton currentHoldState=$current isTargetLocked=$isTargetLocked anyLocked=$anyButtonLocked"
+        )
+
+        if (isTargetLocked) {
+            when (targetButton) {
+                MouseButton.LEFT,
+                MouseButton.RIGHT -> handleLockedDragButtonReleaseTap(
+                    targetButton = targetButton,
+                    source = "${targetButton.name}_BUTTON"
+                )
+
+                MouseButton.MIDDLE -> {
+                    Log.d(TAG, "[RELEASE_MIDDLE_BUTTON] Releasing locked MIDDLE immediately via releaseMiddleButtonOnly()")
+                    releaseMiddleButtonOnly()
+                    lastButtonToggleMs = SystemClock.elapsedRealtime()
+                }
+            }
+            return
+        }
+
+        // Si había OTRO botón bloqueado, liberarlo siempre primero usando el mismo mecanismo común
+        if (anyButtonLocked) {
+            Log.d(TAG, "[RELEASE_OTHER_ON_TAP] Releasing previously locked button via releaseHeldMouseButtons() before clicking $targetButton")
+            releaseHeldMouseButtons()
+        }
+
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+
+        if (!anyButtonLocked) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastButtonToggleMs < CLICK_DEBOUNCE_MS) {
+                Log.d(TAG, "[DEBOUNCE_SKIP] Skipped rapid click on $targetButton (${now - lastButtonToggleMs} ms)")
+                return
+            }
+            lastButtonToggleMs = now
+        } else {
+            lastButtonToggleMs = SystemClock.elapsedRealtime()
+        }
+
+        Log.d(TAG, "[CLICK_BUTTON] Sending CLICK for $targetButton")
+        transport.sendMouseButton(targetButton, MouseButtonAction.CLICK)
+    }
+
+    /**
+     * Se invoca al mantener presionado un botón inferior durante la duración configurada (1.5 s por defecto).
+     * Activa el modo persistente (DOWN) garantizando exclusividad mutua: si otro botón estaba
+     * bloqueado, lo libera primero mediante [releaseHeldMouseButtons] antes de bloquear el nuevo.
+     */
+    fun onMouseButtonHoldLock(targetButton: MouseButton) {
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+
+        val current = _mouseHoldState.value
+        val isTargetAlreadyLocked = when (targetButton) {
+            MouseButton.LEFT -> current.isLeftButtonLocked
+            MouseButton.MIDDLE -> current.isMiddleButtonHeld
+            MouseButton.RIGHT -> current.isRightButtonLocked
+        }
+        Log.d(TAG, "[HOLD_LOCK] target=$targetButton currentHoldState=$current alreadyLocked=$isTargetAlreadyLocked")
+        if (isTargetAlreadyLocked) return
+
+        clearAllPendingReleaseStates()
+
+        // Exclusividad mutua: liberar cualquier otro botón retenido usando el mecanismo común
+        if (current.isLeftButtonLocked || current.isMiddleButtonHeld || current.isRightButtonLocked) {
+            Log.d(TAG, "[MUTUAL_EXCLUSION] Releasing held button via releaseHeldMouseButtons() before locking $targetButton")
+            releaseHeldMouseButtons()
+        }
+
+        Log.d(TAG, "[HOLD_LOCK_DOWN] Sending DOWN for $targetButton")
+        transport.sendMouseButton(targetButton, MouseButtonAction.DOWN)
+        _mouseHoldState.value = when (targetButton) {
+            MouseButton.LEFT -> MouseHoldState(isLeftButtonLocked = true)
+            MouseButton.MIDDLE -> MouseHoldState(isMiddleButtonHeld = true)
+            MouseButton.RIGHT -> MouseHoldState(isRightButtonLocked = true)
+        }
+    }
+
+    /**
+     * Toque rápido en el área principal del trackpad (excluyendo la franja derecha de scroll)
+     * cuando algún botón está bloqueado:
+     * - Si el ajuste [PointerMovementConfig.trackpadTapReleasesButtonsEnabled] está desactivado,
+     *   no dispara la liberación desde el trackpad.
+     * - Si LEFT está bloqueado, invoca [handleLockedDragButtonReleaseTap] para LEFT.
+     * - Si RIGHT está bloqueado, invoca [handleLockedDragButtonReleaseTap] para RIGHT.
+     * - Si MIDDLE está bloqueado, libera inmediatamente el botón retenido.
+     */
+    fun onTrackpadReleaseLockedButtonTap() {
+        if (!_pointerConfig.value.trackpadTapReleasesButtonsEnabled) {
+            Log.d(TAG, "[TRACKPAD_RELEASE_TAP_DISABLED] Ignored because trackpadTapReleasesButtonsEnabled=false")
+            return
+        }
+        val current = _mouseHoldState.value
+        Log.d(TAG, "[TRACKPAD_RELEASE_TAP] currentHoldState=$current")
+        when {
+            current.isLeftButtonLocked ->
+                handleLockedDragButtonReleaseTap(targetButton = MouseButton.LEFT, source = "TRACKPAD")
+            current.isRightButtonLocked ->
+                handleLockedDragButtonReleaseTap(targetButton = MouseButton.RIGHT, source = "TRACKPAD")
+            current.isMiddleButtonHeld ->
+                releaseMiddleButtonOnly()
+        }
+    }
+
+    /**
+     * Toque rápido normal de un dedo sobre el área principal del trackpad cuando ningún botón
+     * está bloqueado: genera un clic izquierdo normal (BTN|L|C) si [PointerMovementConfig.tapToClickEnabled]
+     * está activado. Dos toques consecutivos envían exactamente dos BTN|L|C para que Windows
+     * reconozca el doble clic con su intervalo nativo.
+     */
+    fun onTrackpadNormalSingleTap() {
+        if (!_pointerConfig.value.tapToClickEnabled) {
+            return
+        }
+        val holdState = _mouseHoldState.value
+        if (holdState.isLeftButtonLocked || holdState.isMiddleButtonHeld || holdState.isRightButtonLocked) {
+            // Protección estricta: nunca emitir clic normal mientras exista un botón retenido.
+            return
+        }
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+
+        cancelActiveInertia()
+        Log.d(TAG, "[TRACKPAD_NORMAL_TAP] Sending BTN|L|C")
+        transport.sendMouseButton(MouseButton.LEFT, MouseButtonAction.CLICK)
+    }
+
+    /**
+     * Máquina de estados centralizada para liberar un botón de arrastre bloqueado (LEFT o RIGHT)
+     * desde el botón correspondiente o desde el Trackpad.
+     *
+     * - En modo [DragReleaseMethod.SINGLE_TAP]:
+     *   Un solo toque ejecuta la misma secuencia probada en orden estricto FIFO:
+     *   1) BTN|<L|R>|U
+     *   2) BTN|<L|R>|C
+     *   y limpia el estado pendiente y el indicador visual únicamente tras completar la secuencia.
+     *
+     * - En modo [DragReleaseMethod.DOUBLE_TAP] (valor por defecto, comportamiento original intacto):
+     *   1) Primer toque (o toque fuera de [doubleTapReleaseIntervalMs]):
+     *      Registra la marca de tiempo pendiente del botón objetivo, envía BTN|<L|R>|U y mantiene
+     *      el indicador visual bloqueado activo.
+     *   2) Segundo toque dentro de [doubleTapReleaseIntervalMs]:
+     *      Limpia el estado pendiente del botón objetivo, envía BTN|<L|R>|C y apaga el indicador visual.
+     */
+    private fun handleLockedDragButtonReleaseTap(targetButton: MouseButton, source: String) {
+        if (targetButton != MouseButton.LEFT && targetButton != MouseButton.RIGHT) return
+
+        cancelActiveInertia()
+        val current = _mouseHoldState.value
+        val isTargetLocked = when (targetButton) {
+            MouseButton.LEFT -> current.isLeftButtonLocked
+            MouseButton.RIGHT -> current.isRightButtonLocked
+            MouseButton.MIDDLE -> false
+        }
+        if (!isTargetLocked) {
+            return
+        }
+
+        val transport = transportRef.value
+        if (transport == null || _connectionState.value !is ConnectionState.Connected) {
+            Log.w(TAG, "[DRAG_RELEASE_NO_CONNECTION] button=$targetButton source=$source -> clearing hold state")
+            clearPendingReleaseStateFor(targetButton)
+            clearHoldStateFor(targetButton)
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        val releaseMethod = _pointerConfig.value.dragReleaseMethod
+
+        if (releaseMethod == DragReleaseMethod.SINGLE_TAP) {
+            clearPendingReleaseStateFor(targetButton)
+            Log.d(
+                TAG,
+                "[DRAG_RELEASE_SINGLE_TAP] button=$targetButton source=$source -> sending BTN|${targetButton.code}|U then BTN|${targetButton.code}|C"
+            )
+            transport.sendMouseButton(targetButton, MouseButtonAction.UP)
+            transport.sendMouseButton(targetButton, MouseButtonAction.CLICK)
+            clearHoldStateFor(targetButton)
+            lastButtonToggleMs = now
+            return
+        }
+
+        // Modo DOUBLE_TAP (lógica original preservada intacta, con estado pendiente aislado por botón)
+        val configuredIntervalMs = _pointerConfig.value.doubleTapReleaseIntervalMs.coerceIn(300L, 1200L)
+        val firstTapMs = getPendingReleaseFirstTapMs(targetButton)
+        val elapsedMs = if (firstTapMs > 0L) now - firstTapMs else -1L
+
+        if (firstTapMs > 0L && elapsedMs in 1L..configuredIntervalMs) {
+            // Segundo toque dentro del intervalo configurado: completar liberación y apagar indicador visual
+            clearPendingReleaseStateFor(targetButton)
+            Log.d(
+                TAG,
+                "[DRAG_RELEASE_TAP_2_COMPLETE] button=$targetButton source=$source elapsed=${elapsedMs}ms (limit=${configuredIntervalMs}ms) -> sending BTN|${targetButton.code}|C and unlocking UI"
+            )
+            transport.sendMouseButton(targetButton, MouseButtonAction.CLICK)
+            clearHoldStateFor(targetButton)
+            lastButtonToggleMs = now
+        } else {
+            // Primer toque (o segundo toque fuera del intervalo configurado): iniciar nueva secuencia
+            // enviando BTN|<L|R>|U y manteniendo activo el indicador visual ámbar.
+            setPendingReleaseFirstTapMs(targetButton, now)
+            Log.d(
+                TAG,
+                "[DRAG_RELEASE_TAP_1_PENDING] button=$targetButton source=$source prevElapsed=${elapsedMs}ms (limit=${configuredIntervalMs}ms) -> sending BTN|${targetButton.code}|U and keeping UI locked"
+            )
+            transport.sendMouseButton(targetButton, MouseButtonAction.UP)
+        }
+    }
+
+    private fun getPendingReleaseFirstTapMs(button: MouseButton): Long = when (button) {
+        MouseButton.LEFT -> pendingLeftReleaseFirstTapMs
+        MouseButton.RIGHT -> pendingRightReleaseFirstTapMs
+        MouseButton.MIDDLE -> 0L
+    }
+
+    private fun setPendingReleaseFirstTapMs(button: MouseButton, timestampMs: Long) {
+        when (button) {
+            MouseButton.LEFT -> pendingLeftReleaseFirstTapMs = timestampMs
+            MouseButton.RIGHT -> pendingRightReleaseFirstTapMs = timestampMs
+            MouseButton.MIDDLE -> Unit
+        }
+    }
+
+    private fun clearPendingReleaseStateFor(button: MouseButton) {
+        setPendingReleaseFirstTapMs(button, 0L)
+    }
+
+    private fun clearAllPendingReleaseStates() {
+        pendingLeftReleaseFirstTapMs = 0L
+        pendingRightReleaseFirstTapMs = 0L
+    }
+
+    private fun clearHoldStateFor(button: MouseButton) {
+        val current = _mouseHoldState.value
+        _mouseHoldState.value = when (button) {
+            MouseButton.LEFT -> current.copy(isLeftButtonLocked = false)
+            MouseButton.RIGHT -> current.copy(isRightButtonLocked = false)
+            MouseButton.MIDDLE -> current.copy(isMiddleButtonHeld = false)
+        }
+    }
+
+    /**
+     * Libera exclusivamente el botón central (MIDDLE / MMB) en un único toque, sin depender
+     * en ningún caso de la configuración Single Tap / Double Tap de LEFT o RIGHT ni enviar
+     * eventos UP duplicados.
+     */
+    private fun releaseMiddleButtonOnly() {
+        cancelActiveInertia()
+        val state = _mouseHoldState.value
+        if (!state.isMiddleButtonHeld) {
+            return
+        }
+        val transport = transportRef.value
+        if (transport != null && _connectionState.value is ConnectionState.Connected) {
+            Log.d(TAG, "[RELEASE_MIDDLE_ONLY] Sending single BTN|M|U")
+            transport.sendMouseButton(MouseButton.MIDDLE, MouseButtonAction.UP)
+        }
+        clearHoldStateFor(MouseButton.MIDDLE)
+    }
+
+    private fun releaseHeldMouseButtons() {
+        cancelActiveInertia()
+        clearAllPendingReleaseStates()
+        val state = _mouseHoldState.value
+        val transport = transportRef.value
+        if (transport == null) {
+            Log.w(TAG, "[RELEASE_HELD_NO_TRANSPORT] Cannot send UP: transportRef is null (state=$state)")
+            _mouseHoldState.value = MouseHoldState()
+            return
+        }
+        if (state.isLeftButtonLocked) {
+            Log.d(TAG, "[RELEASE_HELD] Sending BTN|L|U")
+            transport.sendMouseButton(MouseButton.LEFT, MouseButtonAction.UP)
+        }
+        if (state.isMiddleButtonHeld) {
+            Log.d(TAG, "[RELEASE_HELD] Sending BTN|M|U")
+            transport.sendMouseButton(MouseButton.MIDDLE, MouseButtonAction.UP)
+        }
+        if (state.isRightButtonLocked) {
+            Log.d(TAG, "[RELEASE_HELD] Sending BTN|R|U")
+            transport.sendMouseButton(MouseButton.RIGHT, MouseButtonAction.UP)
+        }
+        _mouseHoldState.value = MouseHoldState()
+    }
+
+    fun sendPingTest() {
+        val transport = transportRef.value
+        if (transport == null) {
+            val locCtx = AppLocaleHelper.localizedContext(appContext, _appLanguage.value)
+            _pingState.value = PingState.Failed(locCtx.getString(R.string.err_no_active_connection))
+            return
+        }
+        transport.sendPing()
+    }
+
+    /**
+     * Ejecuta una acción rápida atómica (Copiar, Pegar o Cambiar ventana) únicamente si
+     * la conexión está activa, aplicando debounce para evitar repeticiones accidentales
+     * y sin alterar ningún estado de arrastre persistente del mouse.
+     */
+    fun onProductivityAction(action: ProductivityAction) {
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) {
+            Log.d(TAG, "[ACTION_SKIP_DISCONNECTED] Ignored $action while not connected")
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val elapsedMs = now - lastProductivityActionMs
+        if (elapsedMs < PRODUCTIVITY_ACTION_DEBOUNCE_MS) {
+            Log.d(TAG, "[ACTION_DEBOUNCE_SKIP] Ignored rapid $action (${elapsedMs}ms < ${PRODUCTIVITY_ACTION_DEBOUNCE_MS}ms)")
+            return
+        }
+        lastProductivityActionMs = now
+        Log.d(TAG, "[ACTION_TRIGGER] Sending $action")
+        transport.sendProductivityAction(action)
+    }
+
+    fun toggleKeyboardMode() {
+        _keyboardMode.value = when (_keyboardMode.value) {
+            KeyboardMode.ALPHANUMERIC -> KeyboardMode.NUMERIC_NAV
+            KeyboardMode.NUMERIC_NAV -> KeyboardMode.ALPHANUMERIC
+        }
+    }
+
+    fun onKeyboardTextInput(text: String) {
+        if (text.isEmpty()) return
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+        transport.sendUnicodeText(text)
+    }
+
+    fun onKeyboardVirtualKey(keyCode: String, modifierMask: Int = 0) {
+        if (keyCode.isBlank()) return
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+        transport.sendVirtualKey(keyCode, modifierMask)
+    }
+
+    // --- Controles de configuración del puntero e inercia (aplicación y persistencia inmediata) ---
+
+    fun updateSensitivity(value: Float) {
+        val clamped = value.coerceIn(PointerMovementConfig.SENSITIVITY_RANGE)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(sensitivity = clamped))
+    }
+
+    fun updateAcceleration(value: Float) {
+        val clamped = value.coerceIn(PointerMovementConfig.ACCELERATION_RANGE)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(accelerationFactor = clamped))
+    }
+
+    fun updateSmoothing(value: Float) {
+        val clamped = value.coerceIn(PointerMovementConfig.SMOOTHING_RANGE)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(smoothingFactor = clamped))
+    }
+
+    fun updateButtonLockHoldDurationMs(durationMs: Long) {
+        val clamped = durationMs.toFloat()
+            .coerceIn(PointerMovementConfig.BUTTON_LOCK_HOLD_DURATION_MS_RANGE)
+            .toLong()
+        applyAndSavePointerConfig(_pointerConfig.value.copy(buttonLockHoldDurationMs = clamped))
+    }
+
+    fun updateDragReleaseMethod(method: DragReleaseMethod) {
+        clearAllPendingReleaseStates()
+        applyAndSavePointerConfig(_pointerConfig.value.copy(dragReleaseMethod = method))
+    }
+
+    fun updateDoubleTapReleaseIntervalMs(intervalMs: Long) {
+        val clamped = intervalMs.toFloat()
+            .coerceIn(PointerMovementConfig.DOUBLE_TAP_RELEASE_INTERVAL_MS_RANGE)
+            .toLong()
+        applyAndSavePointerConfig(_pointerConfig.value.copy(doubleTapReleaseIntervalMs = clamped))
+    }
+
+    fun updateScrollSpeed(speed: Float) {
+        val clamped = speed.coerceIn(PointerMovementConfig.SCROLL_SPEED_RANGE)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(scrollSpeed = clamped))
+    }
+
+    fun updateTapToClickEnabled(enabled: Boolean) {
+        applyAndSavePointerConfig(_pointerConfig.value.copy(tapToClickEnabled = enabled))
+    }
+
+    fun updateTrackpadTapReleasesButtonsEnabled(enabled: Boolean) {
+        applyAndSavePointerConfig(_pointerConfig.value.copy(trackpadTapReleasesButtonsEnabled = enabled))
+    }
+
+    fun updateDragActivationMode(mode: PersistentDragActivationMode) {
+        // Cambiar el modo de activación nunca modifica los tiempos del otro modo ni suelta botones retenidos.
+        applyAndSavePointerConfig(_pointerConfig.value.copy(dragActivationMode = mode))
+    }
+
+    fun updateDoubleTapProtectionIntervalMs(intervalMs: Long) {
+        val clamped = TrackpadTapGestureController.clampDoubleTapProtectionMs(intervalMs)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(doubleTapProtectionIntervalMs = clamped))
+    }
+
+    fun updateSingleTouchHoldActivationMs(durationMs: Long) {
+        val clamped = TrackpadTapGestureController.clampSingleTouchHoldMs(durationMs)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(singleTouchHoldActivationMs = clamped))
+    }
+
+    fun restoreDefaultDragActivationTimings() {
+        applyAndSavePointerConfig(
+            _pointerConfig.value.copy(
+                doubleTapProtectionIntervalMs = PointerMovementConfig.DEFAULT_DOUBLE_TAP_PROTECTION_INTERVAL_MS,
+                singleTouchHoldActivationMs = PointerMovementConfig.DEFAULT_SINGLE_TOUCH_HOLD_ACTIVATION_MS
+            )
+        )
+    }
+
+    fun updateInertiaEnabled(enabled: Boolean) {
+        if (!enabled) {
+            cancelActiveInertia()
+        }
+        val updatedInertia = _pointerConfig.value.inertia.copy(isEnabled = enabled)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(inertia = updatedInertia))
+    }
+
+    fun updateInertiaIntensity(value: Float) {
+        val clamped = value.coerceIn(PointerInertiaConfig.IMPULSE_INTENSITY_RANGE)
+        val updatedInertia = _pointerConfig.value.inertia.copy(impulseIntensity = clamped)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(inertia = updatedInertia))
+    }
+
+    fun updateInertiaDurationMs(durationMs: Long) {
+        val clamped = durationMs.toFloat()
+            .coerceIn(PointerInertiaConfig.DURATION_MS_RANGE)
+            .toLong()
+        val updatedInertia = _pointerConfig.value.inertia.copy(durationMs = clamped)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(inertia = updatedInertia))
+    }
+
+    fun updateInertiaDeceleration(value: Float) {
+        val clamped = value.coerceIn(PointerInertiaConfig.DECELERATION_RANGE)
+        val updatedInertia = _pointerConfig.value.inertia.copy(decelerationRate = clamped)
+        applyAndSavePointerConfig(_pointerConfig.value.copy(inertia = updatedInertia))
+    }
+
+    fun resetPointerSettingsToDefault() {
+        cancelActiveInertia()
+        val defaults = PointerMovementConfig()
+        applyAndSavePointerConfig(defaults)
+    }
+
+    private fun applyAndSavePointerConfig(newConfig: PointerMovementConfig) {
+        _pointerConfig.value = newConfig
+        pointerProcessor.config = newConfig
+        prefs.edit()
+            .putFloat(KEY_POINTER_SENSITIVITY, newConfig.sensitivity)
+            .putFloat(KEY_POINTER_ACCELERATION, newConfig.accelerationFactor)
+            .putFloat(KEY_POINTER_SMOOTHING, newConfig.smoothingFactor)
+            .putLong(KEY_BUTTON_LOCK_HOLD_DURATION_MS, newConfig.buttonLockHoldDurationMs)
+            .putString(KEY_DRAG_RELEASE_METHOD, newConfig.dragReleaseMethod.prefValue)
+            .putLong(KEY_DOUBLE_TAP_RELEASE_INTERVAL_MS, newConfig.doubleTapReleaseIntervalMs)
+            .putFloat(KEY_SCROLL_SPEED, newConfig.scrollSpeed)
+            .putBoolean(KEY_TAP_TO_CLICK_ENABLED, newConfig.tapToClickEnabled)
+            .putBoolean(KEY_TRACKPAD_TAP_RELEASES_BUTTONS_ENABLED, newConfig.trackpadTapReleasesButtonsEnabled)
+            .putString(KEY_DRAG_ACTIVATION_MODE, newConfig.dragActivationMode.prefValue)
+            .putLong(KEY_DOUBLE_TAP_PROTECTION_INTERVAL_MS, newConfig.doubleTapProtectionIntervalMs)
+            .putLong(KEY_SINGLE_TOUCH_HOLD_ACTIVATION_MS, newConfig.singleTouchHoldActivationMs)
+            .putBoolean(KEY_INERTIA_ENABLED, newConfig.inertia.isEnabled)
+            .putFloat(KEY_INERTIA_INTENSITY, newConfig.inertia.impulseIntensity)
+            .putLong(KEY_INERTIA_DURATION_MS, newConfig.inertia.durationMs)
+            .putFloat(KEY_INERTIA_DECELERATION, newConfig.inertia.decelerationRate)
+            .apply()
+    }
+
+    private fun loadPointerConfigFromPrefs(): PointerMovementConfig {
+        val sensitivity = prefs.getFloat(
+            KEY_POINTER_SENSITIVITY,
+            PointerMovementConfig.DEFAULT_SENSITIVITY
+        ).coerceIn(PointerMovementConfig.SENSITIVITY_RANGE)
+
+        val acceleration = prefs.getFloat(
+            KEY_POINTER_ACCELERATION,
+            PointerMovementConfig.DEFAULT_ACCELERATION
+        ).coerceIn(PointerMovementConfig.ACCELERATION_RANGE)
+
+        val smoothing = prefs.getFloat(
+            KEY_POINTER_SMOOTHING,
+            PointerMovementConfig.DEFAULT_SMOOTHING
+        ).coerceIn(PointerMovementConfig.SMOOTHING_RANGE)
+
+        val buttonLockHoldDurationMs = prefs.getLong(
+            KEY_BUTTON_LOCK_HOLD_DURATION_MS,
+            PointerMovementConfig.DEFAULT_BUTTON_LOCK_HOLD_DURATION_MS
+        ).toFloat().coerceIn(PointerMovementConfig.BUTTON_LOCK_HOLD_DURATION_MS_RANGE).toLong()
+
+        val dragReleaseMethod = DragReleaseMethod.fromPrefValue(
+            prefs.getString(
+                KEY_DRAG_RELEASE_METHOD,
+                PointerMovementConfig.DEFAULT_DRAG_RELEASE_METHOD.prefValue
+            )
+        )
+
+        val doubleTapReleaseIntervalMs = prefs.getLong(
+            KEY_DOUBLE_TAP_RELEASE_INTERVAL_MS,
+            PointerMovementConfig.DEFAULT_DOUBLE_TAP_RELEASE_INTERVAL_MS
+        ).toFloat().coerceIn(PointerMovementConfig.DOUBLE_TAP_RELEASE_INTERVAL_MS_RANGE).toLong()
+
+        val scrollSpeed = prefs.getFloat(
+            KEY_SCROLL_SPEED,
+            PointerMovementConfig.DEFAULT_SCROLL_SPEED
+        ).coerceIn(PointerMovementConfig.SCROLL_SPEED_RANGE)
+
+        val tapToClickEnabled = prefs.getBoolean(
+            KEY_TAP_TO_CLICK_ENABLED,
+            PointerMovementConfig.DEFAULT_TAP_TO_CLICK_ENABLED
+        )
+
+        val trackpadTapReleasesButtonsEnabled = prefs.getBoolean(
+            KEY_TRACKPAD_TAP_RELEASES_BUTTONS_ENABLED,
+            PointerMovementConfig.DEFAULT_TRACKPAD_TAP_RELEASES_BUTTONS_ENABLED
+        )
+
+        val hasExplicitActivationMode = prefs.contains(KEY_DRAG_ACTIVATION_MODE)
+        val isExistingInstallation = prefs.contains(KEY_POINTER_SENSITIVITY) ||
+            prefs.contains(KEY_TAP_TO_CLICK_ENABLED) ||
+            prefs.contains(KEY_IP)
+        val dragActivationMode = TrackpadTapGestureController.resolveActivationMode(
+            hasExplicitPref = hasExplicitActivationMode,
+            storedPrefValue = prefs.getString(KEY_DRAG_ACTIVATION_MODE, null),
+            isExistingInstallation = isExistingInstallation
+        )
+        if (!hasExplicitActivationMode) {
+            prefs.edit().putString(KEY_DRAG_ACTIVATION_MODE, dragActivationMode.prefValue).apply()
+        }
+
+        val doubleTapProtectionIntervalMs = TrackpadTapGestureController.clampDoubleTapProtectionMs(
+            try {
+                prefs.getLong(
+                    KEY_DOUBLE_TAP_PROTECTION_INTERVAL_MS,
+                    PointerMovementConfig.DEFAULT_DOUBLE_TAP_PROTECTION_INTERVAL_MS
+                )
+            } catch (_: ClassCastException) {
+                PointerMovementConfig.DEFAULT_DOUBLE_TAP_PROTECTION_INTERVAL_MS
+            }
+        )
+
+        val singleTouchHoldActivationMs = TrackpadTapGestureController.clampSingleTouchHoldMs(
+            try {
+                prefs.getLong(
+                    KEY_SINGLE_TOUCH_HOLD_ACTIVATION_MS,
+                    PointerMovementConfig.DEFAULT_SINGLE_TOUCH_HOLD_ACTIVATION_MS
+                )
+            } catch (_: ClassCastException) {
+                PointerMovementConfig.DEFAULT_SINGLE_TOUCH_HOLD_ACTIVATION_MS
+            }
+        )
+
+        val inertiaEnabled = prefs.getBoolean(
+            KEY_INERTIA_ENABLED,
+            PointerInertiaConfig.DEFAULT_INERTIA_ENABLED
+        )
+
+        val inertiaIntensity = prefs.getFloat(
+            KEY_INERTIA_INTENSITY,
+            PointerInertiaConfig.DEFAULT_IMPULSE_INTENSITY
+        ).coerceIn(PointerInertiaConfig.IMPULSE_INTENSITY_RANGE)
+
+        val inertiaDurationMs = prefs.getLong(
+            KEY_INERTIA_DURATION_MS,
+            PointerInertiaConfig.DEFAULT_DURATION_MS
+        ).toFloat().coerceIn(PointerInertiaConfig.DURATION_MS_RANGE).toLong()
+
+        val inertiaDecel = prefs.getFloat(
+            KEY_INERTIA_DECELERATION,
+            PointerInertiaConfig.DEFAULT_DECELERATION_RATE
+        ).coerceIn(PointerInertiaConfig.DECELERATION_RANGE)
+
+        return PointerMovementConfig(
+            sensitivity = sensitivity,
+            accelerationFactor = acceleration,
+            smoothingFactor = smoothing,
+            buttonLockHoldDurationMs = buttonLockHoldDurationMs,
+            dragReleaseMethod = dragReleaseMethod,
+            doubleTapReleaseIntervalMs = doubleTapReleaseIntervalMs,
+            scrollSpeed = scrollSpeed,
+            tapToClickEnabled = tapToClickEnabled,
+            trackpadTapReleasesButtonsEnabled = trackpadTapReleasesButtonsEnabled,
+            dragActivationMode = dragActivationMode,
+            doubleTapProtectionIntervalMs = doubleTapProtectionIntervalMs,
+            singleTouchHoldActivationMs = singleTouchHoldActivationMs,
+            inertia = PointerInertiaConfig(
+                isEnabled = inertiaEnabled,
+                impulseIntensity = inertiaIntensity,
+                durationMs = inertiaDurationMs,
+                decelerationRate = inertiaDecel
+            )
+        )
+    }
+
+    // --- Eventos del Trackpad, Scroll e Inercia ---
+
+    fun onTrackpadTouchStart() {
+        cancelActiveInertia()
+        pointerProcessor.onTouchStart()
+    }
+
+    fun onTrackpadScrollStart() {
+        scrollResidualWheelUnits = 0f
+    }
+
+    fun onTrackpadScrollEnd() {
+        scrollResidualWheelUnits = 0f
+    }
+
+    /**
+     * Navegación Atrás (Alt + Flecha Izquierda) para navegadores, Explorador de archivos y apps Windows.
+     * Reutiliza el protocolo atómico existente KEY|LEFT|2 sin cambios en el receptor Windows.
+     */
+    fun onNavigateBack() {
+        dispatchNavigationAction(keyCode = "LEFT")
+    }
+
+    /**
+     * Navegación Adelante (Alt + Flecha Derecha) para navegadores, Explorador de archivos y apps Windows.
+     * Reutiliza el protocolo atómico existente KEY|RIGHT|2 sin cambios en el receptor Windows.
+     */
+    fun onNavigateForward() {
+        dispatchNavigationAction(keyCode = "RIGHT")
+    }
+
+    private fun dispatchNavigationAction(keyCode: String) {
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNavigationActionTimeMs < NAVIGATION_ACTION_DEBOUNCE_MS) return
+        lastNavigationActionTimeMs = now
+        transport.sendVirtualKey(keyCode, KeyboardModifierMask.ALT)
+    }
+
+    /**
+     * Desplazamiento vertical continuo en la franja derecha del trackpad.
+     * - rawDy > 0 (dedo hacia abajo) -> wheelDelta < 0 (desplaza el contenido hacia abajo).
+     * - rawDy < 0 (dedo hacia arriba) -> wheelDelta > 0 (desplaza el contenido hacia arriba).
+     * No mueve el cursor ni altera ningún botón bloqueado o arrastre persistente.
+     */
+    fun onTrackpadVerticalScroll(rawDy: Float) {
+        if (kotlin.math.abs(rawDy) < SCROLL_DEAD_ZONE_PX) return
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+
+        val speedFactor = _pointerConfig.value.scrollSpeed.coerceIn(PointerMovementConfig.SCROLL_SPEED_RANGE)
+        val wheelUnits = -rawDy * BASE_SCROLL_WHEEL_UNITS_PER_PX * speedFactor
+        scrollResidualWheelUnits += wheelUnits
+
+        val steps = (scrollResidualWheelUnits / MIN_SCROLL_WHEEL_STEP).toInt()
+        if (steps != 0) {
+            val deltaToSend = steps * MIN_SCROLL_WHEEL_STEP
+            scrollResidualWheelUnits -= deltaToSend
+            transport.sendVerticalScroll(deltaToSend)
+        }
+    }
+
+    /**
+     * Toque corto discreto en la flecha superior (scrollUp=true) o inferior (scrollUp=false):
+     * respeta la velocidad de desplazamiento configurada (10%..150%) con un piso mínimo perceptible
+     * de 60 unidades (0.5 muesca estándar) para garantizar respuesta visible en aplicaciones Windows.
+     */
+    fun onTrackpadScrollStep(scrollUp: Boolean) {
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+        scrollResidualWheelUnits = 0f
+        arrowScrollResidualWheelUnits = 0f
+        val speedFactor = _pointerConfig.value.scrollSpeed.coerceIn(PointerMovementConfig.SCROLL_SPEED_RANGE)
+        val quantized = ((ARROW_TAP_BASE_WHEEL_UNITS * speedFactor) / MIN_SCROLL_WHEEL_STEP).roundToInt() *
+            MIN_SCROLL_WHEEL_STEP
+        val magnitude = quantized.coerceAtLeast(MIN_ARROW_TAP_WHEEL_UNITS)
+        val delta = if (scrollUp) magnitude else -magnitude
+        transport.sendVerticalScroll(delta)
+    }
+
+    fun onTrackpadScrollArrowRepeatStart() {
+        arrowScrollResidualWheelUnits = 0f
+    }
+
+    /**
+     * Pulso periódico de auto-repetición al mantener presionada la flecha superior o inferior.
+     * Usa acumulación acotada en múltiplos de MIN_SCROLL_WHEEL_STEP (20) sin afectar la curva táctil central.
+     */
+    fun onTrackpadScrollArrowRepeatTick(scrollUp: Boolean) {
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+
+        val speedFactor = _pointerConfig.value.scrollSpeed.coerceIn(PointerMovementConfig.SCROLL_SPEED_RANGE)
+        val direction = if (scrollUp) 1f else -1f
+        if ((direction > 0f && arrowScrollResidualWheelUnits < 0f) ||
+            (direction < 0f && arrowScrollResidualWheelUnits > 0f)
+        ) {
+            arrowScrollResidualWheelUnits = 0f
+        }
+
+        arrowScrollResidualWheelUnits += direction * ARROW_REPEAT_BASE_WHEEL_UNITS_PER_TICK * speedFactor
+        val steps = (arrowScrollResidualWheelUnits / MIN_SCROLL_WHEEL_STEP).toInt()
+        if (steps != 0) {
+            val deltaToSend = steps * MIN_SCROLL_WHEEL_STEP
+            arrowScrollResidualWheelUnits -= deltaToSend
+            transport.sendVerticalScroll(deltaToSend)
+        }
+    }
+
+    /**
+     * Detiene inmediatamente cualquier residuo o lote de scroll pendiente al soltar/cancelar la flecha,
+     * sin descartar eventos pendientes de mouse o teclado.
+     */
+    fun onTrackpadScrollArrowRepeatEnd() {
+        arrowScrollResidualWheelUnits = 0f
+        transportRef.value?.discardPendingScrollBatch()
+    }
+
+    fun onTrackpadFingerMove(rawDx: Float, rawDy: Float) {
+        val delta = pointerProcessor.processDelta(rawDx, rawDy) ?: return
+        val transport = transportRef.value ?: return
+
+        // Si había un primer toque de liberación pendiente para LEFT o RIGHT y el usuario reanuda el arrastre,
+        // cancelar la secuencia pendiente de ese botón una sola vez y re-engancharlo con DOWN antes del movimiento.
+        val holdState = _mouseHoldState.value
+        if (pendingLeftReleaseFirstTapMs > 0L && holdState.isLeftButtonLocked) {
+            pendingLeftReleaseFirstTapMs = 0L
+            Log.d(TAG, "[CANCEL_PENDING_RELEASE_ON_DRAG] Re-engaging LEFT with BTN|L|D before resuming drag")
+            transport.sendMouseButton(MouseButton.LEFT, MouseButtonAction.DOWN)
+        } else if (pendingRightReleaseFirstTapMs > 0L && holdState.isRightButtonLocked) {
+            pendingRightReleaseFirstTapMs = 0L
+            Log.d(TAG, "[CANCEL_PENDING_RELEASE_ON_DRAG] Re-engaging RIGHT with BTN|R|D before resuming drag")
+            transport.sendMouseButton(MouseButton.RIGHT, MouseButtonAction.DOWN)
+        }
+
+        transport.sendPointerDelta(delta.first, delta.second)
+    }
+
+    fun onTrackpadTouchEnd() {
+        val shouldStartInertia = pointerProcessor.prepareInertiaOnTouchEnd()
+        if (!shouldStartInertia) {
+            return
+        }
+
+        inertiaJob?.cancel()
+        inertiaJob = viewModelScope.launch {
+            val startTimeMs = System.currentTimeMillis()
+            while (isActive) {
+                delay(INERTIA_FRAME_INTERVAL_MS)
+                val elapsedMs = System.currentTimeMillis() - startTimeMs
+                val step = pointerProcessor.nextInertiaStep(elapsedMs) ?: break
+                if (step.first != 0 || step.second != 0) {
+                    transportRef.value?.sendPointerDelta(step.first, step.second)
+                }
+            }
+        }
+    }
+
+    private fun cancelActiveInertia() {
+        inertiaJob?.cancel()
+        inertiaJob = null
+        pointerProcessor.stopInertia()
+    }
+
+    override fun onCleared() {
+        cancelActiveInertia()
+        // NO se desconecta: la conexión pertenece al servicio en primer plano.
+        if (isServiceBound) {
+            try {
+                appContext.unbindService(serviceConnection)
+            } catch (_: IllegalArgumentException) {
+            }
+            isServiceBound = false
+        }
+        super.onCleared()
+    }
+
+    private object AutoConnectSessionGate {
+        val hasAttemptedLaunchAutoConnect = AtomicBoolean(false)
+        val manualDisconnectInCurrentSession = AtomicBoolean(false)
+    }
+
+    companion object {
+        private const val TAG = "ConnectionViewModel"
+        private const val PREFS_NAME = "android_remote_connection_prefs"
+        private const val KEY_IP = "wifi_ip"
+        private const val KEY_PORT = "wifi_port"
+        private const val KEY_AUTO_RECONNECT = "wifi_auto_reconnect"
+        private const val DEFAULT_IP = "192.168.1.100"
+        private const val DEFAULT_PORT = "45678"
+
+        private const val KEY_REMEMBER_LAST_COMPUTER = "auto_conn_remember_last_computer"
+        private const val KEY_AUTO_CONNECT_ON_LAUNCH = "auto_conn_on_launch"
+        private const val KEY_SAVED_PC_SCHEMA_VERSION = "saved_pc_schema_version"
+        private const val KEY_SAVED_PC_NAME = "saved_pc_name"
+        private const val KEY_SAVED_PC_IP = "saved_pc_ip"
+        private const val KEY_SAVED_PC_PORT = "saved_pc_port"
+        private const val KEY_SAVED_PC_CHANNEL = "saved_pc_channel"
+        private const val KEY_SAVED_PC_RECEIVER_ID = "saved_pc_receiver_id"
+
+        private const val AUTO_CONNECT_SOCKET_TIMEOUT_MS = 2500
+        private const val AUTO_CONNECT_DIRECT_WAIT_MS = 5500L
+        private const val MANUAL_CONNECT_SOCKET_TIMEOUT_MS = 5000
+
+        private const val KEY_POINTER_SENSITIVITY = "pointer_sensitivity"
+        private const val KEY_POINTER_ACCELERATION = "pointer_acceleration"
+        private const val KEY_POINTER_SMOOTHING = "pointer_smoothing"
+        private const val KEY_BUTTON_LOCK_HOLD_DURATION_MS = "pointer_button_lock_hold_duration_ms"
+        private const val KEY_DRAG_RELEASE_METHOD = "pointer_drag_release_method"
+        private const val KEY_DOUBLE_TAP_RELEASE_INTERVAL_MS = "pointer_double_tap_release_interval_ms"
+        private const val KEY_SCROLL_SPEED = "pointer_scroll_speed"
+        private const val KEY_TAP_TO_CLICK_ENABLED = "pointer_tap_to_click_enabled"
+        private const val KEY_TRACKPAD_TAP_RELEASES_BUTTONS_ENABLED = "pointer_trackpad_tap_releases_buttons_enabled"
+        private const val KEY_DRAG_ACTIVATION_MODE = "pointer_drag_activation_mode"
+        private const val KEY_DOUBLE_TAP_PROTECTION_INTERVAL_MS = "pointer_double_tap_protection_interval_ms"
+        private const val KEY_SINGLE_TOUCH_HOLD_ACTIVATION_MS = "pointer_single_touch_hold_activation_ms"
+        private const val KEY_INERTIA_ENABLED = "pointer_inertia_enabled"
+        private const val KEY_INERTIA_INTENSITY = "pointer_inertia_intensity"
+        private const val KEY_INERTIA_DURATION_MS = "pointer_inertia_duration_ms"
+        private const val KEY_INERTIA_DECELERATION = "pointer_inertia_deceleration"
+        private const val KEY_ACCENT_THEME = "app_accent_theme"
+        private const val KEY_APPEARANCE_MODE = "app_appearance_mode"
+        private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_WORKSPACE_SWAPPED = "workspace_swapped"
+        private const val KEY_SPECIAL_KEYS_POSITION = "keyboard_special_keys_position"
+        private const val KEY_TOOLBAR_POSITION = "workspace_toolbar_position"
+        private const val KEY_KEYBOARD_SIZE = "keyboard_size"
+        private const val KEY_LAST_SETTINGS_TAB = "settings_last_tab"
+        private const val KEY_SCROLL_CONNECTION = "settings_scroll_connection"
+        private const val KEY_SCROLL_MOUSE = "settings_scroll_mouse"
+        private const val KEY_SCROLL_KEYBOARD = "settings_scroll_keyboard"
+        private const val KEY_SCROLL_APPEARANCE = "settings_scroll_appearance"
+        private const val KEY_HAPTIC_ENABLED = "haptic_enabled"
+        private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
+        private const val KEY_HAPTIC_SCOPE = "haptic_scope"
+        private const val KEY_HAPTIC_ENGINE = "haptic_engine"
+        private const val KEY_HAPTIC_TRIGGER_MODE = "haptic_trigger_mode"
+        private const val KEY_BACKSPACE_REPEAT_ENABLED = "keyboard_backspace_repeat_enabled"
+        private const val KEY_BACKSPACE_INITIAL_DELAY_MS = "keyboard_backspace_initial_delay_ms"
+        private const val KEY_BACKSPACE_REPEAT_INTERVAL_MS = "keyboard_backspace_repeat_interval_ms"
+
+        private const val INERTIA_FRAME_INTERVAL_MS = 16L
+        private const val CLICK_DEBOUNCE_MS = 100L
+        private const val PRODUCTIVITY_ACTION_DEBOUNCE_MS = 280L
+        private const val NAVIGATION_ACTION_DEBOUNCE_MS = 180L
+        private const val WORKSPACE_SWAP_DEBOUNCE_MS = 250L
+
+        private const val SCROLL_DEAD_ZONE_PX = 0.35f
+        private const val BASE_SCROLL_WHEEL_UNITS_PER_PX = 1.6f
+        private const val MIN_SCROLL_WHEEL_STEP = 20
+        private const val STANDARD_WHEEL_NOTCH = 120
+        private const val ARROW_TAP_BASE_WHEEL_UNITS = 240f
+        private const val MIN_ARROW_TAP_WHEEL_UNITS = 60
+        private const val ARROW_REPEAT_BASE_WHEEL_UNITS_PER_TICK = 200f
+    }
+}

@@ -1,0 +1,56 @@
+# Android & Gradle build outputs and caches
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# .NET & Windows build outputs and local SDK
+.dotnet/
+windows-receiver/**/bin/
+windows-receiver/**/obj/
+windows-receiver/.vs/
+windows-receiver/*.user
+*.exe
+*.dll
+*.pdb
+
+# IDE & OS temporary files
+.idea/
+*.iml
+.vscode/
+*.suo
+*.tmp
+*.log
+Thumbs.db
+Desktop.ini
+
+# Release, testing, backup, historical and diagnostic directories
+Actual/
+Pruebas/
+Respaldo/
+backups/
+staging/
+diag-c5-2-c8/
+windows-receiver/iniciar-receptor.bat
+
+# Secrets, signing material, certificates, credentials & trusted device stores
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.pem
+*.key
+*.crt
+*.cer
+*.env
+.env.*
+*credentials*
+*secret*
+trusted-devices.json
+pairing-secrets*
+receiver-ui-prefs.json
+elevated-policy.json

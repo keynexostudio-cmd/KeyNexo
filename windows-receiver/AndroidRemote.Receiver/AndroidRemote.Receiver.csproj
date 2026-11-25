@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AndroidRemote.Receiver</RootNamespace>
+    <AssemblyName>AndroidRemote.Receiver</AssemblyName>
+    <Version>1.2.6.2</Version>
+    <AssemblyVersion>1.2.6.2</AssemblyVersion>
+    <FileVersion>1.2.6.2</FileVersion>
+    <InformationalVersion>1.2.6.2-phase-d.2.6.2</InformationalVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AndroidRemote.InputCore\AndroidRemote.InputCore.csproj" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <InternalsVisibleTo Include="AndroidRemote.Receiver.Tests" />
+  </ItemGroup>
+
+</Project>

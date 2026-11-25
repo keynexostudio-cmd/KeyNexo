@@ -1,0 +1,1123 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using AndroidRemote.Receiver.Input;
+using AndroidRemote.Receiver.Networking;
+using AndroidRemote.Receiver.Services;
+using Org.BouncyCastle.Crypto.Agreement.JPake;
+using Org.BouncyCastle.Crypto.Digests;
+using Org.BouncyCastle.Math;
+using Org.BouncyCastle.Security;
+
+namespace AndroidRemote.Receiver.Tests;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    public static async Task<int> Main()
+    {
+        Console.WriteLine("=== AndroidRemote Phase D.2.1 Isolated Verification Suite ===");
+        Console.WriteLine("Mode: 100% isolated loopback + simulated input injection (ZERO real desktop input)");
+        Console.WriteLine();
+
+        // Security tests S1 - S5
+        await RunTestAsync("S1a: Pairing attempt exhaustion (3 wrong attempts -> invalidated, 4th rejected, explicit reactivation)", TestS1_AttemptExhaustionAsync);
+        await RunTestAsync("S1b: Abandoned and concurrent pairing attempts cannot bypass global 3-attempt limit", TestS1_AbandonedAndConcurrentAsync);
+        await RunTestAsync("S2a: Deterministic monotonic expiration for 60s, 120s, 180s + code regeneration invalidates old tx", TestS2_DeterministicExpirationsAsync);
+        await RunTestAsync("S2b: Real elapsed-time pairing expiration over TLS", TestS2_RealElapsedTimeExpirationAsync);
+        await RunTestAsync("S3: Device revocation terminates active session, rejects re-auth, preserves other devices, allows re-pairing", TestS3_RevocationAndRePairingAsync);
+        await RunTestAsync("S4: Receiver certificate SPKI mismatch rejected before auth/input without replacing pin (Windows TLS harness)", TestS4_CertificateMismatchAsync);
+        await RunTestAsync("S5a: Interrupted pairing (pre-PAKE, during local approval, local reject, malformed commit, pre-commit)", TestS5_InterruptedPairingBoundariesAsync);
+        await RunTestAsync("S5b: Server commit succeeded but PAIR_COMPLETE lost -> authenticated reconnection recovers cleanly", TestS5_PostCommitLostCompleteRecoveryAsync);
+
+        // Input recovery tests 1 - 21
+        await RunTestAsync("R01: Successful mouse DOWN and UP", TestR01_MouseDownUpSuccess);
+        await RunTestAsync("R02: Failed mouse DOWN is not tracked as held and never replayed", TestR02_FailedMouseDown);
+        await RunTestAsync("R03: Successful DOWN followed by failed UP preserves pending release", TestR03_DownThenFailedUp);
+        await RunTestAsync("R04: Successful bounded recovery of pending UP", TestR04_PendingUpRecoveryAsync);
+        await RunTestAsync("R05: Repeated recovery failure stops after bounded attempts without busy looping", TestR05_BoundedRetryNoBusyLoopAsync);
+        await RunTestAsync("R06: Click DOWN failure aborts without UP and without replay", TestR06_ClickDownFailure);
+        await RunTestAsync("R07: Click DOWN success followed by UP failure schedules UP only (never replays click)", TestR07_ClickDownOkUpFail);
+        await RunTestAsync("R08: Disconnect during held mouse button releases cleanly", TestR08_DisconnectHeldButton);
+        await RunTestAsync("R09: Disconnect while release injection is restricted preserves pending cleanup", TestR09_DisconnectRestrictedRelease);
+        await RunTestAsync("R10: Recovery completes automatically after Windows input becomes available", TestR10_RecoveryAfterUnblockAsync);
+        await RunTestAsync("R11: No replay of failed clicks after unblocking", TestR11_NoFailedClickReplay);
+        await RunTestAsync("R12: No replay of failed drag operations after reconnection", TestR12_NoFailedDragReplayAfterReconnect);
+        await RunTestAsync("R13: Partial keyboard shortcut injection triggers immediate reverse KEYUP recovery", TestR13_PartialShortcutImmediateRecovery);
+        await RunTestAsync("R14: Failed immediate modifier release retains pending KEYUP obligation", TestR14_FailedModifierReleasePending);
+        await RunTestAsync("R15: Successful deferred modifier release clears pending KEYUP obligation", TestR15_DeferredModifierReleaseSuccessAsync);
+        await RunTestAsync("R16: Session replacement isolates stale EndSession and flushes pending cleanup safely", TestR16_SessionReplacementIsolation);
+        await RunTestAsync("R17: Simultaneous input processing and cleanup remains serialized and consistent", TestR17_ConcurrentInputAndCleanupAsync);
+        await RunTestAsync("R18: Exclusive client ownership preserved (2nd device receives SERVER_BUSY|ACTIVE_CLIENT)", TestR18_ExclusiveOwnershipAsync);
+        await RunTestAsync("R19: Normal mouse movement and scrolling regression over TLS", TestR19_MoveAndScrollRegressionAsync);
+        await RunTestAsync("R20: High-frequency movement performance regression (10,000 MOVE ops)", TestR20_HighFrequencyMovePerformance);
+        await RunTestAsync("R21: No interference with unrelated physical input (untracked Release sends 0 SendInput)", TestR21_NoUnrelatedPhysicalRelease);
+
+        Console.WriteLine();
+        Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static async Task RunTestAsync(string name, Func<Task> test)
+    {
+        try
+        {
+            await test();
+            _passed++;
+            Console.WriteLine($"[PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.WriteLine($"[FAIL] {name} -> {ex.Message}");
+        }
+    }
+
+    private static Task RunTestAsync(string name, Action test) =>
+        RunTestAsync(name, () => { test(); return Task.CompletedTask; });
+
+    private static void AssertTrue(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static void AssertEqual<T>(T expected, T actual, string message)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+            throw new InvalidOperationException($"{message} (expected={expected}, actual={actual})");
+    }
+
+    // ==================== SIMULATED INPUT INJECTOR ====================
+
+    private sealed class SimulatedInputInjector : IInputInjector
+    {
+        private readonly object _lock = new();
+        public bool FailAll { get; set; }
+        public bool FailMouseDown { get; set; }
+        public bool FailMouseUp { get; set; }
+        public int FailWin32Error { get; set; } = 5;
+        public Func<KeyStrokeStep[], InputInjectionResult>? CustomKeyHandler { get; set; }
+
+        public int MoveCount { get; private set; }
+        public int ScrollCount { get; private set; }
+        public int TotalDeltaX { get; private set; }
+        public int TotalDeltaY { get; private set; }
+        public int TotalScrollDelta { get; private set; }
+        public List<(MouseButton Button, bool Down, bool Succeeded)> MouseButtonEvents { get; } = new();
+        public List<(KeyStrokeStep[] Steps, uint Accepted)> KeyEvents { get; } = new();
+
+        public InputInjectionResult MoveCursorRelative(int dx, int dy)
+        {
+            if (FailAll) return new InputInjectionResult(0, 1, FailWin32Error);
+            lock (_lock)
+            {
+                MoveCount++;
+                TotalDeltaX += dx;
+                TotalDeltaY += dy;
+            }
+            return new InputInjectionResult(1, 1, 0);
+        }
+
+        public InputInjectionResult ScrollVertical(int wheelDelta)
+        {
+            if (FailAll) return new InputInjectionResult(0, 1, FailWin32Error);
+            lock (_lock)
+            {
+                ScrollCount++;
+                TotalScrollDelta += wheelDelta;
+            }
+            return new InputInjectionResult(1, 1, 0);
+        }
+
+        public InputInjectionResult SetMouseButton(MouseButton button, bool down)
+        {
+            bool fail = FailAll || (down && FailMouseDown) || (!down && FailMouseUp);
+            lock (_lock)
+            {
+                MouseButtonEvents.Add((button, down, !fail));
+            }
+            return fail ? new InputInjectionResult(0, 1, FailWin32Error) : new InputInjectionResult(1, 1, 0);
+        }
+
+        public InputInjectionResult SendKeySteps(ReadOnlySpan<KeyStrokeStep> steps)
+        {
+            KeyStrokeStep[] arr = steps.ToArray();
+            InputInjectionResult res;
+            if (CustomKeyHandler is not null)
+            {
+                res = CustomKeyHandler(arr);
+            }
+            else if (FailAll)
+            {
+                res = new InputInjectionResult(0, (uint)arr.Length, FailWin32Error);
+            }
+            else
+            {
+                res = new InputInjectionResult((uint)arr.Length, (uint)arr.Length, 0);
+            }
+
+            lock (_lock)
+            {
+                KeyEvents.Add((arr, res.AcceptedCount));
+            }
+            return res;
+        }
+
+        public InputInjectionResult SendUnicodeText(string text)
+        {
+            uint expected = (uint)(text.Length * 2);
+            return FailAll
+                ? new InputInjectionResult(0, expected, FailWin32Error)
+                : new InputInjectionResult(expected, expected, 0);
+        }
+    }
+
+    // ==================== ISOLATED TEST RECEIVER HARNESS ====================
+
+    private sealed class IsolatedServerHarness : IAsyncDisposable
+    {
+        public string TempDir { get; }
+        public string ReceiverId { get; }
+        public ReceiverCertificateStore CertStore { get; }
+        public AuthorizedDeviceStore DeviceStore { get; }
+        public PairingSessionManager PairingManager { get; }
+        public SimulatedInputInjector Injector { get; }
+        public TcpRemoteServer Server { get; }
+        public ConcurrentQueue<string> Logs { get; } = new();
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _serverTask;
+
+        public int Port => Server.BoundPort;
+
+        public IsolatedServerHarness(
+            Func<long>? tickProvider = null,
+            long? tickFreq = null,
+            string? receiverId = null,
+            bool enableInputInjection = true)
+        {
+            TempDir = Path.Combine(Path.GetTempPath(), "AndroidRemote_D21_Test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(TempDir);
+            ReceiverId = receiverId ?? Guid.NewGuid().ToString("D");
+            CertStore = new ReceiverCertificateStore(TempDir, Logs.Enqueue);
+            if (!CertStore.Initialize()) throw new InvalidOperationException("Failed to init test cert store: " + CertStore.LastError);
+            DeviceStore = new AuthorizedDeviceStore(TempDir, Logs.Enqueue);
+            PairingManager = new PairingSessionManager(Logs.Enqueue, tickProvider, tickFreq);
+            Injector = new SimulatedInputInjector();
+            Server = new TcpRemoteServer(
+                port: 0,
+                certificateStore: CertStore,
+                authorizedDeviceStore: DeviceStore,
+                pairingManager: PairingManager,
+                logSink: Logs.Enqueue,
+                receiverId: ReceiverId,
+                enableInputInjection: enableInputInjection,
+                inputInjector: Injector);
+            _serverTask = Task.Run(() => Server.RunAsync(_cts.Token));
+
+            var sw = Stopwatch.StartNew();
+            while (!Server.IsListening && sw.ElapsedMilliseconds < 3000)
+            {
+                Thread.Sleep(10);
+            }
+            if (!Server.IsListening) throw new InvalidOperationException("Isolated TcpRemoteServer did not start.");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _cts.Cancel();
+            try { await Task.WhenAny(_serverTask, Task.Delay(2000)); } catch { }
+            CertStore.Dispose();
+            _cts.Dispose();
+            try { Directory.Delete(TempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class TestDeviceIdentity : IDisposable
+    {
+        public string DeviceId { get; } = Guid.NewGuid().ToString("D");
+        public string DeviceName { get; }
+        public ECDsa Key { get; } = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        public byte[] SpkiBytes { get; }
+        public string SpkiBase64 { get; }
+        public string SpkiSha256Hex { get; }
+
+        public TestDeviceIdentity(string name)
+        {
+            DeviceName = name;
+            SpkiBytes = Key.ExportSubjectPublicKeyInfo();
+            SpkiBase64 = Convert.ToBase64String(SpkiBytes);
+            SpkiSha256Hex = Convert.ToHexString(SHA256.HashData(SpkiBytes)).ToLowerInvariant();
+        }
+
+        public string SignTranscript(byte[] transcript)
+        {
+            byte[] sig = Key.SignData(transcript, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+            return Convert.ToBase64String(sig);
+        }
+
+        public void Dispose() => Key.Dispose();
+    }
+
+    private sealed class TlsClientConn : IDisposable
+    {
+        public TcpClient Tcp { get; }
+        public SslStream Ssl { get; }
+        public BoundedLineReader Reader { get; }
+        public string ServerSpkiHex { get; private set; } = string.Empty;
+
+        private TlsClientConn(TcpClient tcp, SslStream ssl)
+        {
+            Tcp = tcp;
+            Ssl = ssl;
+            Reader = new BoundedLineReader(ssl);
+        }
+
+        public static async Task<TlsClientConn> ConnectAsync(int port, string? expectedPinnedSpkiHex = null)
+        {
+            var tcp = new TcpClient { NoDelay = true };
+            await tcp.ConnectAsync("127.0.0.1", port);
+            string observedSpki = string.Empty;
+            var ssl = new SslStream(tcp.GetStream(), false, (_, cert, _, _) =>
+            {
+                if (cert is null) return false;
+                using var x509 = new X509Certificate2(cert);
+                observedSpki = ReceiverCertificateStore.ComputeSpkiSha256Hex(x509);
+                if (!string.IsNullOrEmpty(expectedPinnedSpkiHex))
+                {
+                    return string.Equals(observedSpki, expectedPinnedSpkiHex, StringComparison.OrdinalIgnoreCase);
+                }
+                return true;
+            });
+            try
+            {
+                await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = "AndroidRemote.Receiver",
+                    EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12
+                });
+                return new TlsClientConn(tcp, ssl) { ServerSpkiHex = observedSpki };
+            }
+            catch
+            {
+                ssl.Dispose();
+                tcp.Dispose();
+                throw;
+            }
+        }
+
+        public async Task SendLineAsync(string line)
+        {
+            byte[] b = Encoding.UTF8.GetBytes(line + "\n");
+            await Ssl.WriteAsync(b);
+            await Ssl.FlushAsync();
+        }
+
+        public async Task<string?> ReadLineAsync(int timeoutMs = 4000)
+        {
+            using var cts = new CancellationTokenSource(timeoutMs);
+            return await Reader.ReadLineAsync(65536, cts.Token);
+        }
+
+        public void Dispose()
+        {
+            try { Ssl.Dispose(); } catch { }
+            try { Tcp.Dispose(); } catch { }
+        }
+    }
+
+    private static async Task<(bool Ok, string LastResponse, string ServerSpki)> RunPairingFlowAsync(
+        int port,
+        TestDeviceIdentity device,
+        string codeDigits,
+        PairingSessionManager? autoApproveManager = null,
+        string? abortStage = null,
+        bool rejectLocally = false,
+        bool tamperCommit = false)
+    {
+        using var conn = await TlsClientConn.ConnectAsync(port);
+        string serverSpki = conn.ServerSpkiHex;
+        string devNameB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(device.DeviceName));
+        await conn.SendLineAsync($"PAIR_INIT|{PairingCryptoHelper.ProtocolVersion}|{device.DeviceId}|{devNameB64}");
+
+        // 1) Server sends PAIR_R1|ver|sessionId|txId|receiverId|machineNameB64|r1ServerEnc
+        string? sr1Line = await conn.ReadLineAsync();
+        if (sr1Line is null || !sr1Line.StartsWith("PAIR_R1|", StringComparison.Ordinal))
+            return (false, sr1Line ?? "EOF", serverSpki);
+
+        string[] sp = sr1Line.Split('|');
+        string pairingSessionId = sp[2];
+        string txId = sp[3];
+        string receiverId = sp[4];
+        string r1ServerEnc = sp[6];
+
+        if (abortStage == "AFTER_R1") return (false, "ABORTED_AFTER_R1", serverSpki);
+
+        var participant = new JPakeParticipant(
+            PairingCryptoHelper.ClientParticipantId,
+            codeDigits.ToCharArray(),
+            JPakePrimeOrderGroups.NIST_3072,
+            new Sha256Digest(),
+            new SecureRandom());
+
+        JPakeRound1Payload r1Client = participant.CreateRound1PayloadToSend();
+        participant.ValidateRound1PayloadReceived(PairingCryptoHelper.DecodeRound1(PairingCryptoHelper.ServerParticipantId, r1ServerEnc));
+
+        string r1ClientEnc = PairingCryptoHelper.EncodeRound1(r1Client);
+        await conn.SendLineAsync($"PAIR_R1|{pairingSessionId}|{txId}|{r1ClientEnc}");
+
+        // 2) Server sends PAIR_R2|sessionId|txId|r2ServerEnc
+        string? sr2Line = await conn.ReadLineAsync();
+        if (sr2Line is null || !sr2Line.StartsWith("PAIR_R2|", StringComparison.Ordinal))
+            return (false, sr2Line ?? "EOF", serverSpki);
+
+        if (abortStage == "AFTER_R2") return (false, "ABORTED_AFTER_R2", serverSpki);
+
+        string r2ServerEnc = sr2Line.Split('|')[3];
+        JPakeRound2Payload r2Client = participant.CreateRound2PayloadToSend();
+        participant.ValidateRound2PayloadReceived(PairingCryptoHelper.DecodeRound2(PairingCryptoHelper.ServerParticipantId, r2ServerEnc));
+
+        string r2ClientEnc = PairingCryptoHelper.EncodeRound2(r2Client);
+        await conn.SendLineAsync($"PAIR_R2|{pairingSessionId}|{txId}|{r2ClientEnc}");
+
+        // 3) Compute keying material, R3 MAC, channel binding HMAC, and ECDSA Proof-of-Possession
+        BigInteger keyingMaterial = participant.CalculateKeyingMaterial();
+        var (bindKey, commitKey) = PairingCryptoHelper.DerivePairingKeys(keyingMaterial, pairingSessionId, txId);
+        JPakeRound3Payload r3Client = participant.CreateRound3PayloadToSend(keyingMaterial);
+        string r3ClientEnc = PairingCryptoHelper.EncodeSignedBigInt(r3Client.MacTag);
+
+        byte[] bindTranscript = PairingCryptoHelper.BuildClientBindTranscript(
+            pairingSessionId, txId, receiverId, serverSpki, device.DeviceId, device.SpkiSha256Hex,
+            r1ServerEnc, r1ClientEnc, r2ServerEnc, r2ClientEnc);
+        string bindTagB64 = Convert.ToBase64String(PairingCryptoHelper.ComputeHmacSha256(bindKey, bindTranscript));
+
+        byte[] popTranscript = PairingCryptoHelper.BuildProofOfPossessionTranscript(
+            pairingSessionId, txId, receiverId, serverSpki, device.DeviceId, device.SpkiSha256Hex);
+        string popSigB64 = device.SignTranscript(popTranscript);
+
+        await conn.SendLineAsync($"PAIR_CLIENT_CONFIRM|{pairingSessionId}|{txId}|{r3ClientEnc}|{device.SpkiBase64}|{bindTagB64}|{popSigB64}");
+
+        // 4) Expect PAIR_WAITING_APPROVAL
+        string? waitLine = await conn.ReadLineAsync();
+        if (waitLine is null || !waitLine.StartsWith("PAIR_WAITING_APPROVAL|", StringComparison.Ordinal))
+            return (false, waitLine ?? "EOF", serverSpki);
+
+        if (abortStage == "WHILE_WAITING_APPROVAL")
+        {
+            await Task.Delay(50);
+            return (false, "ABORTED_WAITING_APPROVAL", serverSpki);
+        }
+
+        if (autoApproveManager is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 2000)
+                {
+                    if (autoApproveManager.GetStatusSnapshot().State == PairingUiState.PendingLocalApproval)
+                    {
+                        if (rejectLocally) autoApproveManager.RejectPendingPairing();
+                        else autoApproveManager.ApprovePendingPairing();
+                        return;
+                    }
+                    await Task.Delay(15);
+                }
+            });
+        }
+
+        // 5) Expect PAIR_AUTHORIZED
+        string? authzLine = await conn.ReadLineAsync();
+        if (authzLine is null || !authzLine.StartsWith("PAIR_AUTHORIZED|", StringComparison.Ordinal))
+            return (false, authzLine ?? "EOF", serverSpki);
+
+        if (abortStage == "BEFORE_COMMIT") return (false, "ABORTED_BEFORE_COMMIT", serverSpki);
+
+        // 6) Send PAIR_COMMIT
+        byte[] clientCommit = PairingCryptoHelper.BuildCommitTranscript(
+            "ClientCommit", pairingSessionId, txId, receiverId, serverSpki, device.DeviceId, device.SpkiSha256Hex);
+        byte[] tagBytes = PairingCryptoHelper.ComputeHmacSha256(commitKey, clientCommit);
+        if (tamperCommit) tagBytes[0] ^= 0xFF;
+        string commitTagB64 = Convert.ToBase64String(tagBytes);
+        await conn.SendLineAsync($"PAIR_COMMIT|{pairingSessionId}|{txId}|{commitTagB64}");
+
+        if (abortStage == "AFTER_COMMIT_DROP_COMPLETE")
+        {
+            await Task.Delay(120);
+            return (false, "DROPPED_AFTER_COMMIT", serverSpki);
+        }
+
+        string? completeLine = await conn.ReadLineAsync();
+        if (completeLine is null || !completeLine.StartsWith("PAIR_COMPLETE|", StringComparison.Ordinal))
+            return (false, completeLine ?? "EOF", serverSpki);
+
+        return (true, completeLine, serverSpki);
+    }
+
+    private static async Task<(bool Ok, string Response, TlsClientConn? Conn)> AuthenticateAsync(
+        int port,
+        TestDeviceIdentity device,
+        string pinnedSpkiHex,
+        bool keepOpen = false)
+    {
+        var conn = await TlsClientConn.ConnectAsync(port, pinnedSpkiHex);
+        try
+        {
+            await conn.SendLineAsync("AUTH_START");
+            string? challenge = await conn.ReadLineAsync();
+            if (challenge is null || !challenge.StartsWith("AUTH_CHALLENGE|", StringComparison.Ordinal))
+            {
+                conn.Dispose();
+                return (false, challenge ?? "EOF", null);
+            }
+
+            string[] cp = challenge.Split('|');
+            string nonceB64 = cp[2];
+            string receiverId = cp[3];
+            byte[] transcript = PairingCryptoHelper.BuildAuthChallengeTranscript(pinnedSpkiHex, receiverId, device.DeviceId, nonceB64);
+            string sigB64 = device.SignTranscript(transcript);
+
+            await conn.SendLineAsync($"AUTH_RESPONSE|{PairingCryptoHelper.ProtocolVersion}|{device.DeviceId}|{sigB64}");
+            string? resp = await conn.ReadLineAsync();
+            bool ok = resp is not null && resp.StartsWith("AUTH_OK|", StringComparison.Ordinal);
+            if (!ok || !keepOpen)
+            {
+                conn.Dispose();
+                return (ok, resp ?? "EOF", null);
+            }
+            return (true, resp!, conn);
+        }
+        catch
+        {
+            conn.Dispose();
+            throw;
+        }
+    }
+
+    // ==================== SECURITY TESTS S1 - S5 ====================
+
+    private static async Task TestS1_AttemptExhaustionAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: false);
+        using var dev = new TestDeviceIdentity("TestPhone-S1");
+        PairingStatusSnapshot snap = h.PairingManager.StartNewPairingSession();
+        string wrongCode = snap.ActiveCode == "000" ? "001" : "000";
+
+        for (int i = 1; i <= 3; i++)
+        {
+            var r = await RunPairingFlowAsync(h.Port, dev, wrongCode);
+            AssertTrue(!r.Ok, $"Attempt {i} should fail");
+            AssertTrue(r.LastResponse.Contains("INVALID_CODE") || r.LastResponse.Contains("ATTEMPTS_EXHAUSTED"),
+                $"Unexpected response on attempt {i}: {r.LastResponse}");
+        }
+
+        // 4th attempt must be rejected immediately
+        var r4 = await RunPairingFlowAsync(h.Port, dev, snap.ActiveCode!);
+        AssertTrue(!r4.Ok, "4th attempt must be rejected even with old correct code");
+        AssertTrue(r4.LastResponse.StartsWith("PAIR_FAIL|", StringComparison.Ordinal), $"Expected PAIR_FAIL, got {r4.LastResponse}");
+
+        // Explicit local reactivation generates a valid new session
+        PairingStatusSnapshot snap2 = h.PairingManager.StartNewPairingSession();
+        AssertEqual(PairingUiState.WaitingForClient, snap2.State, "New session must be WaitingForClient");
+        var rOk = await RunPairingFlowAsync(h.Port, dev, snap2.ActiveCode!, h.PairingManager);
+        AssertTrue(rOk.Ok, $"Explicit reactivated pairing failed: {rOk.LastResponse}");
+    }
+
+    private static async Task TestS1_AbandonedAndConcurrentAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: false);
+        using var dev = new TestDeviceIdentity("TestPhone-S1b");
+        PairingStatusSnapshot snap = h.PairingManager.StartNewPairingSession();
+        string wrongCode = snap.ActiveCode == "111" ? "222" : "111";
+
+        // 1) Abandoned right after R2 (already consumed 1 attempt before Round 2 was sent)
+        _ = await RunPairingFlowAsync(h.Port, dev, wrongCode, abortStage: "AFTER_R2");
+        await Task.Delay(50);
+        AssertEqual(2, h.PairingManager.GetStatusSnapshot().AttemptsRemaining, "Abandoned after R2 must consume 1 attempt");
+
+        // 2) Launch 4 concurrent wrong attempts -> TransactionGate serializes/rejects concurrent callers with BUSY
+        var tasks = Enumerable.Range(0, 4)
+            .Select(_ => RunPairingFlowAsync(h.Port, dev, wrongCode))
+            .ToArray();
+        var results = await Task.WhenAll(tasks);
+        AssertTrue(results.All(r => !r.Ok), "All concurrent wrong attempts must fail");
+        AssertTrue(results.Any(r => r.LastResponse.Contains("BUSY")), "Concurrent callers must be rejected with BUSY");
+
+        // 3) Exhaust any remaining sequential attempts until global budget reaches 0
+        int safety = 0;
+        while (h.PairingManager.GetStatusSnapshot().AttemptsRemaining > 0 && safety++ < 3)
+        {
+            var r = await RunPairingFlowAsync(h.Port, dev, wrongCode);
+            AssertTrue(!r.Ok, "Remaining wrong attempt must fail");
+        }
+        AssertEqual(0, h.PairingManager.GetStatusSnapshot().AttemptsRemaining, "Global budget must be exhausted");
+        AssertTrue(h.DeviceStore.GetAuthorizedDevices().Count == 0, "No unauthorized device may be stored");
+    }
+
+    private static async Task TestS2_DeterministicExpirationsAsync()
+    {
+        long fakeTicks = 1_000_000;
+        const long freq = 1000; // 1 tick = 1 ms
+        await using var h = new IsolatedServerHarness(() => Volatile.Read(ref fakeTicks), freq, enableInputInjection: false);
+        using var dev = new TestDeviceIdentity("TestPhone-S2");
+
+        foreach (int seconds in new[] { 60, 120, 180 })
+        {
+            h.PairingManager.ConfiguredDurationSeconds = seconds;
+            PairingStatusSnapshot snap = h.PairingManager.StartNewPairingSession();
+            AssertEqual(seconds, snap.ConfiguredDurationSeconds, $"Configured duration {seconds}s");
+            AssertEqual(seconds, snap.RemainingSeconds, $"Remaining seconds {seconds}s");
+
+            // Advance just before expiry -> still valid
+            Interlocked.Add(ref fakeTicks, (seconds - 1) * 1000L);
+            AssertEqual(PairingUiState.WaitingForClient, h.PairingManager.GetStatusSnapshot().State, $"Still active at {seconds - 1}s");
+
+            // Advance past expiry -> expired and rejected over TLS
+            Interlocked.Add(ref fakeTicks, 2000L);
+            var r = await RunPairingFlowAsync(h.Port, dev, snap.ActiveCode!);
+            AssertTrue(!r.Ok && r.LastResponse.Contains("EXPIRED"), $"Expected EXPIRED after {seconds}s, got {r.LastResponse}");
+            AssertTrue(!h.PairingManager.ApprovePendingPairing(), "Expired session cannot be approved");
+        }
+
+        // Code regeneration invalidates previous transaction
+        h.PairingManager.ConfiguredDurationSeconds = 120;
+        PairingStatusSnapshot oldSnap = h.PairingManager.StartNewPairingSession();
+        using var conn = await TlsClientConn.ConnectAsync(h.Port);
+        string devNameB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(dev.DeviceName));
+        await conn.SendLineAsync($"PAIR_INIT|{PairingCryptoHelper.ProtocolVersion}|{dev.DeviceId}|{devNameB64}");
+        string? start = await conn.ReadLineAsync();
+        AssertTrue(start is not null && start.StartsWith("PAIR_R1|", StringComparison.Ordinal), "Initial PAIR_R1 expected");
+        string oldSessionId = start!.Split('|')[2];
+        string oldTxId = start.Split('|')[3];
+
+        // Regenerate new code while old tx is in progress
+        _ = h.PairingManager.StartNewPairingSession();
+        var dummyParticipant = new JPakeParticipant(PairingCryptoHelper.ClientParticipantId, oldSnap.ActiveCode!.ToCharArray(), JPakePrimeOrderGroups.NIST_3072, new Sha256Digest(), new SecureRandom());
+        string r1Enc = PairingCryptoHelper.EncodeRound1(dummyParticipant.CreateRound1PayloadToSend());
+        await conn.SendLineAsync($"PAIR_R1|{oldSessionId}|{oldTxId}|{r1Enc}");
+        // Server will either reject during R2/confirm or invalidate session when checking local approval
+        string? respAfterRegen = await conn.ReadLineAsync();
+        AssertTrue(h.DeviceStore.GetAuthorizedDevices().Count == 0,
+            $"Old tx must never authorize after code regeneration (resp={respAfterRegen})");
+    }
+
+    private static async Task TestS2_RealElapsedTimeExpirationAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: false);
+        using var dev = new TestDeviceIdentity("TestPhone-S2Real");
+        PairingStatusSnapshot snap = h.PairingManager.StartNewPairingSessionWithCustomDurationForTest(TimeSpan.FromMilliseconds(350));
+        AssertEqual(PairingUiState.WaitingForClient, snap.State, "Real-time pairing should start active");
+
+        await Task.Delay(500);
+        var r = await RunPairingFlowAsync(h.Port, dev, snap.ActiveCode!);
+        AssertTrue(!r.Ok && r.LastResponse.Contains("EXPIRED"), $"Real-time expiration expected EXPIRED, got {r.LastResponse}");
+    }
+
+    private static async Task TestS3_RevocationAndRePairingAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: false);
+        using var devA = new TestDeviceIdentity("DeviceA");
+        using var devB = new TestDeviceIdentity("DeviceB");
+
+        // Pair DeviceA and DeviceB
+        var snapA = h.PairingManager.StartNewPairingSession();
+        var pairA = await RunPairingFlowAsync(h.Port, devA, snapA.ActiveCode!, h.PairingManager);
+        AssertTrue(pairA.Ok, "Pair DeviceA failed: " + pairA.LastResponse);
+
+        var snapB = h.PairingManager.StartNewPairingSession();
+        var pairB = await RunPairingFlowAsync(h.Port, devB, snapB.ActiveCode!, h.PairingManager);
+        AssertTrue(pairB.Ok, "Pair DeviceB failed: " + pairB.LastResponse);
+
+        // Authenticate DeviceA and keep session active
+        var authA = await AuthenticateAsync(h.Port, devA, pairA.ServerSpki, keepOpen: true);
+        AssertTrue(authA.Ok && authA.Conn is not null, "Auth DeviceA failed");
+        using (authA.Conn!)
+        {
+            AssertTrue(h.Server.HasActiveSession, "DeviceA should own active session");
+
+            // Revoke DeviceA -> active session must close
+            bool revoked = h.Server.RevokeDevice(devA.DeviceId);
+            AssertTrue(revoked, "RevokeDevice(DeviceA) must return true");
+
+            var sw = Stopwatch.StartNew();
+            while (h.Server.HasActiveSession && sw.ElapsedMilliseconds < 2000) await Task.Delay(20);
+            AssertTrue(!h.Server.HasActiveSession, "Active session of revoked DeviceA must terminate");
+        }
+
+        // Dar breve margen para que el bloque finally asíncrono libere _activeSession
+        await Task.Delay(100);
+
+        // Subsequent auth from DeviceA must be rejected
+        var authA2 = await AuthenticateAsync(h.Port, devA, pairA.ServerSpki);
+        AssertTrue(!authA2.Ok && authA2.Response.Contains("UNAUTHORIZED"), $"Revoked DeviceA must be rejected, got {authA2.Response}");
+
+        // DeviceB remains completely unaffected
+        var authB = await AuthenticateAsync(h.Port, devB, pairB.ServerSpki);
+        AssertTrue(authB.Ok, $"DeviceB should still authenticate cleanly, got {authB.Response}");
+
+        // Explicit re-pairing restores DeviceA
+        var snapA2 = h.PairingManager.StartNewPairingSession();
+        var rePairA = await RunPairingFlowAsync(h.Port, devA, snapA2.ActiveCode!, h.PairingManager);
+        AssertTrue(rePairA.Ok, "Re-pairing DeviceA failed: " + rePairA.LastResponse);
+        var authA3 = await AuthenticateAsync(h.Port, devA, rePairA.ServerSpki);
+        AssertTrue(authA3.Ok, "Re-paired DeviceA must authenticate cleanly");
+    }
+
+    private static async Task TestS4_CertificateMismatchAsync()
+    {
+        string sharedReceiverId = Guid.NewGuid().ToString("D");
+        await using var legitimate = new IsolatedServerHarness(receiverId: sharedReceiverId, enableInputInjection: false);
+        await using var imposter = new IsolatedServerHarness(receiverId: sharedReceiverId, enableInputInjection: false);
+        using var dev = new TestDeviceIdentity("TestPhone-S4");
+
+        // Pair with legitimate receiver and pin its SPKI
+        var snap = legitimate.PairingManager.StartNewPairingSession();
+        var paired = await RunPairingFlowAsync(legitimate.Port, dev, snap.ActiveCode!, legitimate.PairingManager);
+        AssertTrue(paired.Ok, "Legitimate pairing failed");
+        string pinnedSpki = paired.ServerSpki;
+        AssertTrue(!string.Equals(pinnedSpki, imposter.CertStore.SpkiSha256Hex, StringComparison.OrdinalIgnoreCase),
+            "Imposter must have distinct SPKI");
+
+        // Attempt to connect to imposter with strict SPKI pin -> TLS must fail BEFORE sending AUTH_RESPONSE or any input
+        bool tlsRejected = false;
+        try
+        {
+            await AuthenticateAsync(imposter.Port, dev, pinnedSpki);
+        }
+        catch (AuthenticationException)
+        {
+            tlsRejected = true;
+        }
+        AssertTrue(tlsRejected, "Imposter with mismatched SPKI must fail TLS pinning");
+        AssertTrue(!imposter.Server.HasActiveSession, "Imposter must never obtain an authenticated session");
+        AssertEqual(0, imposter.Injector.MoveCount, "No input may be sent to imposter");
+
+        // Pin remains unchanged and legitimate receiver still authenticates cleanly
+        var legitAuth = await AuthenticateAsync(legitimate.Port, dev, pinnedSpki);
+        AssertTrue(legitAuth.Ok, "Legitimate receiver must still authenticate with preserved pin");
+    }
+
+    private static async Task TestS5_InterruptedPairingBoundariesAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: false);
+        using var dev = new TestDeviceIdentity("TestPhone-S5");
+
+        // 1) Abort after R1 (before PAKE confirmation)
+        var s1 = h.PairingManager.StartNewPairingSession();
+        _ = await RunPairingFlowAsync(h.Port, dev, s1.ActiveCode!, abortStage: "AFTER_R1");
+        await Task.Delay(50);
+        AssertEqual(0, h.DeviceStore.GetAuthorizedDevices().Count, "Abort after R1 must not authorize");
+
+        // 2) Abort while waiting for local approval
+        var s2 = h.PairingManager.StartNewPairingSession();
+        _ = await RunPairingFlowAsync(h.Port, dev, s2.ActiveCode!, abortStage: "WHILE_WAITING_APPROVAL");
+        await Task.Delay(80);
+        AssertEqual(0, h.DeviceStore.GetAuthorizedDevices().Count, "Abort during local approval must not authorize");
+
+        // 3) Local approval rejected by user
+        var s3 = h.PairingManager.StartNewPairingSession();
+        var rej = await RunPairingFlowAsync(h.Port, dev, s3.ActiveCode!, h.PairingManager, rejectLocally: true);
+        AssertTrue(!rej.Ok && rej.LastResponse.Contains("REJECTED_BY_USER"), $"Expected REJECTED_BY_USER, got {rej.LastResponse}");
+        AssertEqual(0, h.DeviceStore.GetAuthorizedDevices().Count, "Local rejection must not authorize");
+
+        // 4) Abort after local approval, before PAIR_COMMIT
+        var s4 = h.PairingManager.StartNewPairingSession();
+        _ = await RunPairingFlowAsync(h.Port, dev, s4.ActiveCode!, h.PairingManager, abortStage: "BEFORE_COMMIT");
+        await Task.Delay(80);
+        AssertEqual(0, h.DeviceStore.GetAuthorizedDevices().Count, "Abort before PAIR_COMMIT must not authorize");
+
+        // 5) Malformed commit HMAC tag
+        var s5 = h.PairingManager.StartNewPairingSession();
+        var badCommit = await RunPairingFlowAsync(h.Port, dev, s5.ActiveCode!, h.PairingManager, tamperCommit: true);
+        AssertTrue(!badCommit.Ok && badCommit.LastResponse.Contains("INVALID_COMMIT"), $"Expected INVALID_COMMIT, got {badCommit.LastResponse}");
+        AssertEqual(0, h.DeviceStore.GetAuthorizedDevices().Count, "Malformed commit must not authorize");
+    }
+
+    private static async Task TestS5_PostCommitLostCompleteRecoveryAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: false);
+        using var dev = new TestDeviceIdentity("TestPhone-S5b");
+
+        var s = h.PairingManager.StartNewPairingSession();
+        var dropped = await RunPairingFlowAsync(h.Port, dev, s.ActiveCode!, h.PairingManager, abortStage: "AFTER_COMMIT_DROP_COMPLETE");
+        AssertEqual("DROPPED_AFTER_COMMIT", dropped.LastResponse, "Simulated drop after commit");
+
+        // Server persisted authorization; client recovers seamlessly through authenticated ECDSA reconnection
+        AssertEqual(1, h.DeviceStore.GetAuthorizedDevices().Count, "Server should have persisted authorized device");
+        var auth = await AuthenticateAsync(h.Port, dev, dropped.ServerSpki);
+        AssertTrue(auth.Ok, $"Post-commit recovery via authenticated reconnect failed: {auth.Response}");
+    }
+
+    // ==================== INPUT RECOVERY TESTS R01 - R21 ====================
+
+    private static void TestR01_MouseDownUpSuccess()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+
+        AssertTrue(coord.PressMouseButton(1, MouseButton.Left, out _), "Press should succeed");
+        AssertTrue(coord.IsMouseButtonSubmittedHeld(MouseButton.Left), "Left should be submitted held");
+        AssertTrue(coord.ReleaseMouseButton(1, MouseButton.Left, out _), "Release should succeed");
+        AssertTrue(!coord.IsMouseButtonSubmittedHeld(MouseButton.Left), "Left should no longer be held");
+        AssertTrue(!coord.HasPendingCleanup, "No pending cleanup expected");
+    }
+
+    private static void TestR02_FailedMouseDown()
+    {
+        var inj = new SimulatedInputInjector { FailMouseDown = true };
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+
+        AssertTrue(!coord.PressMouseButton(1, MouseButton.Left, out int err), "Press should fail");
+        AssertEqual(5, err, "Win32 error should propagate");
+        AssertTrue(!coord.IsMouseButtonSubmittedHeld(MouseButton.Left), "Failed DOWN must NOT be marked held");
+        AssertTrue(!coord.HasPendingCleanup, "Failed DOWN must NOT create pending release");
+
+        // Unblock -> failed DOWN must never be replayed
+        inj.FailMouseDown = false;
+        coord.TryFlushPendingReleases();
+        AssertEqual(1, inj.MouseButtonEvents.Count, "Failed DOWN must never be replayed");
+    }
+
+    private static void TestR03_DownThenFailedUp()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj, maxRecoveryAttempts: 2, retryBackoff: new[] { TimeSpan.FromMilliseconds(500) });
+        coord.BeginSession(1);
+
+        AssertTrue(coord.PressMouseButton(1, MouseButton.Left, out _), "DOWN should succeed");
+        inj.FailMouseUp = true;
+        AssertTrue(!coord.ReleaseMouseButton(1, MouseButton.Left, out _), "UP should fail");
+        AssertTrue(coord.HasPendingMouseRelease(MouseButton.Left), "Pending release must be preserved");
+        AssertTrue(!coord.IsMouseButtonSubmittedHeld(MouseButton.Left), "Submitted held cleared while pending release retained");
+    }
+
+    private static async Task TestR04_PendingUpRecoveryAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj, retryBackoff: new[] { TimeSpan.FromMilliseconds(25) }, maxRecoveryAttempts: 10);
+        coord.BeginSession(1);
+
+        AssertTrue(coord.PressMouseButton(1, MouseButton.Right, out _), "DOWN should succeed");
+        inj.FailMouseUp = true;
+        AssertTrue(!coord.ReleaseMouseButton(1, MouseButton.Right, out _), "UP should fail");
+        AssertTrue(coord.HasPendingMouseRelease(MouseButton.Right), "Pending release expected");
+
+        // Unblock and wait for background recovery worker
+        inj.FailMouseUp = false;
+        var sw = Stopwatch.StartNew();
+        while (coord.HasPendingCleanup && sw.ElapsedMilliseconds < 1000) await Task.Delay(15);
+        AssertTrue(!coord.HasPendingCleanup, "Pending UP should be recovered by bounded worker");
+        AssertTrue(coord.GetSnapshot().TotalRecoveredReleases >= 1, "Recovered counter should increment");
+    }
+
+    private static async Task TestR05_BoundedRetryNoBusyLoopAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj, retryBackoff: new[] { TimeSpan.FromMilliseconds(10) }, maxRecoveryAttempts: 4);
+        coord.BeginSession(1);
+
+        AssertTrue(coord.PressMouseButton(1, MouseButton.Left, out _), "DOWN ok");
+        inj.FailMouseUp = true;
+        coord.ReleaseMouseButton(1, MouseButton.Left, out _);
+
+        await Task.Delay(220);
+        var snap = coord.GetSnapshot();
+        AssertEqual(4, snap.TotalRecoveryAttempts, "Must stop after exact bounded attempt count");
+        AssertTrue(!snap.IsRecoveryWorkerRunning, "Worker must exit after bounded attempts (no busy loop)");
+        AssertTrue(coord.HasPendingMouseRelease(MouseButton.Left), "Pending obligation still retained for future opportunistic flush");
+    }
+
+    private static void TestR06_ClickDownFailure()
+    {
+        var inj = new SimulatedInputInjector { FailMouseDown = true };
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+
+        AssertTrue(!coord.ClickMouseButton(1, MouseButton.Left, out _), "Click should fail on DOWN");
+        AssertEqual(1, inj.MouseButtonEvents.Count, "Must NOT emit UP when DOWN failed");
+        AssertTrue(!coord.HasPendingCleanup, "No pending release after failed DOWN");
+    }
+
+    private static void TestR07_ClickDownOkUpFail()
+    {
+        var inj = new SimulatedInputInjector { FailMouseUp = true };
+        using var coord = new InputRecoveryCoordinator(inj, retryBackoff: new[] { TimeSpan.FromMilliseconds(500) });
+        coord.BeginSession(1);
+
+        AssertTrue(!coord.ClickMouseButton(1, MouseButton.Left, out _), "Click should report failure when UP fails");
+        AssertTrue(coord.HasPendingMouseRelease(MouseButton.Left), "Pending UP must be tracked");
+
+        inj.FailMouseUp = false;
+        int flushed = coord.TryFlushPendingReleases();
+        AssertEqual(1, flushed, "Exactly 1 UP should flush");
+        int downCount = inj.MouseButtonEvents.Count(e => e.Down);
+        AssertEqual(1, downCount, "Click DOWN must NEVER be replayed");
+    }
+
+    private static void TestR08_DisconnectHeldButton()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+        AssertTrue(coord.PressMouseButton(1, MouseButton.Middle, out _), "MMB DOWN ok");
+
+        int released = coord.EndSession(1);
+        AssertEqual(1, released, "EndSession should release 1 held button");
+        AssertTrue(!coord.HasPendingCleanup, "No pending cleanup should remain");
+    }
+
+    private static void TestR09_DisconnectRestrictedRelease()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj, retryBackoff: new[] { TimeSpan.FromMilliseconds(500) });
+        coord.BeginSession(1);
+        AssertTrue(coord.PressMouseButton(1, MouseButton.Left, out _), "LEFT DOWN ok");
+
+        inj.FailMouseUp = true;
+        int released = coord.EndSession(1);
+        AssertEqual(0, released, "Release failed while restricted");
+        AssertTrue(coord.HasPendingMouseRelease(MouseButton.Left), "Cleanup obligation must survive disconnect");
+    }
+
+    private static async Task TestR10_RecoveryAfterUnblockAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj, retryBackoff: new[] { TimeSpan.FromMilliseconds(20) }, maxRecoveryAttempts: 3);
+        coord.BeginSession(1);
+        coord.PressMouseButton(1, MouseButton.Left, out _);
+        inj.FailAll = true;
+        coord.EndSession(1);
+        await Task.Delay(150); // Bounded burst exhausts while still blocked
+        AssertTrue(coord.HasPendingMouseRelease(MouseButton.Left), "Still pending while blocked");
+
+        // Windows input becomes available -> next Move opportunistically drains pending release!
+        inj.FailAll = false;
+        coord.BeginSession(2);
+        AssertTrue(!coord.HasPendingCleanup, "BeginSession/activity must drain pending release once unblocked");
+    }
+
+    private static void TestR11_NoFailedClickReplay()
+    {
+        var inj = new SimulatedInputInjector { FailAll = true };
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+
+        AssertTrue(!coord.ClickMouseButton(1, MouseButton.Right, out _), "Click fails while blocked");
+        inj.FailAll = false;
+        coord.MoveCursorRelative(1, 5, 5);
+        AssertEqual(1, inj.MouseButtonEvents.Count, "Failed click must NEVER be replayed when unblocked");
+    }
+
+    private static void TestR12_NoFailedDragReplayAfterReconnect()
+    {
+        var inj = new SimulatedInputInjector { FailAll = true };
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+        AssertTrue(!coord.PressMouseButton(1, MouseButton.Left, out _), "Drag DOWN fails");
+        coord.EndSession(1);
+
+        inj.FailAll = false;
+        coord.BeginSession(2);
+        AssertTrue(!coord.IsMouseButtonSubmittedHeld(MouseButton.Left), "Old failed drag must NOT be recreated");
+        AssertEqual(1, inj.MouseButtonEvents.Count, "No extra DOWN emitted on reconnect");
+    }
+
+    private static void TestR13_PartialShortcutImmediateRecovery()
+    {
+        var inj = new SimulatedInputInjector();
+        int call = 0;
+        inj.CustomKeyHandler = steps =>
+        {
+            call++;
+            if (call == 1) return new InputInjectionResult(2, (uint)steps.Length, 5); // Ctrl DOWN + C DOWN accepted, UPs failed
+            return new InputInjectionResult((uint)steps.Length, (uint)steps.Length, 0); // Immediate recovery succeeds
+        };
+
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+        AssertTrue(WindowsKeyboardInjector.TryBuildActionSteps("COPY", out var steps, out var label), "Build COPY");
+        bool ok = coord.SendKeySequence(1, steps, label, out uint acc, out _, out _);
+        AssertTrue(!ok && acc == 2, "Partial send should report false with accepted=2");
+        AssertEqual(2, inj.KeyEvents.Count, "Immediate recovery call expected");
+        AssertTrue(inj.KeyEvents[1].Steps.All(s => s.KeyUp), "Recovery must emit KEYUP only");
+        AssertTrue(!coord.HasPendingCleanup, "Immediate recovery cleared pending keys");
+    }
+
+    private static void TestR14_FailedModifierReleasePending()
+    {
+        var inj = new SimulatedInputInjector();
+        int call = 0;
+        inj.CustomKeyHandler = steps =>
+        {
+            call++;
+            if (call == 1) return new InputInjectionResult(1, (uint)steps.Length, 5); // Only Ctrl DOWN accepted
+            return new InputInjectionResult(0, (uint)steps.Length, 5); // Immediate KEYUP also fails
+        };
+
+        using var coord = new InputRecoveryCoordinator(inj, retryBackoff: new[] { TimeSpan.FromMilliseconds(500) });
+        coord.BeginSession(1);
+        WindowsKeyboardInjector.TryBuildActionSteps("COPY", out var steps, out var label);
+        coord.SendKeySequence(1, steps, label, out _, out _, out _);
+        AssertEqual(1, coord.GetSnapshot().PendingKeyReleaseCount, "Unmatched Ctrl DOWN must remain pending");
+    }
+
+    private static async Task TestR15_DeferredModifierReleaseSuccessAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        int call = 0;
+        bool unblock = false;
+        inj.CustomKeyHandler = steps =>
+        {
+            call++;
+            if (call == 1) return new InputInjectionResult(1, (uint)steps.Length, 5); // Ctrl DOWN only
+            if (!unblock) return new InputInjectionResult(0, (uint)steps.Length, 5);
+            return new InputInjectionResult((uint)steps.Length, (uint)steps.Length, 0);
+        };
+
+        using var coord = new InputRecoveryCoordinator(inj, retryBackoff: new[] { TimeSpan.FromMilliseconds(20) }, maxRecoveryAttempts: 10);
+        coord.BeginSession(1);
+        WindowsKeyboardInjector.TryBuildActionSteps("PASTE", out var steps, out var label);
+        coord.SendKeySequence(1, steps, label, out _, out _, out _);
+        AssertEqual(1, coord.GetSnapshot().PendingKeyReleaseCount, "Ctrl pending");
+
+        unblock = true;
+        var sw = Stopwatch.StartNew();
+        while (coord.HasPendingCleanup && sw.ElapsedMilliseconds < 1000) await Task.Delay(15);
+        AssertTrue(!coord.HasPendingCleanup, "Deferred modifier KEYUP must succeed after unblocking");
+    }
+
+    private static void TestR16_SessionReplacementIsolation()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+        coord.PressMouseButton(1, MouseButton.Left, out _);
+
+        // New session 2 takes ownership
+        coord.BeginSession(2);
+        AssertTrue(!coord.HasPendingCleanup, "Pending release from session 1 flushed on session 2 start");
+        AssertTrue(coord.PressMouseButton(2, MouseButton.Right, out _), "Session 2 presses Right");
+
+        // Late EndSession(1) from old session must NOT release session 2's Right button!
+        int lateReleased = coord.EndSession(1);
+        AssertEqual(0, lateReleased, "Stale EndSession(1) must be ignored");
+        AssertTrue(coord.IsMouseButtonSubmittedHeld(MouseButton.Right), "Session 2's Right button must stay intact");
+    }
+
+    private static async Task TestR17_ConcurrentInputAndCleanupAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj, retryBackoff: new[] { TimeSpan.FromMilliseconds(15) }, maxRecoveryAttempts: 5);
+        coord.BeginSession(1);
+
+        var t1 = Task.Run(() =>
+        {
+            for (int i = 0; i < 200; i++)
+            {
+                coord.MoveCursorRelative(1, 1, -1);
+                coord.PressMouseButton(1, MouseButton.Left, out _);
+                coord.ReleaseMouseButton(1, MouseButton.Left, out _);
+            }
+        });
+        var t2 = Task.Run(() =>
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                inj.FailMouseUp = (i % 3 == 0);
+                coord.TryFlushPendingReleases("concurrent");
+            }
+            inj.FailMouseUp = false;
+        });
+
+        await Task.WhenAll(t1, t2);
+        coord.EndSession(1);
+        coord.TryFlushPendingReleases("final");
+        AssertTrue(!coord.HasPendingCleanup, "Final state after concurrency must be clean");
+    }
+
+    private static async Task TestR18_ExclusiveOwnershipAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: true);
+        using var dev1 = new TestDeviceIdentity("Owner1");
+        using var dev2 = new TestDeviceIdentity("Second2");
+
+        var s1 = h.PairingManager.StartNewPairingSession();
+        var p1 = await RunPairingFlowAsync(h.Port, dev1, s1.ActiveCode!, h.PairingManager);
+        var s2 = h.PairingManager.StartNewPairingSession();
+        var p2 = await RunPairingFlowAsync(h.Port, dev2, s2.ActiveCode!, h.PairingManager);
+
+        var a1 = await AuthenticateAsync(h.Port, dev1, p1.ServerSpki, keepOpen: true);
+        AssertTrue(a1.Ok && a1.Conn is not null, "Owner1 must authenticate");
+        using (a1.Conn!)
+        {
+            var a2 = await AuthenticateAsync(h.Port, dev2, p2.ServerSpki);
+            AssertTrue(!a2.Ok && a2.Response == "SERVER_BUSY|ACTIVE_CLIENT", $"Second client expected SERVER_BUSY|ACTIVE_CLIENT, got {a2.Response}");
+        }
+    }
+
+    private static async Task TestR19_MoveAndScrollRegressionAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: true);
+        using var dev = new TestDeviceIdentity("RegressionPhone");
+        var snap = h.PairingManager.StartNewPairingSession();
+        var paired = await RunPairingFlowAsync(h.Port, dev, snap.ActiveCode!, h.PairingManager);
+        var auth = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+        AssertTrue(auth.Ok && auth.Conn is not null, "Auth failed");
+
+        using (TlsClientConn activeConn = auth.Conn!)
+        {
+            await activeConn.SendLineAsync("MOVE|12|-7");
+            await activeConn.SendLineAsync("SCROLL|240");
+            await activeConn.SendLineAsync("PING|check");
+            string? pong = await activeConn.ReadLineAsync();
+            AssertEqual("PONG|check", pong, "Expected PONG after MOVE and SCROLL");
+        }
+
+        AssertEqual(1, h.Injector.MoveCount, "1 MOVE expected");
+        AssertEqual(12, h.Injector.TotalDeltaX, "dx=12 expected");
+        AssertEqual(-7, h.Injector.TotalDeltaY, "dy=-7 expected");
+        AssertEqual(1, h.Injector.ScrollCount, "1 SCROLL expected");
+        AssertEqual(240, h.Injector.TotalScrollDelta, "wheelDelta=240 expected");
+    }
+
+    private static void TestR20_HighFrequencyMovePerformance()
+    {
+        var inj = new SimulatedInputInjector();
+        int logCount = 0;
+        using var coord = new InputRecoveryCoordinator(inj, _ => Interlocked.Increment(ref logCount));
+        coord.BeginSession(1);
+
+        const int iterations = 10_000;
+        var sw = Stopwatch.StartNew();
+        for (int i = 0; i < iterations; i++)
+        {
+            coord.MoveCursorRelative(1, 2, -1);
+        }
+        sw.Stop();
+
+        double usPerOp = (sw.Elapsed.TotalMilliseconds * 1000.0) / iterations;
+        Console.WriteLine($"       [PERF] {iterations} MOVE ops in {sw.Elapsed.TotalMilliseconds:F2} ms ({usPerOp:F3} us/op), logs={logCount}");
+        AssertEqual(iterations, inj.MoveCount, "All 10,000 moves must execute");
+        AssertEqual(0, logCount, "Zero per-event logs during high-frequency MOVE");
+        AssertTrue(usPerOp < 50.0, $"High-frequency MOVE too slow: {usPerOp:F2} us/op");
+    }
+
+    private static void TestR21_NoUnrelatedPhysicalRelease()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+
+        // Release a button that AndroidRemote never submitted DOWN for -> must NOT inject synthetic UP
+        AssertTrue(coord.ReleaseMouseButton(1, MouseButton.Right, out _), "Release untracked returns true");
+        AssertEqual(0, inj.MouseButtonEvents.Count, "Must NOT emit synthetic UP for untracked physical button");
+    }
+}

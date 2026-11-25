@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AndroidRemote.InputBroker</RootNamespace>
+    <AssemblyName>AndroidRemote.InputBroker</AssemblyName>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AndroidRemote.InputCore\AndroidRemote.InputCore.csproj" />
+    <InternalsVisibleTo Include="AndroidRemote.InputBroker.Tests" />
+    <InternalsVisibleTo Include="AndroidRemote.PhaseD23.Tests" />
+  </ItemGroup>
+
+</Project>

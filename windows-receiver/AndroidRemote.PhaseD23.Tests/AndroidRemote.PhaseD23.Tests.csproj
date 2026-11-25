@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AndroidRemote.InputCore\AndroidRemote.InputCore.csproj" />
+    <ProjectReference Include="..\AndroidRemote.InputBroker\AndroidRemote.InputBroker.csproj" />
+    <ProjectReference Include="..\AndroidRemote.Receiver\AndroidRemote.Receiver.csproj" />
+  </ItemGroup>
+
+</Project>

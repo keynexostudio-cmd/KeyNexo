@@ -1,0 +1,342 @@
+﻿<resources>
+    <string name="app_name">Android Remote</string>
+
+    <!-- Cabecera y pestaÃ±as de Ajustes -->
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_back_cd">Volver al espacio de trabajo</string>
+    <string name="tab_connection">ConexiÃ³n</string>
+    <string name="tab_mouse">Mouse</string>
+    <string name="tab_keyboard">Teclado</string>
+    <string name="tab_appearance">Tema</string>
+
+    <!-- Insignias y avisos de conexiÃ³n -->
+    <string name="status_connected">Conectado</string>
+    <string name="status_connecting">Conectando</string>
+    <string name="status_error">Error</string>
+    <string name="status_disconnected">Desconectado</string>
+    <string name="banner_disconnected">Sin conexiÃ³n al PC. Toca aquÃ­ para abrir ConexiÃ³n.</string>
+
+    <!-- Pantalla de ConexiÃ³n -->
+    <string name="conn_status_disconnected_title">DESCONECTADO</string>
+    <string name="conn_status_disconnected_detail">Usa \'BUSCAR PC\' o introduce la IP manualmente.</string>
+    <string name="conn_status_connecting_title">CONECTANDOâ€¦ (Intento %1$d)</string>
+    <string name="conn_status_connecting_detail">Destino: %1$s</string>
+    <string name="conn_status_connected_title">CONECTADO</string>
+    <string name="conn_status_connected_detail">PC: %1$s (%2$s)</string>
+    <string name="conn_status_error_retrying_title">ERROR (RECONECTANDO)</string>
+    <string name="conn_status_error_title">ERROR DE CONEXIÃ“N</string>
+
+    <string name="conn_modality_title">Modalidad de ConexiÃ³n</string>
+    <string name="conn_modality_active">Activa: %1$s (Bluetooth, USB Root HID y USB Receptor preparadas para prÃ³ximas etapas).</string>
+    <string name="channel_wifi">Wi-Fi</string>
+    <string name="channel_bluetooth">Bluetooth</string>
+    <string name="channel_usb_root_hid">USB Directo (Root HID)</string>
+    <string name="channel_usb_windows_receiver">USB (Receptor Windows)</string>
+
+    <string name="conn_discovery_title">Descubrimiento AutomÃ¡tico en Red</string>
+    <string name="conn_discovery_searching_btn">BUSCANDO PCâ€¦</string>
+    <string name="conn_discovery_search_again_btn">BUSCAR PC DE NUEVO</string>
+    <string name="conn_discovery_search_btn">BUSCAR PC</string>
+    <string name="conn_discovery_idle_desc">Pulsa \'BUSCAR PC\' para detectar automÃ¡ticamente tu equipo Windows en la red Wi-Fi.</string>
+    <string name="conn_discovery_searching_desc">Explorando la red Wi-Fi local mediante UDPâ€¦</string>
+    <string name="conn_discovery_results_title">Equipos encontrados (%1$d) â€” Toca uno para conectar:</string>
+    <string name="conn_discovery_empty_title">No se encontrÃ³ ningÃºn PC activo</string>
+    <string name="conn_discovery_empty_desc">Verifica que el receptor estÃ© abierto en Windows, que ambos dispositivos estÃ©n en el mismo Wi-Fi y pulsa \'BUSCAR PC DE NUEVO\'.</string>
+    <string name="conn_discovery_pc_meta">IP: %1$s  â€¢  Puerto: %2$d</string>
+    <string name="conn_discovery_action_switch">CAMBIAR</string>
+    <string name="conn_discovery_action_connect">CONECTAR</string>
+
+    <string name="conn_manual_title">ConexiÃ³n Manual (IP y Puerto)</string>
+    <string name="conn_manual_ip_label">DirecciÃ³n IP del PC</string>
+    <string name="conn_manual_ip_placeholder">Ej: 192.168.1.50</string>
+    <string name="conn_manual_port_label">Puerto TCP</string>
+    <string name="conn_manual_auto_reconnect_title">ReconexiÃ³n automÃ¡tica</string>
+    <string name="conn_manual_auto_reconnect_desc">Reintenta si se corta el Wi-Fi</string>
+    <string name="conn_btn_connect_wifi">CONECTAR POR WI-FI</string>
+    <string name="conn_btn_disconnect">DESCONECTAR</string>
+    <string name="conn_btn_cancel">CANCELAR CONEXIÃ“N</string>
+
+    <!-- ConexiÃ³n automÃ¡tica y Ãºltimo computador (Fase A.2) -->
+    <string name="conn_auto_section_title">ConexiÃ³n automÃ¡tica</string>
+    <string name="conn_auto_remember_title">Recordar Ãºltimo computador</string>
+    <string name="conn_auto_remember_desc">Guardar los datos del Ãºltimo computador conectado.</string>
+    <string name="conn_auto_launch_title">Conectar automÃ¡ticamente al abrir</string>
+    <string name="conn_auto_launch_desc">Intentar conectar con el Ãºltimo computador al abrir AndroidRemote.</string>
+    <string name="conn_saved_pc_title">Ãšltimo computador</string>
+    <string name="conn_saved_pc_empty">No hay ningÃºn computador guardado.</string>
+    <string name="conn_saved_pc_meta">IP: %1$s  â€¢  Puerto: %2$d  â€¢  %3$s</string>
+    <string name="conn_saved_pc_forget_btn">Olvidar computador guardado</string>
+    <string name="conn_saved_pc_forget_dialog_title">Â¿Olvidar computador guardado?</string>
+    <string name="conn_saved_pc_forget_dialog_msg">Se eliminarÃ¡n los datos guardados de %1$s. Si hay una conexiÃ³n activa, permanecerÃ¡ abierta.</string>
+    <string name="conn_saved_pc_forget_confirm">Olvidar</string>
+    <string name="conn_saved_pc_forget_cancel">Cancelar</string>
+    <string name="conn_auto_status_connecting">Conectando con el Ãºltimo computador...</string>
+    <string name="conn_auto_status_searching">Buscando el computador guardado...</string>
+    <string name="conn_auto_status_unavailable">Computador no disponible.</string>
+    <string name="conn_auto_status_connected">Conectado a %1$s.</string>
+    <string name="conn_status_busy_title">PC OCUPADO</string>
+    <string name="conn_status_server_busy">Otro dispositivo ya estÃ¡ conectado a este PC.</string>
+
+    <!-- VinculaciÃ³n segura y gestiÃ³n de confianza (Fase C.2) -->
+    <string name="pair_dialog_title">Vincular computador</string>
+    <string name="pair_dialog_subtitle">Introduce el cÃ³digo de 3 dÃ­gitos que aparece en %1$s</string>
+    <string name="pair_status_verifying">Verificando cÃ³digo de 3 dÃ­gitosâ€¦</string>
+    <string name="pair_status_waiting_windows">Esperando autorizaciÃ³n en Windowsâ€¦</string>
+    <string name="pair_btn_cancel">Cancelar</string>
+    <string name="pair_err_invalid_code">CÃ³digo incorrecto (quedan %1$d intentos).</string>
+    <string name="pair_err_exhausted">LÃ­mite de intentos alcanzado. Genera un cÃ³digo nuevo en Windows.</string>
+    <string name="pair_err_expired">El cÃ³digo expirÃ³. Genera un cÃ³digo nuevo en Windows.</string>
+    <string name="pair_err_not_enabled">La vinculaciÃ³n no estÃ¡ activa en Windows. Pulsa \'Vincular nuevo dispositivo\' en tu PC.</string>
+    <string name="pair_err_rejected">La autorizaciÃ³n fue rechazada en Windows.</string>
+    <string name="pair_err_channel_mismatch">FallÃ³ la verificaciÃ³n de seguridad. ConexiÃ³n abortada.</string>
+    <string name="conn_status_pairing_required_title">VINCULACIÃ“N REQUERIDA</string>
+    <string name="conn_status_pairing_required_detail">Toca el computador para introducir el cÃ³digo de 3 dÃ­gitos.</string>
+    <string name="conn_status_cert_mismatch_title">ADVERTENCIA DE SEGURIDAD</string>
+    <string name="conn_status_cert_mismatch_detail">La identidad de seguridad del computador cambiÃ³ inesperadamente. ConexiÃ³n bloqueada.</string>
+    <string name="conn_remove_trust_btn">Eliminar computador de confianza</string>
+    <string name="conn_remove_trust_dialog_title">Â¿Eliminar computador de confianza?</string>
+    <string name="conn_remove_trust_dialog_msg">Se eliminarÃ¡ la confianza criptogrÃ¡fica para %1$s. DeberÃ¡s introducir un cÃ³digo de 3 dÃ­gitos la prÃ³xima vez.</string>
+    <string name="conn_remove_trust_confirm">Eliminar</string>
+
+    <string name="conn_ping_title">Prueba de ComunicaciÃ³n</string>
+    <string name="conn_ping_idle">Pulsa el botÃ³n para comprobar la comunicaciÃ³n (PING / PONG).</string>
+    <string name="conn_ping_sending">Enviando PING al PCâ€¦</string>
+    <string name="conn_ping_pong">PONG recibido en %1$d ms (Hora: %2$s | Total: %3$d)</string>
+    <string name="conn_ping_failed">Fallo en PING: %1$s</string>
+    <string name="conn_ping_btn">ENVIAR PING (PRUEBA)</string>
+
+    <string name="bg_exec_title">ConexiÃ³n en segundo plano</string>
+    <string name="bg_exec_unrestricted">BaterÃ­a: sin restricciones para Android Remote.</string>
+    <string name="bg_exec_restricted">BaterÃ­a: optimizada. Para que HyperOS no cierre la conexiÃ³n, quita la restricciÃ³n de baterÃ­a.</string>
+    <string name="bg_exec_btn_remove_restriction">QUITAR RESTRICCIÃ“N DE BATERÃA</string>
+    <string name="bg_exec_btn_app_settings">AJUSTES DE LA APP (AUTOINICIO / BATERÃA)</string>
+
+    <string name="err_invalid_ip">Introduce una direcciÃ³n IP vÃ¡lida.</string>
+    <string name="err_invalid_port">El puerto debe estar entre 1 y 65535.</string>
+    <string name="err_start_service">No se pudo iniciar el servicio de conexiÃ³n: %1$s</string>
+    <string name="err_unknown">error desconocido</string>
+    <string name="err_no_active_connection">No hay conexiÃ³n activa con el PC.</string>
+
+    <!-- NotificaciÃ³n en primer plano -->
+    <string name="notif_channel_name">ConexiÃ³n con el PC</string>
+    <string name="notif_channel_desc">Estado de la conexiÃ³n de Android Remote con tu PC Windows.</string>
+    <string name="notif_connecting">Conectando a %1$sâ€¦</string>
+    <string name="notif_connecting_attempt">Conectando a %1$sâ€¦ (intento %2$d)</string>
+    <string name="notif_connected">Conectado a %1$s</string>
+    <string name="notif_reconnecting">ConexiÃ³n perdida. Reconectando automÃ¡ticamenteâ€¦</string>
+    <string name="notif_disconnected">Desconectado</string>
+    <string name="notif_action_disconnect">Desconectar</string>
+
+    <!-- Espacio de trabajo: Trackpad -->
+    <string name="trackpad_title_default">TRACKPAD</string>
+    <string name="trackpad_title_left_locked">IZQUIERDO PRESIONADO</string>
+    <string name="trackpad_title_middle_locked">MMB PRESIONADO</string>
+    <string name="trackpad_title_right_locked">DERECHO PRESIONADO</string>
+    <string name="trackpad_subtitle_left_locked">Desliza para arrastrar. Toca el trackpad o IZQUIERDO para soltar.</string>
+    <string name="trackpad_subtitle_middle_locked">Desliza para orbitar. Toca el trackpad o CENTRAL para soltar.</string>
+    <string name="trackpad_subtitle_right_locked">BotÃ³n derecho retenido. Toca el trackpad o DERECHO para soltar.</string>
+    <string name="trackpad_subtitle_connected">Desliza un dedo para mover el cursor en Windows</string>
+    <string name="trackpad_subtitle_disconnected">Conecta tu PC en \'ConexiÃ³n\' para mover el cursor</string>
+    <string name="cd_status_connected">Conectado al PC</string>
+    <string name="cd_status_connecting">Conectando al PC</string>
+    <string name="cd_status_reconnecting">Reconectando al PC</string>
+    <string name="cd_status_disconnected">Desconectado del PC</string>
+
+    <!-- Espacio de trabajo: Botones de mouse -->
+    <string name="mouse_left">IZQUIERDO</string>
+    <string name="mouse_left_locked">IZQ BLOQUEADO</string>
+    <string name="mouse_right">DERECHO</string>
+    <string name="mouse_right_locked">DER BLOQUEADO</string>
+    <string name="cd_mouse_left">BotÃ³n izquierdo</string>
+    <string name="cd_mouse_left_locked">BotÃ³n izquierdo bloqueado</string>
+    <string name="cd_mouse_middle">BotÃ³n central</string>
+    <string name="cd_mouse_middle_locked">BotÃ³n central bloqueado</string>
+    <string name="cd_mouse_right">BotÃ³n derecho</string>
+    <string name="cd_mouse_right_locked">BotÃ³n derecho bloqueado</string>
+
+    <!-- Espacio de trabajo: Barra de herramientas -->
+    <string name="cd_toolbar_settings">Ajustes</string>
+    <string name="cd_toolbar_copy">Copiar</string>
+    <string name="cd_toolbar_cut">Cortar</string>
+    <string name="cd_toolbar_paste">Pegar</string>
+    <string name="cd_toolbar_switch_window">Cambiar ventana o Vista de tareas</string>
+    <string name="cd_toolbar_swap_restore">Restaurar teclado arriba y trackpad abajo</string>
+    <string name="cd_toolbar_swap_toggle">Intercambiar posiciÃ³n de teclado y trackpad</string>
+    <string name="cd_toolbar_mode_numeric">Cambiar a teclado numÃ©rico</string>
+    <string name="cd_toolbar_mode_alpha">Volver a teclado alfabÃ©tico</string>
+
+    <!-- Espacio de trabajo: Etiquetas de teclado y accesibilidad -->
+    <string name="key_delete">Supr</string>
+    <string name="key_space">Espacio</string>
+    <string name="key_shift_numpad">MayÃºs</string>
+    <string name="key_shift_lock_short">BLOQ</string>
+    <string name="key_print_screen">Imp\nPant</string>
+    <string name="key_scroll_lock">Bloq\nDespl</string>
+    <string name="key_pause">Pausa</string>
+    <string name="key_num_lock">Bloq\nNum</string>
+    <string name="key_insert">Ins</string>
+    <string name="key_home">Inicio</string>
+    <string name="key_page_up">Re\nPÃ¡g</string>
+    <string name="key_end">Fin</string>
+    <string name="key_page_down">Av\nPÃ¡g</string>
+    <string name="key_menu">MenÃº</string>
+    <string name="cd_shift_off">MayÃºsculas desactivadas</string>
+    <string name="cd_shift_one_shot">MayÃºscula temporal activa</string>
+    <string name="cd_shift_locked">Bloqueo de mayÃºsculas activo</string>
+    <string name="cd_dead_accent_none">Tilde (toque corto) o diÃ©resis (mantener)</string>
+    <string name="cd_dead_accent_acute">Tilde aguda activa</string>
+    <string name="cd_dead_accent_diaeresis">DiÃ©resis activa</string>
+    <string name="cd_backspace_repeat">Retroceso (mantener para borrar continuamente)</string>
+
+    <!-- Ajustes: Mouse y Trackpad -->
+    <string name="mouse_group_movement">Movimiento del puntero</string>
+    <string name="mouse_sensitivity_label">Sensibilidad</string>
+    <string name="mouse_sensitivity_desc">Velocidad base del cursor.</string>
+    <string name="mouse_acceleration_label">AceleraciÃ³n</string>
+    <string name="mouse_acceleration_desc">MÃ¡s velocidad cuanto mÃ¡s rÃ¡pido deslizas el dedo.</string>
+    <string name="mouse_smoothing_label">Suavizado</string>
+    <string name="mouse_smoothing_desc">Reduce temblores y movimientos bruscos.</string>
+    <string name="mouse_hold_duration_label">RetenciÃ³n de botones</string>
+    <string name="mouse_hold_duration_desc">Tiempo manteniendo pulsado un botÃ³n para fijarlo (0.5 a 3.0 s).</string>
+    <string name="mouse_drag_release_label">MÃ©todo para soltar arrastre</string>
+    <string name="mouse_drag_release_desc">Aplica a los botones IZQUIERDO y DERECHO (desde el botÃ³n o desde el trackpad).</string>
+    <string name="mouse_drag_single_tap">Un toque</string>
+    <string name="mouse_drag_double_tap">Doble toque</string>
+    <string name="mouse_double_tap_interval_label">Intervalo de doble toque al soltar</string>
+    <string name="mouse_double_tap_interval_desc">Intervalo mÃ¡ximo entre dos toques en el trackpad o botÃ³n para soltar el arrastre (300 a 1200 ms).</string>
+
+    <string name="mouse_group_scroll">Scroll</string>
+    <string name="mouse_scroll_speed_label">VELOCIDAD DEL SCROLL</string>
+    <string name="mouse_scroll_speed_desc" formatted="false">Velocidad del desplazamiento vertical en la franja derecha (10% a 100%).</string>
+
+    <string name="mouse_group_clicks">Clics</string>
+    <string name="mouse_tap_to_click_label">Tocar para hacer clic</string>
+    <string name="mouse_tap_to_click_desc">Un toque rÃ¡pido en el trackpad hace clic izquierdo; dos toques hacen doble clic.</string>
+    <string name="mouse_tap_releases_label">Tocar el trackpad suelta los botones</string>
+    <string name="mouse_tap_releases_desc">Aplica a los botones izquierdo, derecho y central bloqueados.</string>
+
+    <string name="mouse_group_inertia">Inercia</string>
+    <string name="mouse_inertia_enabled">Inercia: ACTIVADA</string>
+    <string name="mouse_inertia_disabled">Inercia: DESACTIVADA</string>
+    <string name="mouse_inertia_desc">El cursor sigue moviÃ©ndose un instante tras levantar el dedo.</string>
+    <string name="mouse_inertia_intensity_label">Intensidad del impulso</string>
+    <string name="mouse_inertia_intensity_desc">Fuerza de la inercia (independiente de la sensibilidad).</string>
+    <string name="mouse_inertia_duration_label">DuraciÃ³n</string>
+    <string name="mouse_inertia_duration_desc">Tiempo mÃ¡ximo de desplazamiento tras soltar.</string>
+    <string name="mouse_inertia_decel_label">DesaceleraciÃ³n</string>
+    <string name="mouse_inertia_decel_desc">Mayor valor = el cursor frena antes.</string>
+    <string name="mouse_btn_reset">RESTABLECER VALORES</string>
+
+    <!-- Ajustes: Teclado -->
+    <string name="kb_group_keyboard">Teclado</string>
+    <string name="kb_special_pos_label">PosiciÃ³n de teclas especiales</string>
+    <string name="kb_special_pos_desc">Ubica Ctrl, Alt, Win, Esc, Tab, Supr y Fn arriba o debajo de las teclas principales sin cambiar el tamaÃ±o del teclado ni del trackpad.</string>
+    <string name="pos_top">Arriba</string>
+    <string name="pos_bottom">Abajo</string>
+
+    <string name="kb_toolbar_pos_label">PosiciÃ³n de la barra de herramientas</string>
+    <string name="toolbar_pos_center">Central</string>
+    <string name="toolbar_pos_center_desc">PosiciÃ³n actual entre los controles del mouse y el teclado.</string>
+    <string name="toolbar_pos_bottom">Inferior</string>
+    <string name="toolbar_pos_bottom_desc">Debajo del teclado o los botones del mouse.</string>
+
+    <string name="kb_size_label">TamaÃ±o del teclado</string>
+    <string name="kb_size_desc">Ajusta la altura de las teclas; el trackpad se adapta automÃ¡ticamente al espacio restante.</string>
+    <string name="kb_size_normal">Normal</string>
+    <string name="kb_size_large">Grande</string>
+    <string name="kb_size_extra_large">Muy grande</string>
+
+    <string name="kb_active_layout_title">Teclado espaÃ±ol activo</string>
+    <string name="kb_active_layout_desc">Incluye Ã±, Shift con bloqueo de mayÃºsculas por doble toque, tecla muerta Â´ / Â¨, modo numÃ©rico 123/ABC y atajos de Windows y Blender.</string>
+
+    <string name="kb_group_backspace">RepeticiÃ³n de Backspace</string>
+    <string name="kb_backspace_auto_label">RepeticiÃ³n automÃ¡tica</string>
+    <string name="kb_backspace_auto_desc">MantÃ©n pulsado Backspace (âŒ«) para borrar varios caracteres sin levantar el dedo.</string>
+    <string name="kb_backspace_delay_label">Espera antes de repetir</string>
+    <string name="kb_backspace_delay_desc">Tiempo de mantenimiento antes de iniciar el borrado continuo (250 a 800 ms).</string>
+    <string name="kb_backspace_speed_label">Velocidad de repeticiÃ³n</string>
+    <string name="kb_backspace_speed_desc">Intervalo entre cada borrado (50 a 250 ms). Menor intervalo = borrado mÃ¡s rÃ¡pido.</string>
+
+    <string name="kb_group_haptics">VibraciÃ³n al pulsar</string>
+    <string name="kb_haptics_toggle_label">VibraciÃ³n al pulsar</string>
+    <string name="kb_haptics_toggle_desc">ConfirmaciÃ³n tÃ¡ctil breve y ligera al pulsar teclas o botones del mouse.</string>
+    <string name="kb_haptics_engine_label">Motor de vibraciÃ³n</string>
+    <string name="haptic_engine_effect">Actual (VibrationEffect)</string>
+    <string name="haptic_engine_native">Nativo de Android (HapticFeedback)</string>
+
+    <string name="kb_haptics_trigger_label">Momento de la vibraciÃ³n</string>
+    <string name="haptic_trigger_press">Al presionar</string>
+    <string name="haptic_trigger_press_desc">Vibrar al tocar la tecla.</string>
+    <string name="haptic_trigger_release">Al soltar</string>
+    <string name="haptic_trigger_release_desc">Vibrar al levantar el dedo.</string>
+
+    <string name="kb_haptics_intensity_label">Intensidad</string>
+    <string name="kb_haptics_native_note">El motor nativo usa la intensidad gestionada por Android; Suave / Media / Fuerte aplica al motor VibrationEffect.</string>
+    <string name="haptic_intensity_soft">Suave</string>
+    <string name="haptic_intensity_medium">Media</string>
+    <string name="haptic_intensity_strong">Fuerte</string>
+
+    <string name="kb_haptics_scope_label">Alcance</string>
+    <string name="haptic_scope_kb_only">Solo teclado</string>
+    <string name="haptic_scope_kb_and_mouse">Teclado y botones del mouse</string>
+
+    <string name="kb_diag_temp_label">DiagnÃ³stico temporal (C5.2-C7 / C5.2-C12)</string>
+    <string name="kb_diag_temp_desc">TEST OUTSIDE / TEST INSIDE comparan fuera y dentro de AnimatedContent. DOWN vs UP muestra TEST DOWN y TEST UP dentro del teclado. Ninguno envÃ­a comandos.</string>
+    <string name="diag_mode_off">Desactivado</string>
+    <string name="diag_mode_outside">TEST OUTSIDE</string>
+    <string name="diag_mode_inside">TEST INSIDE</string>
+    <string name="diag_mode_down_up">DOWN vs UP</string>
+    <string name="kb_diag_predefined_label">Prueba de efectos predefinidos (C5.2-C9)</string>
+    <string name="kb_diag_predefined_desc">Dispara un efecto predefinido optimizado por el sistema (createPredefined) de forma independiente al motor seleccionado.</string>
+
+    <!-- Ajustes: Tema e Idioma -->
+    <string name="theme_group_language">Idioma de la aplicaciÃ³n</string>
+    <string name="theme_language_desc">Se aplica al instante sin desconectar de Windows.</string>
+    <string name="lang_automatic">AutomÃ¡tico</string>
+    <string name="lang_spanish">EspaÃ±ol</string>
+    <string name="lang_english">English</string>
+
+    <string name="theme_group_preview">Vista previa</string>
+    <string name="theme_btn_cancel">CANCELAR</string>
+    <string name="theme_btn_apply">APLICAR</string>
+    <string name="theme_btn_applied">APLICADO âœ“</string>
+    <string name="theme_preview_locked">BLOQUEADO ðŸ”’</string>
+
+    <string name="theme_group_appearance">Apariencia</string>
+    <string name="theme_appearance_desc">Elige el tono de fondo o sigue el tema del sistema.</string>
+    <string name="appearance_dark">Oscuro</string>
+    <string name="appearance_light">Claro</string>
+    <string name="appearance_soft_gray">Gris suave</string>
+    <string name="appearance_cream">Crema / Beige</string>
+    <string name="appearance_automatic">AutomÃ¡tico</string>
+
+    <string name="theme_group_accent">Color de acento</string>
+    <string name="theme_accent_desc">Personaliza controles, deslizadores e indicadores en cualquier apariencia.</string>
+    <string name="accent_green">Verde</string>
+    <string name="accent_blue">Azul</string>
+    <string name="accent_purple">Morado</string>
+    <string name="accent_orange">Naranja</string>
+    <string name="theme_selected_badge">âœ“ Seleccionado</string>
+
+    <string name="cd_delete_repeat">Tecla Suprimir con repeticiÃ³n al mantener pulsada</string>
+    <string name="cd_nav_back">Navegar atrÃ¡s</string>
+    <string name="cd_nav_forward">Navegar adelante</string>
+    <string name="cd_scroll_up">Desplazar hacia arriba, mantener pulsado para repetir</string>
+    <string name="cd_scroll_down">Desplazar hacia abajo, mantener pulsado para repetir</string>
+
+    <string name="input_status_normal">Control normal</string>
+    <string name="input_status_restricted">Control restringido por Windows</string>
+    <string name="input_status_elevated">Control elevado activo</string>
+    <string name="input_status_recovering">Recuperando control</string>
+
+    <string name="mouse_group_drag_activation">Activación del arrastre persistente</string>
+    <string name="mouse_drag_mode_double_tap_label">Doble toque sostenido</string>
+    <string name="mouse_drag_mode_double_tap_desc">Gesto original: doble toque y mantener para arrastrar. Los clics simples esperan el intervalo de protección configurado.</string>
+    <string name="mouse_drag_mode_single_hold_label">Toque sostenido</string>
+    <string name="mouse_drag_mode_single_hold_desc">Modo de baja latencia: los clics simples se envían al instante sin espera tras levantar el dedo. Mantén un dedo quieto para activar el arrastre persistente.</string>
+    <string name="mouse_double_tap_protection_label">Intervalo de protección</string>
+    <string name="mouse_double_tap_protection_desc">Ventana de clasificación para el arrastre con doble toque (150–600 ms). Valores más cortos agilizan el clic simple; valores mayores facilitan la movilidad manual.</string>
+    <string name="mouse_single_hold_activation_label">Tiempo de activación</string>
+    <string name="mouse_single_hold_activation_desc">Tiempo manteniendo un dedo quieto en el trackpad antes de bloquear el arrastre (250–1500 ms). Mover el dedo cancela la activación.</string>
+    <string name="mouse_drag_timing_restore">Restaurar 380 ms</string>
+</resources>

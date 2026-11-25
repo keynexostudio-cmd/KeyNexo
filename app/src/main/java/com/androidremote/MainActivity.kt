@@ -1,0 +1,1635 @@
+package com.androidremote
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.androidremote.data.transport.ConnectionChannel
+import com.androidremote.data.transport.ConnectionState
+import com.androidremote.data.transport.RemoteInputStatus
+import com.androidremote.data.transport.DiscoveredPc
+import com.androidremote.data.transport.PcDiscoveryState
+import com.androidremote.data.transport.PingState
+import com.androidremote.domain.model.AutoConnectSettings
+import com.androidremote.domain.model.AutoConnectStatus
+import com.androidremote.domain.model.BackspaceRepeatConfig
+import com.androidremote.domain.model.HapticDiagTestMode
+import com.androidremote.domain.model.HapticFeedbackConfig
+import com.androidremote.domain.model.KeyboardMode
+import com.androidremote.domain.model.KeyboardSize
+import com.androidremote.domain.model.MouseButton
+import com.androidremote.domain.model.MouseHoldState
+import com.androidremote.domain.model.PersistentDragActivationMode
+import com.androidremote.domain.model.ProductivityAction
+import com.androidremote.domain.model.SavedComputerProfile
+import com.androidremote.domain.model.SettingsTabId
+import com.androidremote.domain.model.SpecialKeysPosition
+import com.androidremote.domain.model.ToolbarPosition
+import com.androidremote.ui.AppLocaleHelper
+import com.androidremote.ui.AppearanceSettingsSection
+import com.androidremote.ui.BackgroundExecutionCard
+import com.androidremote.ui.ConnectionViewModel
+import com.androidremote.ui.KeyboardSettingsSection
+import com.androidremote.ui.LocalSettingsSliderInteraction
+import com.androidremote.ui.MouseTrackpadSettingsSection
+import com.androidremote.ui.ThreeDigitPairingDialog
+import com.androidremote.ui.labelRes
+import com.androidremote.ui.rememberPersistentSettingsScrollState
+import com.androidremote.ui.components.MouseButtonBar
+import com.androidremote.ui.components.RemoteKeyboardPanel
+import com.androidremote.ui.components.TrackpadSurface
+import com.androidremote.ui.components.WorkspaceToolbar
+import com.androidremote.ui.theme.AndroidRemoteTheme
+import com.androidremote.ui.theme.AndroidRemoteThemeTokens
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+
+private enum class AppScreen {
+    WORKSPACE,
+    SETTINGS
+}
+
+private enum class SettingsSection(
+    val tabId: SettingsTabId,
+    @StringRes val labelRes: Int
+) {
+    CONNECTION(SettingsTabId.CONNECTION, R.string.tab_connection),
+    MOUSE(SettingsTabId.MOUSE, R.string.tab_mouse),
+    KEYBOARD(SettingsTabId.KEYBOARD, R.string.tab_keyboard),
+    APPEARANCE(SettingsTabId.APPEARANCE, R.string.tab_appearance);
+
+    companion object {
+        fun fromTabId(tabId: SettingsTabId): SettingsSection =
+            entries.firstOrNull { it.tabId == tabId } ?: CONNECTION
+    }
+}
+
+class MainActivity : ComponentActivity() {
+
+    // Android 13+: necesario para mostrar la notificación persistente de conexión.
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestNotificationPermissionIfNeeded()
+        setContent {
+            val viewModel: ConnectionViewModel = viewModel()
+            val appearanceMode by viewModel.appearanceMode.collectAsState()
+            val accentTheme by viewModel.accentTheme.collectAsState()
+            val appLanguage by viewModel.appLanguage.collectAsState()
+
+            val baseContext = LocalContext.current
+            val baseConfig = LocalConfiguration.current
+            val effectiveLocale = remember(appLanguage, baseConfig) {
+                AppLocaleHelper.resolveEffectiveLocale(appLanguage, baseConfig)
+            }
+            val localizedConfig = remember(effectiveLocale, baseConfig) {
+                Configuration(baseConfig).apply {
+                    setLocale(effectiveLocale)
+                }
+            }
+            val localizedContext = remember(effectiveLocale, baseContext, localizedConfig) {
+                baseContext.createConfigurationContext(localizedConfig)
+            }
+
+            CompositionLocalProvider(
+                LocalConfiguration provides localizedConfig,
+                LocalContext provides localizedContext
+            ) {
+                AndroidRemoteTheme(
+                    appearanceMode = appearanceMode,
+                    accentTheme = accentTheme
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
+                    ) {
+                        AndroidRemoteRootScreen(viewModel = viewModel)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
+
+@Composable
+private fun AndroidRemoteRootScreen(
+    viewModel: ConnectionViewModel = viewModel()
+) {
+    val connectionState by viewModel.connectionState.collectAsState()
+    val remoteInputStatus by viewModel.remoteInputStatus.collectAsState()
+    val mouseHoldState by viewModel.mouseHoldState.collectAsState()
+    val pointerConfig by viewModel.pointerConfig.collectAsState()
+    val keyboardMode by viewModel.keyboardMode.collectAsState()
+    val isWorkspaceSwapped by viewModel.isWorkspaceSwapped.collectAsState()
+    val specialKeysPosition by viewModel.specialKeysPosition.collectAsState()
+    val toolbarPosition by viewModel.toolbarPosition.collectAsState()
+    val keyboardSize by viewModel.keyboardSize.collectAsState()
+    val lastSettingsTab by viewModel.lastSettingsTab.collectAsState()
+    val hapticConfig by viewModel.hapticConfig.collectAsState()
+    val hapticDiagTestMode by viewModel.hapticDiagTestMode.collectAsState()
+    val backspaceRepeatConfig by viewModel.backspaceRepeatConfig.collectAsState()
+    val isConnected = connectionState is ConnectionState.Connected
+
+    val activeSettingsSection = SettingsSection.fromTabId(lastSettingsTab)
+    var activeScreen by rememberSaveable { mutableStateOf(AppScreen.SETTINGS) }
+    var switchedOnFirstConnect by rememberSaveable { mutableStateOf(false) }
+
+    // Al establecer conexión por primera vez, abre automáticamente el espacio de trabajo principal
+    LaunchedEffect(isConnected) {
+        if (isConnected && !switchedOnFirstConnect) {
+            activeScreen = AppScreen.WORKSPACE
+            switchedOnFirstConnect = true
+        } else if (!isConnected) {
+            switchedOnFirstConnect = false
+        }
+    }
+
+    // Botón Atrás de Android: regresa desde Ajustes al espacio de trabajo sin desconectar
+    BackHandler(enabled = activeScreen == AppScreen.SETTINGS) {
+        activeScreen = AppScreen.WORKSPACE
+    }
+
+    when (activeScreen) {
+        AppScreen.WORKSPACE -> {
+            // Espacio de trabajo sin fila de estado dedicada: los 30.dp recuperados
+            // (24.dp de fila + 6.dp de separación) pasan directamente al trackpad.
+            TrackpadWorkspaceView(
+                connectionState = connectionState,
+                remoteInputStatus = remoteInputStatus,
+                keyboardMode = keyboardMode,
+                specialKeysPosition = specialKeysPosition,
+                toolbarPosition = toolbarPosition,
+                keyboardSize = keyboardSize,
+                hapticConfig = hapticConfig,
+                hapticDiagTestMode = hapticDiagTestMode,
+                backspaceRepeatConfig = backspaceRepeatConfig,
+                isWorkspaceSwapped = isWorkspaceSwapped,
+                onToggleWorkspaceSwap = viewModel::toggleWorkspaceSwap,
+                onToggleKeyboardMode = viewModel::toggleKeyboardMode,
+                onKeyboardTextInput = viewModel::onKeyboardTextInput,
+                onKeyboardVirtualKey = viewModel::onKeyboardVirtualKey,
+                onTouchStart = viewModel::onTrackpadTouchStart,
+                onFingerMove = viewModel::onTrackpadFingerMove,
+                onTouchEnd = viewModel::onTrackpadTouchEnd,
+                mouseHoldState = mouseHoldState,
+                buttonHoldDurationMs = pointerConfig.buttonLockHoldDurationMs,
+                tapToClickEnabled = pointerConfig.tapToClickEnabled,
+                trackpadTapReleasesButtonsEnabled = pointerConfig.trackpadTapReleasesButtonsEnabled,
+                dragActivationMode = pointerConfig.dragActivationMode,
+                doubleTapProtectionIntervalMs = pointerConfig.doubleTapProtectionIntervalMs,
+                singleTouchHoldActivationMs = pointerConfig.singleTouchHoldActivationMs,
+                onNormalSingleTap = viewModel::onTrackpadNormalSingleTap,
+                onPersistentDragLock = viewModel::onTrackpadPersistentDragLock,
+                onButtonQuickTap = viewModel::onMouseButtonQuickTap,
+                onButtonHoldLock = viewModel::onMouseButtonHoldLock,
+                onReleaseLockedButtonTap = viewModel::onTrackpadReleaseLockedButtonTap,
+                onScrollStart = viewModel::onTrackpadScrollStart,
+                onVerticalScroll = viewModel::onTrackpadVerticalScroll,
+                onScrollStep = viewModel::onTrackpadScrollStep,
+                onScrollEnd = viewModel::onTrackpadScrollEnd,
+                onScrollArrowRepeatStart = viewModel::onTrackpadScrollArrowRepeatStart,
+                onScrollArrowRepeatTick = viewModel::onTrackpadScrollArrowRepeatTick,
+                onScrollArrowRepeatEnd = viewModel::onTrackpadScrollArrowRepeatEnd,
+                onNavigateBack = viewModel::onNavigateBack,
+                onNavigateForward = viewModel::onNavigateForward,
+                onProductivityAction = viewModel::onProductivityAction,
+                onOpenSettingsTab = {
+                    // Preserva siempre la última pestaña de Ajustes seleccionada (Etapa C5.2-C20)
+                    activeScreen = AppScreen.SETTINGS
+                },
+                onOpenConnectionTab = {
+                    viewModel.updateLastSettingsTab(SettingsTabId.CONNECTION)
+                    activeScreen = AppScreen.SETTINGS
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+
+        AppScreen.SETTINGS -> {
+            DedicatedSettingsScreen(
+                viewModel = viewModel,
+                connectionState = connectionState,
+                selectedSection = activeSettingsSection,
+                onSelectSection = { viewModel.updateLastSettingsTab(it.tabId) },
+                onBackToWorkspace = { activeScreen = AppScreen.WORKSPACE },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DedicatedSettingsScreen(
+    viewModel: ConnectionViewModel,
+    connectionState: ConnectionState,
+    selectedSection: SettingsSection,
+    onSelectSection: (SettingsSection) -> Unit,
+    onBackToWorkspace: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val sections = SettingsSection.entries
+    val initialPage = sections.indexOf(selectedSection).coerceAtLeast(0)
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { sections.size }
+    )
+    val coroutineScope = rememberCoroutineScope()
+    var isSliderInteracting by remember { mutableStateOf(false) }
+
+    // Sincronizar cambios por deslizamiento horizontal del pager hacia selectedSection
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val section = sections.getOrNull(page) ?: return@collect
+                onSelectSection(section)
+            }
+    }
+
+    // Sincronizar cambios programáticos externos de selectedSection hacia el pager
+    LaunchedEffect(selectedSection) {
+        val targetPage = sections.indexOf(selectedSection)
+        if (targetPage >= 0 && targetPage != pagerState.currentPage && !pagerState.isScrollInProgress) {
+            pagerState.animateScrollToPage(targetPage)
+        }
+    }
+
+    val extColors = AndroidRemoteThemeTokens.colors
+    val (dotColor, statusBadge) = when (connectionState) {
+        is ConnectionState.Connected -> extColors.statusConnected to stringResource(R.string.status_connected)
+        is ConnectionState.Connecting -> extColors.statusWarning to stringResource(R.string.status_connecting)
+        is ConnectionState.Error -> extColors.statusError to stringResource(R.string.status_error)
+        is ConnectionState.Disconnected -> extColors.statusDisconnected to stringResource(R.string.status_disconnected)
+    }
+
+    Column(
+        modifier = modifier.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Cabecera accesible con botón de retorno grande (<) y título "Ajustes"
+        val backDesc = stringResource(R.string.settings_back_cd)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                onClick = onBackToWorkspace,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = backDesc },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                )
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "‹",
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = statusBadge,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Selector compacto de las 4 secciones dedicadas (Conexión, Mouse, Teclado, Tema)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            sections.forEachIndexed { index, section ->
+                val isSelected = pagerState.currentPage == index
+                Button(
+                    onClick = {
+                        onSelectSection(section)
+                        coroutineScope.launch {
+                            pagerState.animateScrollToPage(index)
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                ) {
+                    Text(
+                        text = stringResource(section.labelRes),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Navegación accesible por deslizamiento horizontal entre pestañas (Etapa C5.2-C17).
+        // beyondBoundsPageCount = sections.size - 1 preserva el estado de scroll vertical de cada pestaña.
+        // userScrollEnabled se bloquea localmente solo mientras el dedo arrastra un Slider habilitado.
+        CompositionLocalProvider(
+            LocalSettingsSliderInteraction provides { interacting ->
+                isSliderInteracting = interacting
+            }
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                beyondBoundsPageCount = sections.size - 1,
+                userScrollEnabled = !isSliderInteracting,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) { page ->
+                when (sections[page]) {
+                    SettingsSection.CONNECTION -> {
+                        WifiConnectionScreen(
+                            viewModel = viewModel,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    SettingsSection.MOUSE -> {
+                        MouseTrackpadSettingsSection(
+                            viewModel = viewModel,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    SettingsSection.KEYBOARD -> {
+                        KeyboardSettingsSection(
+                            viewModel = viewModel,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    SettingsSection.APPEARANCE -> {
+                        AppearanceSettingsSection(
+                            viewModel = viewModel,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackpadWorkspaceView(
+    connectionState: ConnectionState,
+    remoteInputStatus: RemoteInputStatus,
+    keyboardMode: KeyboardMode,
+    specialKeysPosition: SpecialKeysPosition,
+    toolbarPosition: ToolbarPosition,
+    keyboardSize: KeyboardSize,
+    hapticConfig: HapticFeedbackConfig,
+    hapticDiagTestMode: HapticDiagTestMode,
+    backspaceRepeatConfig: BackspaceRepeatConfig,
+    isWorkspaceSwapped: Boolean,
+    onToggleWorkspaceSwap: () -> Unit,
+    onToggleKeyboardMode: () -> Unit,
+    onKeyboardTextInput: (String) -> Unit,
+    onKeyboardVirtualKey: (String, Int) -> Unit,
+    onTouchStart: () -> Unit,
+    onFingerMove: (Float, Float) -> Unit,
+    onTouchEnd: () -> Unit,
+    mouseHoldState: MouseHoldState,
+    buttonHoldDurationMs: Long,
+    tapToClickEnabled: Boolean,
+    trackpadTapReleasesButtonsEnabled: Boolean,
+    dragActivationMode: PersistentDragActivationMode,
+    doubleTapProtectionIntervalMs: Long,
+    singleTouchHoldActivationMs: Long,
+    onNormalSingleTap: () -> Unit,
+    onPersistentDragLock: () -> Unit,
+    onButtonQuickTap: (MouseButton) -> Unit,
+    onButtonHoldLock: (MouseButton) -> Unit,
+    onReleaseLockedButtonTap: () -> Unit,
+    onScrollStart: () -> Unit,
+    onVerticalScroll: (Float) -> Unit,
+    onScrollStep: (Boolean) -> Unit,
+    onScrollEnd: () -> Unit,
+    onScrollArrowRepeatStart: () -> Unit,
+    onScrollArrowRepeatTick: (Boolean) -> Unit,
+    onScrollArrowRepeatEnd: () -> Unit,
+    onNavigateBack: () -> Unit,
+    onNavigateForward: () -> Unit,
+    onProductivityAction: (ProductivityAction) -> Unit,
+    onOpenSettingsTab: () -> Unit,
+    onOpenConnectionTab: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isConnected = connectionState is ConnectionState.Connected
+    var isTrackpadTouching by remember { mutableStateOf(false) }
+    var isKeyboardTouching by remember { mutableStateOf(false) }
+    val swapEnabled = !isTrackpadTouching && !isKeyboardTouching
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (!isConnected) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenConnectionTab() },
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Text(
+                    text = stringResource(R.string.banner_disconnected),
+                    fontSize = 13.sp,
+                    color = AndroidRemoteThemeTokens.colors.statusWarning,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // Layout personalizado con identidad de composición fija (4 hijos):
+        // [0] Teclado, [1] Barra intermedia, [2] Trackpad+Scroll, [3] Botones de mouse.
+        // Trackpad y MouseButtonBar se mueven juntos como un único grupo visual al pulsar SWAP,
+        // sin destruir ni recrear ningún composable.
+        SwappableKeyboardTrackpadLayout(
+            isSwapped = isWorkspaceSwapped,
+            toolbarPosition = toolbarPosition,
+            spacing = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            // Hijo 0: Teclado español alfanumérico / numérico-navegación
+            RemoteKeyboardPanel(
+                isConnected = isConnected,
+                keyboardMode = keyboardMode,
+                specialKeysPosition = specialKeysPosition,
+                keyboardSize = keyboardSize,
+                hapticConfig = hapticConfig,
+                isWorkspaceSwapped = isWorkspaceSwapped,
+                hapticDiagTestMode = hapticDiagTestMode,
+                backspaceRepeatConfig = backspaceRepeatConfig,
+                onTextInput = onKeyboardTextInput,
+                onVirtualKey = onKeyboardVirtualKey,
+                onActiveTouchChanged = { isKeyboardTouching = it }
+            )
+
+            // Hijo 1: Barra intermedia siempre entre el grupo de teclado y el grupo de mouse
+            WorkspaceToolbar(
+                isConnected = isConnected,
+                keyboardMode = keyboardMode,
+                isWorkspaceSwapped = isWorkspaceSwapped,
+                swapEnabled = swapEnabled,
+                onOpenSettings = onOpenSettingsTab,
+                onProductivityAction = onProductivityAction,
+                onToggleWorkspaceSwap = onToggleWorkspaceSwap,
+                onToggleKeyboardMode = onToggleKeyboardMode
+            )
+
+            // Hijo 2: Trackpad + navegación Atrás/Adelante + franja vertical de scroll (con indicador flotante)
+            TrackpadSurface(
+                connectionState = connectionState,
+                onTouchStart = onTouchStart,
+                onFingerMove = onFingerMove,
+                onTouchEnd = onTouchEnd,
+                mouseHoldState = mouseHoldState,
+                remoteInputStatus = remoteInputStatus,
+                hapticConfig = hapticConfig,
+                tapToClickEnabled = tapToClickEnabled,
+                trackpadTapReleasesButtonsEnabled = trackpadTapReleasesButtonsEnabled,
+                dragActivationMode = dragActivationMode,
+                doubleTapProtectionIntervalMs = doubleTapProtectionIntervalMs,
+                singleTouchHoldActivationMs = singleTouchHoldActivationMs,
+                onNormalSingleTap = onNormalSingleTap,
+                onPersistentDragLock = onPersistentDragLock,
+                onReleaseLockedButtonTap = onReleaseLockedButtonTap,
+                onScrollStart = onScrollStart,
+                onVerticalScroll = onVerticalScroll,
+                onScrollStep = onScrollStep,
+                onScrollEnd = onScrollEnd,
+                scrollArrowCancelKey = Triple(isWorkspaceSwapped, toolbarPosition, keyboardSize),
+                onScrollArrowRepeatStart = onScrollArrowRepeatStart,
+                onScrollArrowRepeatTick = onScrollArrowRepeatTick,
+                onScrollArrowRepeatEnd = onScrollArrowRepeatEnd,
+                onNavigateBack = onNavigateBack,
+                onNavigateForward = onNavigateForward,
+                onActiveTouchChanged = { isTrackpadTouching = it }
+            )
+
+            // Hijo 3: Botones LEFT / MIDDLE / RIGHT (se mueven siempre junto al trackpad)
+            MouseButtonBar(
+                isConnected = isConnected,
+                mouseHoldState = mouseHoldState,
+                holdDurationMs = buttonHoldDurationMs,
+                onButtonQuickTap = onButtonQuickTap,
+                onButtonHoldLock = onButtonHoldLock,
+                hapticConfig = hapticConfig
+            )
+        }
+    }
+}
+
+/**
+ * Layout personalizado de 4 hijos en orden de composición fijo:
+ * - [0]: Teclado (altura natural; compatible con escalado futuro en Etapa C5.2-C16)
+ * - [1]: Barra de herramientas (altura natural)
+ * - [2]: Trackpad + Scroll (ocupa exactamente el espacio vertical restante)
+ * - [3]: Botones del mouse (altura natural; forma un único grupo visual con el trackpad)
+ *
+ * CENTER + Normal:  [0] Teclado -> [1] Barra -> [2] Trackpad -> [3] Botones
+ * CENTER + Swapped: [2] Trackpad -> [3] Botones -> [1] Barra -> [0] Teclado
+ * BOTTOM + Normal:  [0] Teclado -> [2] Trackpad -> [3] Botones -> [1] Barra
+ * BOTTOM + Swapped: [2] Trackpad -> [3] Botones -> [0] Teclado -> [1] Barra
+ */
+@Composable
+private fun SwappableKeyboardTrackpadLayout(
+    isSwapped: Boolean,
+    toolbarPosition: ToolbarPosition,
+    spacing: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Layout(
+        content = content,
+        modifier = modifier
+    ) { measurables, constraints ->
+        require(measurables.size == 4) {
+            "SwappableKeyboardTrackpadLayout expects exactly 4 children (Keyboard, Toolbar, Trackpad, MouseButtonBar)."
+        }
+
+        val spacingPx = spacing.roundToPx()
+        val width = constraints.maxWidth
+        val maxHeight = constraints.maxHeight
+
+        val looseChildConstraints = constraints.copy(
+            minWidth = width,
+            maxWidth = width,
+            minHeight = 0
+        )
+
+        val toolbarPlaceable = measurables[1].measure(looseChildConstraints)
+        val mouseButtonsPlaceable = measurables[3].measure(looseChildConstraints)
+
+        val totalSpacing = spacingPx * 3
+        val minTrackpadHeightPx = 140.dp.roundToPx()
+        val maxKeyboardHeightPx = if (constraints.hasBoundedHeight) {
+            (maxHeight - toolbarPlaceable.height - mouseButtonsPlaceable.height - totalSpacing - minTrackpadHeightPx)
+                .coerceAtLeast(0)
+        } else {
+            constraints.maxHeight
+        }
+        val keyboardConstraints = looseChildConstraints.copy(
+            maxHeight = maxKeyboardHeightPx
+        )
+        val keyboardPlaceable = measurables[0].measure(keyboardConstraints)
+
+        val remainingForTrackpad = (
+            maxHeight -
+                keyboardPlaceable.height -
+                toolbarPlaceable.height -
+                mouseButtonsPlaceable.height -
+                totalSpacing
+            ).coerceAtLeast(0)
+        val trackpadConstraints = constraints.copy(
+            minWidth = width,
+            maxWidth = width,
+            minHeight = remainingForTrackpad,
+            maxHeight = remainingForTrackpad
+        )
+        val trackpadPlaceable = measurables[2].measure(trackpadConstraints)
+
+        val layoutHeight = if (constraints.hasBoundedHeight) {
+            maxHeight
+        } else {
+            keyboardPlaceable.height +
+                toolbarPlaceable.height +
+                trackpadPlaceable.height +
+                mouseButtonsPlaceable.height +
+                totalSpacing
+        }
+
+        layout(width, layoutHeight) {
+            val ordered = when (toolbarPosition) {
+                ToolbarPosition.CENTER -> if (!isSwapped) {
+                    listOf(keyboardPlaceable, toolbarPlaceable, trackpadPlaceable, mouseButtonsPlaceable)
+                } else {
+                    listOf(trackpadPlaceable, mouseButtonsPlaceable, toolbarPlaceable, keyboardPlaceable)
+                }
+
+                ToolbarPosition.BOTTOM -> if (!isSwapped) {
+                    listOf(keyboardPlaceable, trackpadPlaceable, mouseButtonsPlaceable, toolbarPlaceable)
+                } else {
+                    listOf(trackpadPlaceable, mouseButtonsPlaceable, keyboardPlaceable, toolbarPlaceable)
+                }
+            }
+
+            var y = 0
+            ordered.forEach { placeable ->
+                placeable.placeRelative(0, y)
+                y += placeable.height + spacingPx
+            }
+        }
+    }
+}
+
+@Composable
+private fun WifiConnectionScreen(
+    viewModel: ConnectionViewModel,
+    modifier: Modifier = Modifier
+) {
+    val selectedChannel by viewModel.selectedChannel.collectAsState()
+    val ipAddress by viewModel.ipAddress.collectAsState()
+    val portText by viewModel.portText.collectAsState()
+    val autoReconnect by viewModel.autoReconnect.collectAsState()
+    val autoConnectSettings by viewModel.autoConnectSettings.collectAsState()
+    val savedComputerProfile by viewModel.savedComputerProfile.collectAsState()
+    val autoConnectStatus by viewModel.autoConnectStatus.collectAsState()
+    val pairingDialogState by viewModel.pairingDialogState.collectAsState()
+    val trustedReceivers by viewModel.trustedReceivers.collectAsState()
+    val connectionState by viewModel.connectionState.collectAsState()
+    val remoteInputStatus by viewModel.remoteInputStatus.collectAsState()
+    val pingState by viewModel.pingState.collectAsState()
+    val discoveryState by viewModel.discoveryState.collectAsState()
+
+    val isConnected = connectionState is ConnectionState.Connected
+    val isBusyOrRetrying = connectionState is ConnectionState.Connecting ||
+        (connectionState as? ConnectionState.Error)?.isRetrying == true ||
+        autoConnectStatus is AutoConnectStatus.SearchingSaved
+    val scrollState = rememberPersistentSettingsScrollState(SettingsTabId.CONNECTION, viewModel)
+
+    Column(
+        modifier = modifier
+            .verticalScroll(scrollState),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Tarjeta de estado detallado de conexión
+        ConnectionStatusCard(
+            connectionState = connectionState,
+            autoConnectStatus = autoConnectStatus
+        )
+
+        // Sección de conexión automática y último computador guardado (Fase A.2 + confianza C.2)
+        val savedIsTrusted = savedComputerProfile?.receiverId?.takeIf { it.isNotBlank() }?.let { rid ->
+            trustedReceivers.any { it.receiverId.equals(rid, ignoreCase = true) }
+        } == true
+        AutomaticConnectionSection(
+            settings = autoConnectSettings,
+            savedProfile = savedComputerProfile,
+            savedIsTrusted = savedIsTrusted,
+            onToggleRemember = viewModel::updateRememberLastComputer,
+            onToggleAutoConnectOnLaunch = viewModel::updateAutoConnectOnLaunch,
+            onForgetSavedComputer = viewModel::forgetSavedComputer,
+            onRemoveTrustedComputer = { rid -> viewModel.removeTrustedComputer(rid) }
+        )
+
+        pairingDialogState?.let { dialogState ->
+            ThreeDigitPairingDialog(
+                state = dialogState,
+                onDigitTap = viewModel::onPairingDigitTap,
+                onBackspace = viewModel::onPairingBackspace,
+                onCancel = viewModel::cancelPairingDialog
+            )
+        }
+
+        // Modalidades de conexión contempladas en la arquitectura (Wi-Fi activa, BT y USB preparadas)
+        ConnectionModalityOverviewCard(
+            selectedChannel = selectedChannel
+        )
+
+        // Sección de descubrimiento automático en la red local ("BUSCAR PC")
+        PcDiscoverySection(
+            discoveryState = discoveryState,
+            isConnected = isConnected,
+            onSearchClick = viewModel::searchPcsInNetwork,
+            onSelectPc = viewModel::selectAndConnectPc
+        )
+
+        // Configuración Manual de IP y Puerto del PC (conservada como alternativa)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.conn_manual_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                OutlinedTextField(
+                    value = ipAddress,
+                    onValueChange = viewModel::updateIpAddress,
+                    enabled = !isConnected && !isBusyOrRetrying,
+                    label = { Text(stringResource(R.string.conn_manual_ip_label), fontSize = 15.sp) },
+                    placeholder = { Text(stringResource(R.string.conn_manual_ip_placeholder)) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = viewModel::updatePortText,
+                    enabled = !isConnected && !isBusyOrRetrying,
+                    label = { Text(stringResource(R.string.conn_manual_port_label), fontSize = 15.sp) },
+                    placeholder = { Text("45678") },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Medium),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.conn_manual_auto_reconnect_title),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.conn_manual_auto_reconnect_desc),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoReconnect,
+                        onCheckedChange = viewModel::updateAutoReconnect
+                    )
+                }
+            }
+        }
+
+        BackgroundExecutionCard()
+
+        Spacer(modifier = Modifier.weight(1f, fill = false))
+
+        PingTestSection(
+            isConnected = isConnected,
+            pingState = pingState,
+            onSendPing = viewModel::sendPingTest
+        )
+
+        if (!isConnected && !isBusyOrRetrying) {
+            Button(
+                onClick = viewModel::connectWifi,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                Text(
+                    text = stringResource(R.string.conn_btn_connect_wifi),
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else {
+            OutlinedButton(
+                onClick = viewModel::disconnectWifi,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = AndroidRemoteThemeTokens.colors.statusError
+                )
+            ) {
+                Text(
+                    text = stringResource(if (isConnected) R.string.conn_btn_disconnect else R.string.conn_btn_cancel),
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionModalityOverviewCard(
+    selectedChannel: ConnectionChannel
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.conn_modality_title),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.conn_modality_active, stringResource(selectedChannel.labelRes())),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun PcDiscoverySection(
+    discoveryState: PcDiscoveryState,
+    isConnected: Boolean,
+    onSearchClick: () -> Unit,
+    onSelectPc: (DiscoveredPc) -> Unit
+) {
+    val isSearching = discoveryState is PcDiscoveryState.Searching
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.conn_discovery_title),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Button(
+                onClick = onSearchClick,
+                enabled = !isSearching,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            ) {
+                if (isSearching) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 3.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = stringResource(R.string.conn_discovery_searching_btn),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    val buttonLabel = stringResource(
+                        when (discoveryState) {
+                            is PcDiscoveryState.Empty,
+                            is PcDiscoveryState.Error,
+                            is PcDiscoveryState.Results -> R.string.conn_discovery_search_again_btn
+                            is PcDiscoveryState.Idle,
+                            is PcDiscoveryState.Searching -> R.string.conn_discovery_search_btn
+                        }
+                    )
+                    Text(
+                        text = buttonLabel,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            when (discoveryState) {
+                is PcDiscoveryState.Idle -> {
+                    Text(
+                        text = stringResource(R.string.conn_discovery_idle_desc),
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                is PcDiscoveryState.Searching -> {
+                    Text(
+                        text = stringResource(R.string.conn_discovery_searching_desc),
+                        fontSize = 15.sp,
+                        color = AndroidRemoteThemeTokens.colors.statusWarning,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (discoveryState.partialResults.isNotEmpty()) {
+                        DiscoveredPcList(
+                            devices = discoveryState.partialResults,
+                            isConnected = isConnected,
+                            onSelectPc = onSelectPc
+                        )
+                    }
+                }
+
+                is PcDiscoveryState.Results -> {
+                    Text(
+                        text = stringResource(R.string.conn_discovery_results_title, discoveryState.devices.size),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AndroidRemoteThemeTokens.colors.statusConnected
+                    )
+                    DiscoveredPcList(
+                        devices = discoveryState.devices,
+                        isConnected = isConnected,
+                        onSelectPc = onSelectPc
+                    )
+                }
+
+                is PcDiscoveryState.Empty -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.conn_discovery_empty_title),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AndroidRemoteThemeTokens.colors.statusWarning
+                            )
+                            Text(
+                                text = stringResource(R.string.conn_discovery_empty_desc),
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                is PcDiscoveryState.Error -> {
+                    Text(
+                        text = discoveryState.message,
+                        fontSize = 15.sp,
+                        color = AndroidRemoteThemeTokens.colors.statusError
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveredPcList(
+    devices: List<DiscoveredPc>,
+    isConnected: Boolean,
+    onSelectPc: (DiscoveredPc) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (pc in devices) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelectPc(pc) },
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = pc.pcName,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.conn_discovery_pc_meta, pc.ipAddress, pc.tcpPort),
+                            fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = stringResource(if (isConnected) R.string.conn_discovery_action_switch else R.string.conn_discovery_action_connect),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutomaticConnectionSection(
+    settings: AutoConnectSettings,
+    savedProfile: SavedComputerProfile?,
+    savedIsTrusted: Boolean,
+    onToggleRemember: (Boolean) -> Unit,
+    onToggleAutoConnectOnLaunch: (Boolean) -> Unit,
+    onForgetSavedComputer: () -> Unit,
+    onRemoveTrustedComputer: (String) -> Unit
+) {
+    var showForgetConfirmDialog by remember { mutableStateOf(false) }
+    var showRemoveTrustConfirmDialog by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.conn_auto_section_title),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            // Ajuste 1: Recordar último computador
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.conn_auto_remember_title),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.conn_auto_remember_desc),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.rememberLastComputer,
+                    onCheckedChange = onToggleRemember
+                )
+            }
+
+            // Ajuste 2: Conectar automáticamente al abrir (deshabilitado si Recordar está desactivado)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (settings.rememberLastComputer) 1f else 0.45f),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.conn_auto_launch_title),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.conn_auto_launch_desc),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.rememberLastComputer && settings.autoConnectOnLaunch,
+                    enabled = settings.rememberLastComputer,
+                    onCheckedChange = onToggleAutoConnectOnLaunch
+                )
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
+            )
+
+            // Información compacta del último computador guardado
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.conn_saved_pc_title),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                if (savedProfile == null) {
+                    Text(
+                        text = stringResource(R.string.conn_saved_pc_empty),
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val channelLabel = stringResource(
+                        when (savedProfile.connectionType.uppercase()) {
+                            ConnectionChannel.BLUETOOTH.name -> R.string.channel_bluetooth
+                            ConnectionChannel.USB_ROOT_HID.name -> R.string.channel_usb_root_hid
+                            ConnectionChannel.USB_WINDOWS_RECEIVER.name -> R.string.channel_usb_windows_receiver
+                            else -> R.string.channel_wifi
+                        }
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = savedProfile.displayName,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.conn_saved_pc_meta,
+                                    savedProfile.ipAddress,
+                                    savedProfile.tcpPort,
+                                    channelLabel
+                                ),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showForgetConfirmDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .padding(top = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = AndroidRemoteThemeTokens.colors.statusError
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.conn_saved_pc_forget_btn),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (savedIsTrusted && savedProfile.receiverId.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { showRemoveTrustConfirmDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .padding(top = 4.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = AndroidRemoteThemeTokens.colors.statusWarning
+                            )
+                        ) {
+                            Text(
+                                text = stringResource(R.string.conn_remove_trust_btn),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showForgetConfirmDialog && savedProfile != null) {
+        AlertDialog(
+            onDismissRequest = { showForgetConfirmDialog = false },
+            title = {
+                Text(text = stringResource(R.string.conn_saved_pc_forget_dialog_title))
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        R.string.conn_saved_pc_forget_dialog_msg,
+                        savedProfile.displayName
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showForgetConfirmDialog = false
+                        onForgetSavedComputer()
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.conn_saved_pc_forget_confirm),
+                        color = AndroidRemoteThemeTokens.colors.statusError,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForgetConfirmDialog = false }) {
+                    Text(text = stringResource(R.string.conn_saved_pc_forget_cancel))
+                }
+            }
+        )
+    }
+
+    if (showRemoveTrustConfirmDialog && savedProfile != null && savedProfile.receiverId.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { showRemoveTrustConfirmDialog = false },
+            title = { Text(text = stringResource(R.string.conn_remove_trust_dialog_title)) },
+            text = {
+                Text(text = stringResource(R.string.conn_remove_trust_dialog_msg, savedProfile.displayName))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRemoveTrustConfirmDialog = false
+                        onRemoveTrustedComputer(savedProfile.receiverId)
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.conn_remove_trust_confirm),
+                        color = AndroidRemoteThemeTokens.colors.statusError,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveTrustConfirmDialog = false }) {
+                    Text(text = stringResource(R.string.conn_saved_pc_forget_cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ConnectionStatusCard(
+    connectionState: ConnectionState,
+    autoConnectStatus: AutoConnectStatus = AutoConnectStatus.Idle
+) {
+    val extColors = AndroidRemoteThemeTokens.colors
+    val (indicatorColor, titleText, detailText) = when {
+        autoConnectStatus is AutoConnectStatus.SearchingSaved && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.status_connecting),
+            stringResource(R.string.conn_auto_status_searching)
+        )
+        autoConnectStatus is AutoConnectStatus.ConnectingLast && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.status_connecting),
+            stringResource(R.string.conn_auto_status_connecting)
+        )
+        connectionState is ConnectionState.Connected -> Triple(
+            extColors.statusConnected,
+            stringResource(R.string.conn_status_connected_title),
+            if (autoConnectStatus is AutoConnectStatus.ConnectedTo) {
+                stringResource(R.string.conn_auto_status_connected, autoConnectStatus.computerName)
+            } else {
+                stringResource(R.string.conn_status_connected_detail, connectionState.target, connectionState.serverInfo)
+            }
+        )
+        connectionState is ConnectionState.Error && connectionState.isCertificateMismatch -> Triple(
+            extColors.statusError,
+            stringResource(R.string.conn_status_cert_mismatch_title),
+            stringResource(R.string.conn_status_cert_mismatch_detail)
+        )
+        autoConnectStatus is AutoConnectStatus.IdentityMismatch && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusError,
+            stringResource(R.string.conn_status_cert_mismatch_title),
+            stringResource(R.string.conn_status_cert_mismatch_detail)
+        )
+        connectionState is ConnectionState.Error && connectionState.isAuthRequired -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.conn_status_pairing_required_title),
+            stringResource(R.string.conn_status_pairing_required_detail)
+        )
+        autoConnectStatus is AutoConnectStatus.PairingRequired && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.conn_status_pairing_required_title),
+            stringResource(R.string.conn_status_pairing_required_detail)
+        )
+        connectionState is ConnectionState.Error && connectionState.isServerBusy -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.conn_status_busy_title),
+            stringResource(R.string.conn_status_server_busy)
+        )
+        autoConnectStatus is AutoConnectStatus.ServerBusy && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.conn_status_busy_title),
+            stringResource(R.string.conn_status_server_busy)
+        )
+        autoConnectStatus is AutoConnectStatus.Unavailable && connectionState !is ConnectionState.Connecting -> Triple(
+            extColors.statusDisconnected,
+            stringResource(R.string.conn_status_disconnected_title),
+            stringResource(R.string.conn_auto_status_unavailable)
+        )
+        connectionState is ConnectionState.Disconnected -> Triple(
+            extColors.statusDisconnected,
+            stringResource(R.string.conn_status_disconnected_title),
+            stringResource(R.string.conn_status_disconnected_detail)
+        )
+        connectionState is ConnectionState.Connecting -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.conn_status_connecting_title, connectionState.attempt),
+            stringResource(R.string.conn_status_connecting_detail, connectionState.target)
+        )
+        connectionState is ConnectionState.Error -> Triple(
+            extColors.statusError,
+            stringResource(if (connectionState.isRetrying) R.string.conn_status_error_retrying_title else R.string.conn_status_error_title),
+            connectionState.message
+        )
+        else -> Triple(
+            extColors.statusDisconnected,
+            stringResource(R.string.conn_status_disconnected_title),
+            stringResource(R.string.conn_status_disconnected_detail)
+        )
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(indicatorColor)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = titleText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = indicatorColor
+                )
+                Text(
+                    text = detailText,
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PingTestSection(
+    isConnected: Boolean,
+    pingState: PingState,
+    onSendPing: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            val statusLine = when (pingState) {
+                is PingState.Idle -> stringResource(R.string.conn_ping_idle)
+                is PingState.Sending -> stringResource(R.string.conn_ping_sending)
+                is PingState.PongReceived ->
+                    stringResource(R.string.conn_ping_pong, pingState.latencyMs, pingState.timeFormatted, pingState.totalPongs)
+                is PingState.Failed -> stringResource(R.string.conn_ping_failed, pingState.reason)
+            }
+
+            Text(
+                text = stringResource(R.string.conn_ping_title),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Text(
+                text = statusLine,
+                fontSize = 15.sp,
+                color = when (pingState) {
+                    is PingState.PongReceived -> AndroidRemoteThemeTokens.colors.statusConnected
+                    is PingState.Failed -> AndroidRemoteThemeTokens.colors.statusError
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+
+            Button(
+                onClick = onSendPing,
+                enabled = isConnected && pingState !is PingState.Sending,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary
+                )
+            ) {
+                Text(
+                    text = stringResource(R.string.conn_ping_btn),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}

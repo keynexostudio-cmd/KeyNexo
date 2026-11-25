@@ -61,7 +61,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.androidremote.R
+import com.androidremote.domain.input.FnLayerState
+import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.model.BackspaceRepeatConfig
+import com.androidremote.domain.model.FunctionKeysConfig
 import com.androidremote.domain.model.HapticDiagTestMode
 import com.androidremote.domain.model.HapticFeedbackConfig
 import com.androidremote.domain.model.KeyboardHapticTriggerMode
@@ -186,6 +189,7 @@ fun RemoteKeyboardPanel(
     isWorkspaceSwapped: Boolean = false,
     hapticDiagTestMode: HapticDiagTestMode = HapticDiagTestMode.OFF,
     backspaceRepeatConfig: BackspaceRepeatConfig = BackspaceRepeatConfig(),
+    functionKeysConfig: FunctionKeysConfig = FunctionKeysConfig(),
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
     onActiveTouchChanged: (Boolean) -> Unit = {},
@@ -204,23 +208,38 @@ fun RemoteKeyboardPanel(
     var winArmed by rememberSaveable { mutableStateOf(false) }
     var shiftState by rememberSaveable { mutableStateOf(ShiftState.OFF) }
     var lastShiftTapElapsedMs by remember { mutableLongStateOf(0L) }
-    var fnVisible by rememberSaveable { mutableStateOf(false) }
+    val fnController = remember { FunctionKeysController(functionKeysConfig) }
+    var fnState by remember { mutableStateOf(FnLayerState.OFF) }
+    var fnGeneration by remember { mutableLongStateOf(0L) }
     var symbolsMode by rememberSaveable { mutableStateOf(false) }
     var pendingAccent by rememberSaveable { mutableStateOf(PendingAccent.NONE) }
+
+    fun syncFnControllerState() {
+        fnState = fnController.fnState
+        fnGeneration = fnController.gestureGeneration
+    }
+
+    LaunchedEffect(functionKeysConfig) {
+        fnController.updateConfig(functionKeysConfig)
+        syncFnControllerState()
+    }
 
     val isUppercaseActive = shiftState != ShiftState.OFF
 
     DisposableEffect(Unit) {
         onDispose {
+            fnController.onLifecycleOrSessionReset()
             currentOnActiveTouchChanged(false)
         }
     }
 
-    // Limpiar acento pendiente al enviar la app a segundo plano
+    // Limpiar acento pendiente y capa FN al pausar/enviar la app a segundo plano
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 pendingAccent = PendingAccent.NONE
+                fnController.onLifecycleOrSessionReset()
+                syncFnControllerState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -320,6 +339,8 @@ fun RemoteKeyboardPanel(
         if (!isConnected) {
             clearAllArmedModifiers(preserveShiftLock = false)
             pendingAccent = PendingAccent.NONE
+            fnController.onLifecycleOrSessionReset()
+            syncFnControllerState()
         }
     }
 
@@ -327,6 +348,8 @@ fun RemoteKeyboardPanel(
         if (keyboardMode != KeyboardMode.ALPHANUMERIC) {
             pendingAccent = PendingAccent.NONE
         }
+        fnController.onLifecycleOrSessionReset()
+        syncFnControllerState()
     }
 
     fun dispatchVirtualKey(keyCode: String, includeShift: Boolean = true, testLocation: String = "INSIDE") {
@@ -340,8 +363,37 @@ fun RemoteKeyboardPanel(
         clearAllArmedModifiers(preserveShiftLock = true)
     }
 
+    fun dispatchFunctionKey(fKeyCode: String, fromLongPress: Boolean = false) {
+        if (!isConnected) return
+        if (fromLongPress) {
+            HapticFeedbackHelper.performKeyboardConfirmation(
+                context = context,
+                view = view,
+                config = currentHapticConfig,
+                keyTag = fKeyCode,
+                kbPos = currentKbPosTag,
+                testLocation = "INSIDE",
+                pointerEvent = "LONG_PRESS"
+            )
+        } else {
+            triggerReleaseHaptic(keyTag = fKeyCode, testLocation = "INSIDE")
+        }
+        lastShiftTapElapsedMs = 0L
+        pendingAccent = PendingAccent.NONE
+        val mask = currentModifierMask(includeShift = true)
+        onVirtualKey(fKeyCode, mask)
+        clearAllArmedModifiers(preserveShiftLock = true)
+        if (!fromLongPress) {
+            fnController.onFunctionKeyDispatched()
+            syncFnControllerState()
+        }
+    }
+
     fun dispatchCharacter(baseChar: String, asciiShortcutVk: String? = null) {
         if (!isConnected) return
+        // Al escribir una letra/símbolo no relacionado, cancelar ONE_SHOT (LOCKED permanece activo)
+        fnController.onUnrelatedKeyTyped()
+        syncFnControllerState()
         // Registrar solo identificadores de teclas de prueba (sin registrar texto libre ni contraseñas)
         triggerReleaseHaptic(keyTag = charDiagTag(baseChar), testLocation = "INSIDE")
         lastShiftTapElapsedMs = 0L
@@ -419,20 +471,11 @@ fun RemoteKeyboardPanel(
                 }
             }
     ) {
-        // Hijo 0: Fila reutilizable de teclas especiales + fila F1–F12 desplegable con Fn
+        // Hijo 0: Fila reutilizable de teclas especiales (sin fila extra desplegable: FN transforma 1..0 en F1..F12 sin variar altura)
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            AnimatedVisibility(visible = fnVisible) {
-                FunctionKeysRow(
-                    enabled = isConnected,
-                    keyboardSize = keyboardSize,
-                    onFunctionKey = { fKey -> dispatchVirtualKey(fKey, testLocation = "OUTSIDE") },
-                    onPressHaptic = { triggerPressHaptic(keyTag = "VKEY", testLocation = "OUTSIDE") }
-                )
-            }
-
             val deleteAutoRepeatAllowed = currentModifierMask(includeShift = true) == KeyboardModifierMask.NONE
             val repeatCancelKey = Triple(keyboardMode, specialKeysPosition, isWorkspaceSwapped)
             val dispatchDeleteRepeatTick: () -> Unit = {
@@ -449,7 +492,9 @@ fun RemoteKeyboardPanel(
                 ctrlArmed = ctrlArmed,
                 altArmed = altArmed,
                 winArmed = winArmed,
-                fnVisible = fnVisible,
+                fnState = fnState,
+                fnEnabled = keyboardMode == KeyboardMode.ALPHANUMERIC,
+                allowFnLock = functionKeysConfig.allowFnLock,
                 backspaceRepeatConfig = backspaceRepeatConfig,
                 deleteAutoRepeatAllowed = deleteAutoRepeatAllowed,
                 repeatCancelKey = repeatCancelKey,
@@ -462,11 +507,13 @@ fun RemoteKeyboardPanel(
                     lastShiftTapElapsedMs = 0L
                     triggerReleaseHaptic(keyTag = "CTRL", testLocation = "OUTSIDE")
                     ctrlArmed = !ctrlArmed
+                    fnController.onModifierToggled()
                 },
                 onToggleAlt = {
                     lastShiftTapElapsedMs = 0L
                     triggerReleaseHaptic(keyTag = "ALT", testLocation = "OUTSIDE")
                     altArmed = !altArmed
+                    fnController.onModifierToggled()
                 },
                 onTapWin = {
                     lastShiftTapElapsedMs = 0L
@@ -479,6 +526,7 @@ fun RemoteKeyboardPanel(
                         }
                     } else {
                         winArmed = true
+                        fnController.onModifierToggled()
                     }
                 },
                 onEsc = {
@@ -493,10 +541,27 @@ fun RemoteKeyboardPanel(
                 },
                 onTab = { dispatchVirtualKey("TAB", testLocation = "OUTSIDE") },
                 onDelete = { dispatchVirtualKey("DELETE", testLocation = "OUTSIDE") },
-                onToggleFn = {
+                onFnShortPress = {
                     lastShiftTapElapsedMs = 0L
                     triggerReleaseHaptic(keyTag = "FN", testLocation = "OUTSIDE")
-                    fnVisible = !fnVisible
+                    if (symbolsMode) symbolsMode = false
+                    fnController.onFnShortPress()
+                    syncFnControllerState()
+                },
+                onFnLongPress = {
+                    lastShiftTapElapsedMs = 0L
+                    HapticFeedbackHelper.performKeyboardConfirmation(
+                        context = context,
+                        view = view,
+                        config = currentHapticConfig,
+                        keyTag = "FN_LOCK",
+                        kbPos = currentKbPosTag,
+                        testLocation = "OUTSIDE",
+                        pointerEvent = "LONG_PRESS"
+                    )
+                    if (symbolsMode) symbolsMode = false
+                    fnController.onFnLongPress()
+                    syncFnControllerState()
                 }
             )
 
@@ -603,6 +668,9 @@ fun RemoteKeyboardPanel(
                             keyboardSize = keyboardSize,
                             shiftState = shiftState,
                             symbolsMode = symbolsMode,
+                            fnState = fnState,
+                            fnGeneration = fnGeneration,
+                            functionKeysConfig = functionKeysConfig,
                             pendingAccent = pendingAccent,
                             keyBoundsRegistry = keyBoundsRegistry,
                             showDiagTestInside = showDiagTestInside,
@@ -631,12 +699,18 @@ fun RemoteKeyboardPanel(
                                 }
                             },
                             onCharTap = { ch, vk -> dispatchCharacter(ch, vk) },
+                            onFunctionKeyTap = { fKey -> dispatchFunctionKey(fKey, fromLongPress = false) },
+                            onFunctionKeyLongPress = { fKey -> dispatchFunctionKey(fKey, fromLongPress = true) },
                             onToggleShift = { handleShiftTap() },
                             onToggleSymbols = {
                                 lastShiftTapElapsedMs = 0L
                                 triggerReleaseHaptic(keyTag = "SYMBOLS", testLocation = "INSIDE")
                                 symbolsMode = !symbolsMode
                                 pendingAccent = PendingAccent.NONE
+                                if (symbolsMode) {
+                                    fnController.onLifecycleOrSessionReset()
+                                    syncFnControllerState()
+                                }
                             },
                             onDeadAccentShortPress = {
                                 lastShiftTapElapsedMs = 0L
@@ -764,42 +838,15 @@ private fun SpecialKeysPositionLayout(
 }
 
 @Composable
-private fun FunctionKeysRow(
-    enabled: Boolean,
-    keyboardSize: KeyboardSize,
-    onFunctionKey: (String) -> Unit,
-    onPressHaptic: () -> Unit = {}
-) {
-    val keyH = keyboardSize.fnKeyHeightDp.dp
-    val textSp = (10f + keyboardSize.fontBoostSp * 0.5f).sp
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        for (i in 1..12) {
-            val code = "F$i"
-            KeyboardKeyButton(
-                label = code,
-                enabled = enabled,
-                height = keyH,
-                fontSize = textSp,
-                cornerRadius = 8.dp,
-                onPressHaptic = onPressHaptic,
-                onClick = { onFunctionKey(code) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
 private fun ModifierControlBar(
     enabled: Boolean,
     keyboardSize: KeyboardSize,
     ctrlArmed: Boolean,
     altArmed: Boolean,
     winArmed: Boolean,
-    fnVisible: Boolean,
+    fnState: FnLayerState,
+    fnEnabled: Boolean,
+    allowFnLock: Boolean,
     backspaceRepeatConfig: BackspaceRepeatConfig = BackspaceRepeatConfig(),
     deleteAutoRepeatAllowed: Boolean = true,
     repeatCancelKey: Any? = Unit,
@@ -812,7 +859,8 @@ private fun ModifierControlBar(
     onEsc: () -> Unit,
     onTab: () -> Unit,
     onDelete: () -> Unit,
-    onToggleFn: () -> Unit
+    onFnShortPress: () -> Unit,
+    onFnLongPress: () -> Unit
 ) {
     val keyH = keyboardSize.specialKeyHeightDp.dp
     val textSp = (12f + keyboardSize.fontBoostSp * 0.6f).sp
@@ -889,15 +937,16 @@ private fun ModifierControlBar(
             onRepeatTick = onDeleteRepeatTick,
             modifier = Modifier.weight(1f)
         )
-        KeyboardKeyButton(
-            label = "Fn",
-            enabled = true,
-            highlighted = fnVisible,
+        FnLayerKeyButton(
+            fnState = fnState,
+            enabled = fnEnabled,
+            allowFnLock = allowFnLock,
+            cancelKey = repeatCancelKey,
             height = keyH,
             fontSize = textSp,
-            cornerRadius = 10.dp,
             onPressHaptic = { onPressHaptic("FN") },
-            onClick = onToggleFn,
+            onShortPress = onFnShortPress,
+            onLongPress = onFnLongPress,
             modifier = Modifier.weight(0.9f)
         )
     }
@@ -909,6 +958,9 @@ private fun SpanishAlphanumericGrid(
     keyboardSize: KeyboardSize,
     shiftState: ShiftState,
     symbolsMode: Boolean,
+    fnState: FnLayerState,
+    fnGeneration: Long,
+    functionKeysConfig: FunctionKeysConfig,
     pendingAccent: PendingAccent,
     keyBoundsRegistry: KeyboardKeyBoundsRegistry,
     showDiagTestInside: Boolean = false,
@@ -923,6 +975,8 @@ private fun SpanishAlphanumericGrid(
     onBackspaceRepeatStartHaptic: () -> Unit = {},
     onBackspaceRepeatTick: () -> Unit = {},
     onCharTap: (char: String, asciiShortcutVk: String?) -> Unit,
+    onFunctionKeyTap: (fKeyCode: String) -> Unit,
+    onFunctionKeyLongPress: (fKeyCode: String) -> Unit,
     onToggleShift: () -> Unit,
     onToggleSymbols: () -> Unit,
     onDeadAccentShortPress: () -> Unit,
@@ -990,25 +1044,77 @@ private fun SpanishAlphanumericGrid(
                 )
             }
 
-            // Fila 1: 1..0 o símbolos 1
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                val items = if (symbolsMode) symRow1 else numberRow
-                items.forEach { ch ->
-                    KeyboardKeyButton(
-                        label = ch,
-                        enabled = enabled,
-                        height = numRowH,
-                        fontSize = numFontSp,
-                        onPressHaptic = { onPressHaptic(charDiagTag(ch)) },
-                        onClick = {
-                            val vk = if (!symbolsMode) ch else null
-                            onCharTap(ch, vk)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
+            // Fila 1 dinámica (Fase D.2.8):
+            // - Modo símbolos: 10 símbolos (symRow1)
+            // - Capa FN activa (ONE_SHOT o LOCKED): 12 teclas de función (F1..F12) en la misma altura y ancho
+            // - Modo normal: 10 teclas numéricas (1..0) con acceso directo opcional por toque sostenido a F1..F10
+            val fnLayerActive = fnState != FnLayerState.OFF && !symbolsMode
+            if (symbolsMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    symRow1.forEach { ch ->
+                        KeyboardKeyButton(
+                            label = ch,
+                            enabled = enabled,
+                            height = numRowH,
+                            fontSize = numFontSp,
+                            onPressHaptic = { onPressHaptic(charDiagTag(ch)) },
+                            onClick = { onCharTap(ch, null) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            } else if (fnLayerActive) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    FunctionKeysController.FUNCTION_ROW.forEach { fCode ->
+                        val fnFontSp = (
+                            (if (fCode.length >= 3) 9.5f else 10.5f) +
+                                keyboardSize.fontBoostSp * 0.45f
+                            ).sp
+                        DirectFunctionKeyButton(
+                            label = fCode,
+                            enabled = enabled,
+                            lockedAccent = fnState == FnLayerState.LOCKED,
+                            cancelKey = fnGeneration,
+                            height = numRowH,
+                            fontSize = fnFontSp,
+                            onPressHaptic = { onPressHaptic(fCode) },
+                            onActivate = { onFunctionKeyTap(fCode) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    numberRow.forEach { digit ->
+                        val mappedFn = FunctionKeysController.DIRECT_LONG_PRESS_MAP[digit]
+                        NumberWithFunctionLongPressKeyButton(
+                            digit = digit,
+                            secondaryFnLabel = if (functionKeysConfig.showSecondaryLabels) mappedFn else null,
+                            longPressEnabled = functionKeysConfig.longPressEnabled && mappedFn != null,
+                            activationDurationMs = functionKeysConfig.activationDurationMs,
+                            enabled = enabled,
+                            cancelKey = fnGeneration,
+                            height = numRowH,
+                            fontSize = numFontSp,
+                            onPressHaptic = { onPressHaptic(charDiagTag(digit)) },
+                            onShortTap = { onCharTap(digit, digit) },
+                            onLongPressFunction = {
+                                if (mappedFn != null) {
+                                    onFunctionKeyLongPress(mappedFn)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -1716,6 +1822,442 @@ private fun RepeatableActionKeyButton(
                 fontWeight = if (isPressed) FontWeight.Bold else FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Tecla FN de 3 estados (OFF / ONE_SHOT / LOCKED) con detección determinística de toque corto y sostenido
+ * (umbral independiente: 450 ms) y sin expansión de área táctil superpuesta (Fase D.2.8).
+ */
+@Composable
+private fun FnLayerKeyButton(
+    fnState: FnLayerState,
+    enabled: Boolean,
+    allowFnLock: Boolean,
+    cancelKey: Any?,
+    height: Dp,
+    fontSize: TextUnit,
+    onPressHaptic: () -> Unit,
+    onShortPress: () -> Unit,
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentAllowLock by rememberUpdatedState(allowFnLock)
+    val currentOnPressHaptic by rememberUpdatedState(onPressHaptic)
+    val currentOnShortPress by rememberUpdatedState(onShortPress)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+
+    var isPressed by remember { mutableStateOf(false) }
+    var holdJob by remember { mutableStateOf<Job?>(null) }
+
+    fun cancelHold() {
+        holdJob?.cancel()
+        holdJob = null
+    }
+
+    LaunchedEffect(enabled, cancelKey) {
+        cancelHold()
+        isPressed = false
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cancelHold()
+            isPressed = false
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                cancelHold()
+                isPressed = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val containerColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+        fnState == FnLayerState.LOCKED -> MaterialTheme.colorScheme.primary
+        fnState == FnLayerState.ONE_SHOT || isPressed -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        fnState == FnLayerState.LOCKED -> MaterialTheme.colorScheme.onPrimary
+        fnState == FnLayerState.ONE_SHOT || isPressed -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val border = when {
+        !enabled -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f))
+        fnState == FnLayerState.LOCKED -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        fnState == FnLayerState.ONE_SHOT || isPressed -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        else -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f))
+    }
+    val label = if (fnState == FnLayerState.LOCKED) "FN•" else "Fn"
+    val fnCd = stringResource(R.string.cd_fn_key)
+
+    Surface(
+        modifier = modifier
+            .height(height)
+            .semantics { contentDescription = fnCd }
+            .pointerInput(cancelKey) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
+
+                    val trackedId = down.id
+                    cancelHold()
+                    isPressed = true
+                    currentOnPressHaptic()
+
+                    var longPressFired = false
+                    if (currentAllowLock) {
+                        holdJob = scope.launch {
+                            delay(FunctionKeysController.FN_LOCK_HOLD_THRESHOLD_MS)
+                            if (!isActive || !currentEnabled) return@launch
+                            longPressFired = true
+                            currentOnLongPress()
+                        }
+                    }
+
+                    var releasedInside = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } > 1) break
+                            val change = event.changes.firstOrNull { it.id == trackedId } ?: break
+                            if (change.isConsumed) break
+                            val pos = change.position
+                            val inside = pos.x >= 0f && pos.x <= size.width.toFloat() &&
+                                pos.y >= 0f && pos.y <= size.height.toFloat()
+                            if (!inside) break
+                            if (!change.pressed) {
+                                change.consume()
+                                releasedInside = true
+                                break
+                            }
+                        }
+                    } finally {
+                        cancelHold()
+                        isPressed = false
+                    }
+
+                    if (releasedInside && !longPressFired && currentEnabled) {
+                        currentOnShortPress()
+                    }
+                }
+            },
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = border
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = fontSize,
+                fontWeight = if (fnState != FnLayerState.OFF || isPressed) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                softWrap = false,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Tecla directa de función F1–F12 dentro de la fila dinámica de 12 teclas (Fase D.2.8).
+ * Usa región táctil estrictamente acotada a su caja visual (sin expansión superpuesta de 48 dp),
+ * activación inmediata al soltar sin retardo de toque sostenido y cancelación ante transición de fila.
+ */
+@Composable
+private fun DirectFunctionKeyButton(
+    label: String,
+    enabled: Boolean,
+    lockedAccent: Boolean,
+    cancelKey: Any?,
+    height: Dp,
+    fontSize: TextUnit,
+    onPressHaptic: () -> Unit,
+    onActivate: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentOnPressHaptic by rememberUpdatedState(onPressHaptic)
+    val currentOnActivate by rememberUpdatedState(onActivate)
+    var isPressed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(enabled, cancelKey) {
+        isPressed = false
+    }
+
+    val containerColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+        isPressed -> MaterialTheme.colorScheme.primary
+        lockedAccent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        isPressed -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val border = when {
+        !enabled -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f))
+        isPressed || lockedAccent -> BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary)
+        else -> BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+    }
+
+    Surface(
+        modifier = modifier
+            .height(height)
+            .semantics { contentDescription = label }
+            .pointerInput(cancelKey, label) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
+
+                    val trackedId = down.id
+                    isPressed = true
+                    currentOnPressHaptic()
+
+                    var releasedInside = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } > 1) break
+                            val change = event.changes.firstOrNull { it.id == trackedId } ?: break
+                            if (change.isConsumed) break
+                            val pos = change.position
+                            val inside = pos.x >= 0f && pos.x <= size.width.toFloat() &&
+                                pos.y >= 0f && pos.y <= size.height.toFloat()
+                            if (!inside) break
+                            if (!change.pressed) {
+                                change.consume()
+                                releasedInside = true
+                                break
+                            }
+                        }
+                    } finally {
+                        isPressed = false
+                    }
+
+                    if (releasedInside && currentEnabled) {
+                        currentOnActivate()
+                    }
+                }
+            },
+        shape = RoundedCornerShape(7.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = border
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 0.5.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = fontSize,
+                letterSpacing = (-0.3).sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                softWrap = false,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Tecla numérica 1–0 con acceso directo opcional por toque sostenido a F1–F10 (Fase D.2.8).
+ * - Toque corto: emite inmediatamente el dígito al soltar (0 ms de espera artificial).
+ * - Toque sostenido (>= activationDurationMs): emite F1–F10 exactamente una vez, suprime el número
+ *   y suprime cualquier duplicado al soltar.
+ * - Cancelación limpia ante salida de límites, multitáctil, cambio de capa FN, pausa o desconexión.
+ */
+@Composable
+private fun NumberWithFunctionLongPressKeyButton(
+    digit: String,
+    secondaryFnLabel: String?,
+    longPressEnabled: Boolean,
+    activationDurationMs: Long,
+    enabled: Boolean,
+    cancelKey: Any?,
+    height: Dp,
+    fontSize: TextUnit,
+    onPressHaptic: () -> Unit,
+    onShortTap: () -> Unit,
+    onLongPressFunction: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentLongPressEnabled by rememberUpdatedState(longPressEnabled)
+    val currentActivationMs by rememberUpdatedState(activationDurationMs)
+    val currentOnPressHaptic by rememberUpdatedState(onPressHaptic)
+    val currentOnShortTap by rememberUpdatedState(onShortTap)
+    val currentOnLongPressFunction by rememberUpdatedState(onLongPressFunction)
+
+    var isPressed by remember { mutableStateOf(false) }
+    var activatedFnVisual by remember { mutableStateOf(false) }
+    var holdJob by remember { mutableStateOf<Job?>(null) }
+
+    fun cancelHold() {
+        holdJob?.cancel()
+        holdJob = null
+    }
+
+    LaunchedEffect(enabled, cancelKey, longPressEnabled) {
+        cancelHold()
+        isPressed = false
+        activatedFnVisual = false
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cancelHold()
+            isPressed = false
+            activatedFnVisual = false
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                cancelHold()
+                isPressed = false
+                activatedFnVisual = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val containerColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+        activatedFnVisual -> MaterialTheme.colorScheme.primary
+        isPressed -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        activatedFnVisual -> MaterialTheme.colorScheme.onPrimary
+        isPressed -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val border = when {
+        !enabled -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f))
+        activatedFnVisual || isPressed -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        else -> BorderStroke(0.75.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f))
+    }
+
+    Surface(
+        modifier = modifier
+            .height(height)
+            .semantics {
+                contentDescription = if (secondaryFnLabel != null) "$digit ($secondaryFnLabel)" else digit
+            }
+            .pointerInput(cancelKey, digit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
+
+                    val trackedId = down.id
+                    cancelHold()
+                    isPressed = true
+                    activatedFnVisual = false
+                    currentOnPressHaptic()
+
+                    var longPressTriggered = false
+                    if (currentLongPressEnabled) {
+                        val threshold = FunctionKeysController.clampActivationDurationMs(currentActivationMs)
+                        holdJob = scope.launch {
+                            delay(threshold)
+                            if (!isActive || !currentEnabled || !currentLongPressEnabled) return@launch
+                            longPressTriggered = true
+                            activatedFnVisual = true
+                            currentOnLongPressFunction()
+                        }
+                    }
+
+                    var releasedInside = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } > 1) break
+                            val change = event.changes.firstOrNull { it.id == trackedId } ?: break
+                            if (change.isConsumed) break
+                            val pos = change.position
+                            val inside = pos.x >= 0f && pos.x <= size.width.toFloat() &&
+                                pos.y >= 0f && pos.y <= size.height.toFloat()
+                            if (!inside) break
+                            if (!change.pressed) {
+                                change.consume()
+                                releasedInside = true
+                                break
+                            }
+                        }
+                    } finally {
+                        cancelHold()
+                        isPressed = false
+                        activatedFnVisual = false
+                    }
+
+                    if (releasedInside && !longPressTriggered && currentEnabled) {
+                        currentOnShortTap()
+                    }
+                }
+            },
+        shape = RoundedCornerShape(9.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        border = border
+    ) {
+        Box(
+            modifier = Modifier.fillMaxHeight().padding(horizontal = 1.dp)
+        ) {
+            if (secondaryFnLabel != null) {
+                Text(
+                    text = secondaryFnLabel,
+                    fontSize = 8.sp,
+                    lineHeight = 9.sp,
+                    fontWeight = if (activatedFnVisual) FontWeight.Bold else FontWeight.Medium,
+                    color = if (activatedFnVisual) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        contentColor.copy(alpha = 0.65f)
+                    },
+                    softWrap = false,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 1.dp)
+                )
+            }
+            Text(
+                text = digit,
+                fontSize = fontSize,
+                lineHeight = (fontSize.value + 1f).sp,
+                fontWeight = if (isPressed || activatedFnVisual) FontWeight.Bold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                softWrap = false,
+                maxLines = 1,
+                modifier = Modifier
+                    .align(if (secondaryFnLabel != null) Alignment.BottomCenter else Alignment.Center)
+                    .padding(bottom = if (secondaryFnLabel != null) 2.dp else 0.dp)
             )
         }
     }

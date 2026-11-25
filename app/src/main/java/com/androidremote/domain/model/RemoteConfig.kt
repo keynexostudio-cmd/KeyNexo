@@ -450,6 +450,30 @@ data class BackspaceRepeatConfig(
 }
 
 /**
+ * Configuración persistente de teclas de función F1–F12 (Fase D.2.8).
+ * Controla únicamente el acceso directo por toque sostenido en la fila numérica (1–0 -> F1–F10),
+ * las etiquetas secundarias sobre los números y el permiso de bloqueo persistente de FN.
+ */
+data class FunctionKeysConfig(
+    val longPressEnabled: Boolean = DEFAULT_LONG_PRESS_ENABLED,
+    val activationDurationMs: Long = DEFAULT_ACTIVATION_DURATION_MS,
+    val showSecondaryLabels: Boolean = DEFAULT_SHOW_SECONDARY_LABELS,
+    val allowFnLock: Boolean = DEFAULT_ALLOW_FN_LOCK
+) {
+    companion object {
+        const val DEFAULT_LONG_PRESS_ENABLED = true
+        const val DEFAULT_ACTIVATION_DURATION_MS = 1000L
+        const val ACTIVATION_DURATION_MIN_MS = 500L
+        const val ACTIVATION_DURATION_MAX_MS = 2500L
+        const val ACTIVATION_DURATION_STEP_MS = 50L
+        val ACTIVATION_DURATION_MS_RANGE = 500f..2500f
+
+        const val DEFAULT_SHOW_SECONDARY_LABELS = true
+        const val DEFAULT_ALLOW_FN_LOCK = true
+    }
+}
+
+/**
  * Modo temporal de aislamiento diagnóstico háptico (Etapas C5.2-C7 y C5.2-C12):
  * - TEST_OUTSIDE / TEST_INSIDE: compara pulsaciones fuera y dentro de AnimatedContent.
  * - DOWN_VS_UP: compara disparo háptico en ACTION_DOWN vs ACTION_UP dentro del teclado.

@@ -265,6 +265,18 @@
     <string name="kb_backspace_speed_label">Repeat Speed</string>
     <string name="kb_backspace_speed_desc">Interval between deletions (50 to 250 ms). Shorter interval = faster deletion.</string>
 
+    <string name="kb_group_function_keys">Function keys</string>
+    <string name="kb_fn_long_press_label">Long-press activation</string>
+    <string name="kb_fn_long_press_desc">Hold keys 1–0 on the number row to send F1–F10 directly.</string>
+    <string name="kb_fn_duration_label">Activation time</string>
+    <string name="kb_fn_duration_desc">Hold duration required on number keys (0.50 s – 2.50 s).</string>
+    <string name="kb_fn_restore_default">Restore 1.00 s</string>
+    <string name="kb_fn_secondary_labels_label">Show function labels above numbers</string>
+    <string name="kb_fn_secondary_labels_desc">Display small F1–F10 labels above the normal number row.</string>
+    <string name="kb_fn_allow_lock_label">Allow FN lock</string>
+    <string name="kb_fn_allow_lock_desc">Hold FN to keep the F1–F12 row locked for consecutive function keys.</string>
+    <string name="cd_fn_key">Function layer key FN</string>
+
     <string name="kb_group_haptics">Vibration on Press</string>
     <string name="kb_haptics_toggle_label">Vibration on Press</string>
     <string name="kb_haptics_toggle_desc">Brief tactile confirmation when pressing keys or mouse buttons.</string>

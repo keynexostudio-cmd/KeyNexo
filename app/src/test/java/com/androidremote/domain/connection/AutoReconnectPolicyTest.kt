@@ -308,13 +308,28 @@ class AutoReconnectPolicyTest {
     }
 
     @Test
-    fun t18_boundedJitterRemainsWithinTenPercentEnvelope() {
+    fun t18_boundedJitterRemainsWithinTenPercentEnvelopeAndNeverExceeds30sCap() {
         for (attempt in 1..6) {
             val base = AutoReconnectPolicy.BACKOFF_STEPS_MS[(attempt - 1).coerceAtMost(4)]
             val minJitter = AutoReconnectPolicy.nextDelayMs(attempt, ReconnectFailureKind.CONNECTION_REFUSED, -1.0)!!
+            val neutralJitter = AutoReconnectPolicy.nextDelayMs(attempt, ReconnectFailureKind.CONNECTION_REFUSED, 0.0)!!
             val maxJitter = AutoReconnectPolicy.nextDelayMs(attempt, ReconnectFailureKind.CONNECTION_REFUSED, +1.0)!!
             assertEquals((base * 0.90).toLong(), minJitter)
-            assertEquals((base * 1.10).toLong(), maxJitter)
+            assertEquals(base, neutralJitter)
+            assertEquals(minOf((base * 1.10).toLong(), AutoReconnectPolicy.MAX_NORMAL_RETRY_INTERVAL_MS), maxJitter)
+            assertTrue("Transient max delay must never exceed 30,000 ms", maxJitter <= 30_000L)
+        }
+
+        // Also verify SERVER_BUSY jitter never exceeds 30,000 ms
+        for (attempt in 1..6) {
+            val base = AutoReconnectPolicy.BUSY_BACKOFF_STEPS_MS[(attempt - 1).coerceAtMost(3)]
+            val minBusy = AutoReconnectPolicy.nextDelayMs(attempt, ReconnectFailureKind.SERVER_BUSY, -1.0)!!
+            val neutralBusy = AutoReconnectPolicy.nextDelayMs(attempt, ReconnectFailureKind.SERVER_BUSY, 0.0)!!
+            val maxBusy = AutoReconnectPolicy.nextDelayMs(attempt, ReconnectFailureKind.SERVER_BUSY, +1.0)!!
+            assertEquals((base * 0.90).toLong(), minBusy)
+            assertEquals(base, neutralBusy)
+            assertEquals(minOf((base * 1.10).toLong(), AutoReconnectPolicy.MAX_NORMAL_RETRY_INTERVAL_MS), maxBusy)
+            assertTrue("SERVER_BUSY max delay must never exceed 30,000 ms", maxBusy <= 30_000L)
         }
     }
 

@@ -33,8 +33,10 @@ import com.androidremote.domain.connection.AutoReconnectCoordinator
 import com.androidremote.domain.connection.ReconnectDecision
 import com.androidremote.domain.connection.ReconnectFailureKind
 import com.androidremote.domain.connection.ReconnectUiState
+import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
+import com.androidremote.domain.model.FunctionKeysConfig
 import kotlin.random.Random
 import com.androidremote.domain.model.AppAccentTheme
 import com.androidremote.domain.model.AppAppearanceMode
@@ -283,6 +285,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _backspaceRepeatConfig = MutableStateFlow(loadBackspaceRepeatConfigFromPrefs())
     val backspaceRepeatConfig: StateFlow<BackspaceRepeatConfig> = _backspaceRepeatConfig.asStateFlow()
+
+    private val _functionKeysConfig = MutableStateFlow(loadFunctionKeysConfigFromPrefs())
+    val functionKeysConfig: StateFlow<FunctionKeysConfig> = _functionKeysConfig.asStateFlow()
 
     // Modo temporal de diagnóstico háptico en memoria (Etapa C5.2-C7, siempre inicia desactivado)
     private val _hapticDiagTestMode = MutableStateFlow(HapticDiagTestMode.OFF)
@@ -547,6 +552,56 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val updated = _backspaceRepeatConfig.value.copy(repeatIntervalMs = clamped)
         _backspaceRepeatConfig.value = updated
         prefs.edit().putLong(KEY_BACKSPACE_REPEAT_INTERVAL_MS, clamped).apply()
+    }
+
+    private fun loadFunctionKeysConfigFromPrefs(): FunctionKeysConfig = FunctionKeysConfig(
+        longPressEnabled = prefs.getBoolean(
+            KEY_FN_LONG_PRESS_ENABLED,
+            FunctionKeysConfig.DEFAULT_LONG_PRESS_ENABLED
+        ),
+        activationDurationMs = FunctionKeysController.clampActivationDurationMs(
+            prefs.getLong(
+                KEY_FN_ACTIVATION_DURATION_MS,
+                FunctionKeysConfig.DEFAULT_ACTIVATION_DURATION_MS
+            )
+        ),
+        showSecondaryLabels = prefs.getBoolean(
+            KEY_FN_SHOW_SECONDARY_LABELS,
+            FunctionKeysConfig.DEFAULT_SHOW_SECONDARY_LABELS
+        ),
+        allowFnLock = prefs.getBoolean(
+            KEY_FN_ALLOW_LOCK,
+            FunctionKeysConfig.DEFAULT_ALLOW_FN_LOCK
+        )
+    )
+
+    fun updateFunctionKeysLongPressEnabled(enabled: Boolean) {
+        val updated = _functionKeysConfig.value.copy(longPressEnabled = enabled)
+        _functionKeysConfig.value = updated
+        prefs.edit().putBoolean(KEY_FN_LONG_PRESS_ENABLED, enabled).apply()
+    }
+
+    fun updateFunctionKeysActivationDurationMs(durationMs: Long) {
+        val clamped = FunctionKeysController.clampActivationDurationMs(durationMs)
+        val updated = _functionKeysConfig.value.copy(activationDurationMs = clamped)
+        _functionKeysConfig.value = updated
+        prefs.edit().putLong(KEY_FN_ACTIVATION_DURATION_MS, clamped).apply()
+    }
+
+    fun restoreDefaultFunctionKeysActivationDuration() {
+        updateFunctionKeysActivationDurationMs(FunctionKeysConfig.DEFAULT_ACTIVATION_DURATION_MS)
+    }
+
+    fun updateFunctionKeysShowSecondaryLabels(show: Boolean) {
+        val updated = _functionKeysConfig.value.copy(showSecondaryLabels = show)
+        _functionKeysConfig.value = updated
+        prefs.edit().putBoolean(KEY_FN_SHOW_SECONDARY_LABELS, show).apply()
+    }
+
+    fun updateFunctionKeysAllowFnLock(allow: Boolean) {
+        val updated = _functionKeysConfig.value.copy(allowFnLock = allow)
+        _functionKeysConfig.value = updated
+        prefs.edit().putBoolean(KEY_FN_ALLOW_LOCK, allow).apply()
     }
 
     /**
@@ -2315,6 +2370,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_BACKSPACE_REPEAT_ENABLED = "keyboard_backspace_repeat_enabled"
         private const val KEY_BACKSPACE_INITIAL_DELAY_MS = "keyboard_backspace_initial_delay_ms"
         private const val KEY_BACKSPACE_REPEAT_INTERVAL_MS = "keyboard_backspace_repeat_interval_ms"
+        private const val KEY_FN_LONG_PRESS_ENABLED = "keyboard_fn_long_press_enabled"
+        private const val KEY_FN_ACTIVATION_DURATION_MS = "keyboard_fn_activation_duration_ms"
+        private const val KEY_FN_SHOW_SECONDARY_LABELS = "keyboard_fn_show_secondary_labels"
+        private const val KEY_FN_ALLOW_LOCK = "keyboard_fn_allow_lock"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 16L
         private const val CLICK_DEBOUNCE_MS = 100L

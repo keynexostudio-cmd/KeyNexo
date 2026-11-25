@@ -87,6 +87,7 @@ import com.androidremote.data.transport.PingState
 import com.androidremote.domain.model.AutoConnectSettings
 import com.androidremote.domain.model.AutoConnectStatus
 import com.androidremote.domain.model.BackspaceRepeatConfig
+import com.androidremote.domain.model.FunctionKeysConfig
 import com.androidremote.domain.model.HapticDiagTestMode
 import com.androidremote.domain.model.HapticFeedbackConfig
 import com.androidremote.domain.model.KeyboardMode
@@ -213,6 +214,7 @@ private fun AndroidRemoteRootScreen(
     val hapticConfig by viewModel.hapticConfig.collectAsState()
     val hapticDiagTestMode by viewModel.hapticDiagTestMode.collectAsState()
     val backspaceRepeatConfig by viewModel.backspaceRepeatConfig.collectAsState()
+    val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
     val isConnected = connectionState is ConnectionState.Connected
 
     val activeSettingsSection = SettingsSection.fromTabId(lastSettingsTab)
@@ -248,6 +250,7 @@ private fun AndroidRemoteRootScreen(
                 hapticConfig = hapticConfig,
                 hapticDiagTestMode = hapticDiagTestMode,
                 backspaceRepeatConfig = backspaceRepeatConfig,
+                functionKeysConfig = functionKeysConfig,
                 isWorkspaceSwapped = isWorkspaceSwapped,
                 onToggleWorkspaceSwap = viewModel::toggleWorkspaceSwap,
                 onToggleKeyboardMode = viewModel::toggleKeyboardMode,
@@ -514,6 +517,7 @@ private fun TrackpadWorkspaceView(
     hapticConfig: HapticFeedbackConfig,
     hapticDiagTestMode: HapticDiagTestMode,
     backspaceRepeatConfig: BackspaceRepeatConfig,
+    functionKeysConfig: FunctionKeysConfig,
     isWorkspaceSwapped: Boolean,
     onToggleWorkspaceSwap: () -> Unit,
     onToggleKeyboardMode: () -> Unit,
@@ -599,6 +603,7 @@ private fun TrackpadWorkspaceView(
                 isWorkspaceSwapped = isWorkspaceSwapped,
                 hapticDiagTestMode = hapticDiagTestMode,
                 backspaceRepeatConfig = backspaceRepeatConfig,
+                functionKeysConfig = functionKeysConfig,
                 onTextInput = onKeyboardTextInput,
                 onVirtualKey = onKeyboardVirtualKey,
                 onActiveTouchChanged = { isKeyboardTouching = it }

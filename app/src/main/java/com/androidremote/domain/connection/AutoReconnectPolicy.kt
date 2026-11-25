@@ -145,13 +145,13 @@ object AutoReconnectPolicy {
             val idx = (attemptNumber - 1).coerceIn(0, BUSY_BACKOFF_STEPS_MS.lastIndex)
             val base = BUSY_BACKOFF_STEPS_MS[idx]
             val delta = (base * JITTER_RATIO * clampedJitter).roundToLong()
-            return (base + delta).coerceIn(1_000L, (MAX_NORMAL_RETRY_INTERVAL_MS * (1.0 + JITTER_RATIO)).roundToLong())
+            return (base + delta).coerceIn(1_000L, MAX_NORMAL_RETRY_INTERVAL_MS)
         }
 
         val idx = (attemptNumber - 1).coerceIn(0, BACKOFF_STEPS_MS.lastIndex)
         val base = BACKOFF_STEPS_MS[idx]
         val delta = (base * JITTER_RATIO * clampedJitter).roundToLong()
-        return (base + delta).coerceIn(1_000L, (MAX_NORMAL_RETRY_INTERVAL_MS * (1.0 + JITTER_RATIO)).roundToLong())
+        return (base + delta).coerceIn(1_000L, MAX_NORMAL_RETRY_INTERVAL_MS)
     }
 
     /**

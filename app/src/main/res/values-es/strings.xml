@@ -265,6 +265,18 @@
     <string name="kb_backspace_speed_label">Velocidad de repetición</string>
     <string name="kb_backspace_speed_desc">Intervalo entre cada borrado (50 a 250 ms). Menor intervalo = borrado más rápido.</string>
 
+    <string name="kb_group_function_keys">Teclas de función</string>
+    <string name="kb_fn_long_press_label">Activación por toque sostenido</string>
+    <string name="kb_fn_long_press_desc">Mantén presionadas las teclas 1–0 en la fila numérica para enviar F1–F10 directamente.</string>
+    <string name="kb_fn_duration_label">Tiempo de activación</string>
+    <string name="kb_fn_duration_desc">Duración de toque sostenido en los números (0.50 s – 2.50 s).</string>
+    <string name="kb_fn_restore_default">Restaurar 1.00 s</string>
+    <string name="kb_fn_secondary_labels_label">Mostrar funciones sobre los números</string>
+    <string name="kb_fn_secondary_labels_desc">Muestra pequeñas etiquetas F1–F10 sobre los números en modo normal.</string>
+    <string name="kb_fn_allow_lock_label">Permitir bloqueo de FN</string>
+    <string name="kb_fn_allow_lock_desc">Mantén FN para fijar la fila F1–F12 y usar varias teclas de función seguidas.</string>
+    <string name="cd_fn_key">Tecla de capa de función FN</string>
+
     <string name="kb_group_haptics">Vibración al pulsar</string>
     <string name="kb_haptics_toggle_label">Vibración al pulsar</string>
     <string name="kb_haptics_toggle_desc">Confirmación táctil breve y ligera al pulsar teclas o botones del mouse.</string>

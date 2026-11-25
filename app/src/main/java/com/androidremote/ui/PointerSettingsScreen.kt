@@ -65,6 +65,7 @@ import com.androidremote.domain.model.AppAccentTheme
 import com.androidremote.domain.model.AppAppearanceMode
 import com.androidremote.domain.model.AppLanguage
 import com.androidremote.domain.model.BackspaceRepeatConfig
+import com.androidremote.domain.model.FunctionKeysConfig
 import com.androidremote.domain.model.DragReleaseMethod
 import com.androidremote.domain.model.PersistentDragActivationMode
 import com.androidremote.domain.model.HapticDiagTestMode
@@ -396,6 +397,7 @@ fun KeyboardSettingsSection(
     val hapticConfig by viewModel.hapticConfig.collectAsState()
     val hapticDiagTestMode by viewModel.hapticDiagTestMode.collectAsState()
     val backspaceRepeatConfig by viewModel.backspaceRepeatConfig.collectAsState()
+    val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
     val isWorkspaceSwapped by viewModel.isWorkspaceSwapped.collectAsState()
     val context = LocalContext.current
     val view = LocalView.current
@@ -567,6 +569,62 @@ fun KeyboardSettingsSection(
                     }
                 )
             }
+        }
+
+        SettingsGroupCard(title = stringResource(R.string.kb_group_function_keys)) {
+            SettingToggleRow(
+                label = stringResource(R.string.kb_fn_long_press_label),
+                description = stringResource(R.string.kb_fn_long_press_desc),
+                checked = functionKeysConfig.longPressEnabled,
+                onCheckedChange = viewModel::updateFunctionKeysLongPressEnabled
+            )
+
+            val fnDurationAlpha = if (functionKeysConfig.longPressEnabled) 1f else 0.38f
+            Column(
+                modifier = Modifier.alpha(fnDurationAlpha),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val secondsFormatted = String.format(
+                    java.util.Locale.getDefault(),
+                    "%.2f s",
+                    functionKeysConfig.activationDurationMs / 1000.0
+                )
+                SettingSlider(
+                    label = stringResource(R.string.kb_fn_duration_label),
+                    description = stringResource(R.string.kb_fn_duration_desc),
+                    value = functionKeysConfig.activationDurationMs.toFloat(),
+                    range = FunctionKeysConfig.ACTIVATION_DURATION_MS_RANGE,
+                    valueText = secondsFormatted,
+                    enabled = functionKeysConfig.longPressEnabled,
+                    onValueChange = { raw ->
+                        val step = FunctionKeysConfig.ACTIVATION_DURATION_STEP_MS.toFloat()
+                        val rounded = ((raw / step).roundToInt() * FunctionKeysConfig.ACTIVATION_DURATION_STEP_MS)
+                        viewModel.updateFunctionKeysActivationDurationMs(rounded)
+                    }
+                )
+                androidx.compose.material3.OutlinedButton(
+                    onClick = viewModel::restoreDefaultFunctionKeysActivationDuration,
+                    enabled = functionKeysConfig.longPressEnabled &&
+                        functionKeysConfig.activationDurationMs != FunctionKeysConfig.DEFAULT_ACTIVATION_DURATION_MS,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(text = stringResource(R.string.kb_fn_restore_default))
+                }
+            }
+
+            SettingToggleRow(
+                label = stringResource(R.string.kb_fn_secondary_labels_label),
+                description = stringResource(R.string.kb_fn_secondary_labels_desc),
+                checked = functionKeysConfig.showSecondaryLabels,
+                onCheckedChange = viewModel::updateFunctionKeysShowSecondaryLabels
+            )
+
+            SettingToggleRow(
+                label = stringResource(R.string.kb_fn_allow_lock_label),
+                description = stringResource(R.string.kb_fn_allow_lock_desc),
+                checked = functionKeysConfig.allowFnLock,
+                onCheckedChange = viewModel::updateFunctionKeysAllowFnLock
+            )
         }
 
         SettingsGroupCard(title = stringResource(R.string.kb_group_haptics)) {

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.androidremote.R
+import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.domain.input.TrackpadTapGestureController
@@ -92,6 +93,7 @@ fun TrackpadSurface(
     modifier: Modifier = Modifier,
     mouseHoldState: MouseHoldState = MouseHoldState(),
     remoteInputStatus: RemoteInputStatus = RemoteInputStatus.NORMAL,
+    activeChannel: ConnectionChannel = ConnectionChannel.WIFI,
     hapticConfig: HapticFeedbackConfig = HapticFeedbackConfig(),
     tapToClickEnabled: Boolean = true,
     trackpadTapReleasesButtonsEnabled: Boolean = true,
@@ -587,6 +589,19 @@ fun TrackpadSurface(
                         )
                     }
                 }
+
+                // Icono compacto de transporte activo (Wi-Fi o Bluetooth) dentro del indicador flotante existente,
+                // sin alterar dimensiones del trackpad, teclado ni barra de herramientas (Fase D.3.4).
+                val effectiveChannel = (connectionState as? ConnectionState.Connected)?.channel ?: activeChannel
+                val transportIconDesc = stringResource(
+                    if (effectiveChannel == ConnectionChannel.BLUETOOTH) R.string.cd_transport_bluetooth else R.string.cd_transport_wifi
+                )
+                CompactTransportIndicatorIcon(
+                    channel = effectiveChannel,
+                    color = statusDotColor.copy(alpha = 0.88f),
+                    contentDescriptionText = transportIconDesc,
+                    modifier = Modifier.size(12.dp)
+                )
 
                 Box(
                     modifier = Modifier
@@ -1235,3 +1250,58 @@ private const val DRAG_HOLD_ACTIVATION_MS = 260L
 private const val REPOSITION_GUARD_AFTER_DRAG_MS = 220L
 private const val SCROLL_ARROW_INITIAL_DELAY_MS = 300L
 private const val SCROLL_ARROW_REPEAT_INTERVAL_MS = 90L
+
+@Composable
+private fun CompactTransportIndicatorIcon(
+    channel: ConnectionChannel,
+    color: Color,
+    contentDescriptionText: String,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier.semantics { contentDescription = contentDescriptionText }
+    ) {
+        val strokeW = 1.35.dp.toPx()
+        val stroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        if (channel == ConnectionChannel.BLUETOOTH) {
+            // Compact Bluetooth rune icon inside 12x12 dp
+            val cx = size.width * 0.50f
+            val path = Path().apply {
+                moveTo(cx, size.height * 0.10f)
+                lineTo(cx, size.height * 0.90f)
+                moveTo(cx, size.height * 0.10f)
+                lineTo(size.width * 0.78f, size.height * 0.32f)
+                lineTo(size.width * 0.24f, size.height * 0.68f)
+                moveTo(size.width * 0.24f, size.height * 0.32f)
+                lineTo(size.width * 0.78f, size.height * 0.68f)
+                lineTo(cx, size.height * 0.90f)
+            }
+            drawPath(path = path, color = color, style = stroke)
+        } else {
+            // Compact Wi-Fi arcs + dot inside 12x12 dp
+            drawArc(
+                color = color,
+                startAngle = 225f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(size.width * 0.08f, size.height * 0.18f),
+                size = Size(size.width * 0.84f, size.height * 0.84f),
+                style = stroke
+            )
+            drawArc(
+                color = color,
+                startAngle = 225f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(size.width * 0.26f, size.height * 0.38f),
+                size = Size(size.width * 0.48f, size.height * 0.48f),
+                style = stroke
+            )
+            drawCircle(
+                color = color,
+                radius = 1.25.dp.toPx(),
+                center = Offset(size.width * 0.50f, size.height * 0.80f)
+            )
+        }
+    }
+}

@@ -364,4 +364,37 @@
     <string name="mouse_single_hold_activation_label">Activation time</string>
     <string name="mouse_single_hold_activation_desc">Time to hold one finger still on the trackpad before locking left-button drag (250–1500 ms). Moving the finger cancels hold activation.</string>
     <string name="mouse_drag_timing_restore">Restore 380 ms</string>
+
+    <!-- Phase D.3.4: Bluetooth HID & Connection Transport Selector -->
+    <string name="cd_transport_wifi">Active transport: Wi-Fi</string>
+    <string name="cd_transport_bluetooth">Active transport: Bluetooth HID</string>
+    <string name="conn_transport_selector_title">Connection type</string>
+    <string name="conn_transport_selector_desc">Choose how AndroidRemote connects to Windows. Transport switching is strictly manual.</string>
+    <string name="conn_transport_wifi_desc">Local network via AndroidRemote Windows Receiver (full Unicode support and TLS authentication).</string>
+    <string name="conn_transport_bluetooth_title">Bluetooth HID</string>
+    <string name="conn_transport_bluetooth_desc">Native Bluetooth keyboard and mouse recognized directly by Windows without running the receiver.</string>
+    <string name="conn_transport_usb_title">USB HID (Reserved)</string>
+    <string name="conn_transport_usb_unavailable_desc">Not available yet — reserved for future wired USB HID implementation.</string>
+    <string name="bt_notif_preparing">Preparing native Bluetooth HID profile…</string>
+    <string name="bt_section_hosts_title">Bluetooth HID computer</string>
+    <string name="bt_section_hosts_desc">Pair your Windows PC in Bluetooth settings, refresh the list, and explicitly authorize your computer.</string>
+    <string name="bt_btn_permissions_init">Permissions / Init</string>
+    <string name="bt_btn_discoverable">Discoverable 120s</string>
+    <string name="bt_btn_refresh_hosts">Refresh PCs</string>
+    <string name="bt_btn_retry_registration">Retry HID</string>
+    <string name="bt_no_bonded_hosts">No bonded Bluetooth computers found. Pair your PC first in Android/Windows Bluetooth settings.</string>
+    <string name="bt_host_authorized">Authorized</string>
+    <string name="bt_host_select">Authorize</string>
+    <string name="bt_btn_revoke_host">Revoke Bluetooth host authorization</string>
+    <string name="bt_layout_title">Windows keyboard layout (Bluetooth HID)</string>
+    <string name="bt_layout_desc">Must match the active keyboard language in Windows when using Bluetooth HID mode.</string>
+    <string name="bt_layout_es_latam">Spanish (Latin America — ES-LATAM)</string>
+    <string name="bt_layout_es_es">Spanish (Spain — ES-ES)</string>
+    <string name="bt_layout_en_us">English (United States — EN-US)</string>
+    <string name="bt_diag_title">Bluetooth HID registration diagnostics</string>
+    <string name="bt_diag_show">Show diagnostics</string>
+    <string name="bt_diag_hide">Hide diagnostics</string>
+    <string name="bt_diag_copy">Copy</string>
+    <string name="bt_diag_copied">Bluetooth HID diagnostics copied</string>
+    <string name="bt_btn_connect">Connect Bluetooth HID</string>
 </resources>

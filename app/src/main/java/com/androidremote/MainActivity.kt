@@ -104,6 +104,8 @@ import com.androidremote.domain.model.ToolbarPosition
 import com.androidremote.ui.AppLocaleHelper
 import com.androidremote.ui.AppearanceSettingsSection
 import com.androidremote.ui.BackgroundExecutionCard
+import com.androidremote.ui.BluetoothConnectionSettingsSection
+import com.androidremote.ui.ConnectionTransportSelectorCard
 import com.androidremote.ui.ConnectionViewModel
 import com.androidremote.ui.KeyboardSettingsSection
 import com.androidremote.ui.LocalSettingsSliderInteraction
@@ -203,6 +205,7 @@ private fun AndroidRemoteRootScreen(
     viewModel: ConnectionViewModel = viewModel()
 ) {
     val connectionState by viewModel.connectionState.collectAsState()
+    val selectedChannel by viewModel.selectedChannel.collectAsState()
     val remoteInputStatus by viewModel.remoteInputStatus.collectAsState()
     val mouseHoldState by viewModel.mouseHoldState.collectAsState()
     val pointerConfig by viewModel.pointerConfig.collectAsState()
@@ -243,6 +246,7 @@ private fun AndroidRemoteRootScreen(
             // (24.dp de fila + 6.dp de separación) pasan directamente al trackpad.
             TrackpadWorkspaceView(
                 connectionState = connectionState,
+                activeChannel = selectedChannel,
                 remoteInputStatus = remoteInputStatus,
                 keyboardMode = keyboardMode,
                 specialKeysPosition = specialKeysPosition,
@@ -511,6 +515,7 @@ private fun DedicatedSettingsScreen(
 @Composable
 private fun TrackpadWorkspaceView(
     connectionState: ConnectionState,
+    activeChannel: ConnectionChannel,
     remoteInputStatus: RemoteInputStatus,
     keyboardMode: KeyboardMode,
     specialKeysPosition: SpecialKeysPosition,
@@ -627,6 +632,7 @@ private fun TrackpadWorkspaceView(
             // Hijo 2: Trackpad + navegación Atrás/Adelante + franja vertical de scroll (con indicador flotante)
             TrackpadSurface(
                 connectionState = connectionState,
+                activeChannel = activeChannel,
                 onTouchStart = onTouchStart,
                 onFingerMove = onFingerMove,
                 onTouchEnd = onTouchEnd,
@@ -833,11 +839,16 @@ private fun WifiConnectionScreen(
             )
         }
 
-        // Modalidades de conexión contempladas en la arquitectura (Wi-Fi activa, BT y USB preparadas)
-        ConnectionModalityOverviewCard(
-            selectedChannel = selectedChannel
+        // Selector exclusivo de transporte en Ajustes -> Conexión (Enmienda Fase D.3.4)
+        ConnectionTransportSelectorCard(
+            selectedChannel = selectedChannel,
+            onSelectChannel = viewModel::selectConnectionChannel
         )
 
+        if (selectedChannel == ConnectionChannel.BLUETOOTH) {
+            BluetoothConnectionSettingsSection(viewModel = viewModel)
+            BackgroundExecutionCard()
+        } else {
         // Sección de descubrimiento automático en la red local ("BUSCAR PC")
         PcDiscoverySection(
             discoveryState = discoveryState,
@@ -963,6 +974,7 @@ private fun WifiConnectionScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
+        }
         }
     }
 }

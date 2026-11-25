@@ -364,4 +364,37 @@
     <string name="mouse_single_hold_activation_label">Tiempo de activación</string>
     <string name="mouse_single_hold_activation_desc">Tiempo manteniendo un dedo quieto en el trackpad antes de bloquear el arrastre (250–1500 ms). Mover el dedo cancela la activación.</string>
     <string name="mouse_drag_timing_restore">Restaurar 380 ms</string>
+
+    <!-- Fase D.3.4: Bluetooth HID y Selector de Transporte en Ajustes de Conexión -->
+    <string name="cd_transport_wifi">Transporte activo: Wi-Fi</string>
+    <string name="cd_transport_bluetooth">Transporte activo: Bluetooth HID</string>
+    <string name="conn_transport_selector_title">Tipo de conexión</string>
+    <string name="conn_transport_selector_desc">Elige cómo se conecta AndroidRemote a Windows. El cambio de transporte es estrictamente manual.</string>
+    <string name="conn_transport_wifi_desc">Red local mediante el receptor de Windows (soporte Unicode completo y autenticación TLS).</string>
+    <string name="conn_transport_bluetooth_title">Bluetooth HID</string>
+    <string name="conn_transport_bluetooth_desc">Teclado y mouse Bluetooth nativos reconocidos directamente por Windows sin ejecutar el receptor.</string>
+    <string name="conn_transport_usb_title">USB HID (Reservado)</string>
+    <string name="conn_transport_usb_unavailable_desc">No disponible todavía — reservado para futura implementación USB HID cableada.</string>
+    <string name="bt_notif_preparing">Preparando perfil Bluetooth HID nativo…</string>
+    <string name="bt_section_hosts_title">Equipo Bluetooth HID</string>
+    <string name="bt_section_hosts_desc">Empareja tu PC Windows en los ajustes de Bluetooth, actualiza la lista y autoriza explícitamente tu equipo.</string>
+    <string name="bt_btn_permissions_init">Permisos / Iniciar</string>
+    <string name="bt_btn_discoverable">Visible 120 s</string>
+    <string name="bt_btn_refresh_hosts">Actualizar PCs</string>
+    <string name="bt_btn_retry_registration">Reintentar HID</string>
+    <string name="bt_no_bonded_hosts">No se encontraron equipos Bluetooth emparejados. Empareja primero tu PC en los ajustes de Bluetooth.</string>
+    <string name="bt_host_authorized">Autorizado</string>
+    <string name="bt_host_select">Autorizar</string>
+    <string name="bt_btn_revoke_host">Revocar autorización Bluetooth</string>
+    <string name="bt_layout_title">Distribución de teclado en Windows (Bluetooth HID)</string>
+    <string name="bt_layout_desc">Debe coincidir con el idioma de teclado activo en Windows al usar el modo Bluetooth HID.</string>
+    <string name="bt_layout_es_latam">Español (Latinoamérica — ES-LATAM)</string>
+    <string name="bt_layout_es_es">Español (España — ES-ES)</string>
+    <string name="bt_layout_en_us">Inglés (Estados Unidos — EN-US)</string>
+    <string name="bt_diag_title">Diagnóstico de registro Bluetooth HID</string>
+    <string name="bt_diag_show">Mostrar diagnóstico</string>
+    <string name="bt_diag_hide">Ocultar diagnóstico</string>
+    <string name="bt_diag_copy">Copiar</string>
+    <string name="bt_diag_copied">Diagnóstico Bluetooth HID copiado</string>
+    <string name="bt_btn_connect">Conectar Bluetooth HID</string>
 </resources>

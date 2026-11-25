@@ -19,8 +19,11 @@ import com.androidremote.R
 import com.androidremote.data.security.DeviceKeystoreManager
 import com.androidremote.data.security.PairingCryptoClient
 import com.androidremote.data.security.PairingResult
+import com.androidremote.data.security.TrustedBluetoothHostStore
 import com.androidremote.data.security.TrustedReceiverRecord
 import com.androidremote.data.security.TrustedReceiverStore
+import com.androidremote.data.transport.ActiveTransportRouter
+import com.androidremote.data.transport.BluetoothHidTransport
 import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.DiscoveredPc
@@ -33,6 +36,10 @@ import com.androidremote.domain.connection.AutoReconnectCoordinator
 import com.androidremote.domain.connection.ReconnectDecision
 import com.androidremote.domain.connection.ReconnectFailureKind
 import com.androidremote.domain.connection.ReconnectUiState
+import com.androidremote.domain.hid.BluetoothHidDiagnosticsState
+import com.androidremote.domain.hid.BondedBluetoothHost
+import com.androidremote.domain.hid.HidKeyboardLayout
+import com.androidremote.domain.hid.SavedBluetoothProfile
 import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
@@ -88,6 +95,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     // --- Puente hacia el servicio en primer plano (propietario real de la conexión TCP) ---
     private val appContext: Application = application
     private val transportRef = MutableStateFlow<RemoteTransport?>(null)
+    private val routerRef = MutableStateFlow<ActiveTransportRouter?>(null)
+    private val bluetoothTransportRef = MutableStateFlow<BluetoothHidTransport?>(null)
+    private val _bluetoothDiagnostics = MutableStateFlow(BluetoothHidDiagnosticsState())
+    val bluetoothDiagnostics: StateFlow<BluetoothHidDiagnosticsState> = _bluetoothDiagnostics.asStateFlow()
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     private val _pingState = MutableStateFlow<PingState>(PingState.Idle)
     private val _remoteInputStatus = MutableStateFlow(RemoteInputStatus.NORMAL)
@@ -113,10 +124,18 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             val binder = service as? RemoteConnectionService.LocalBinder
+            val router = binder?.router
+            val bt = binder?.bluetoothTransport
+            routerRef.value = router
+            bluetoothTransportRef.value = bt
+            router?.switchChannelSafely(_selectedChannel.value)
+            bt?.refreshDiagnostics()
             transportRef.value = binder?.transport
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            routerRef.value = null
+            bluetoothTransportRef.value = null
             transportRef.value = null
         }
     }
@@ -228,6 +247,11 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                         launch {
                             triggerLaunchAutoConnectIfNeeded(transport)
                         }
+                        launch {
+                            bluetoothTransportRef.collectLatest { bt ->
+                                bt?.diagnostics?.collect { _bluetoothDiagnostics.value = it }
+                            }
+                        }
                     }
                 }
             }
@@ -296,8 +320,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private var inertiaJob: Job? = null
 
-    private val _selectedChannel = MutableStateFlow(ConnectionChannel.WIFI)
+    private val _selectedChannel = MutableStateFlow(loadSelectedChannelFromPrefs())
     val selectedChannel: StateFlow<ConnectionChannel> = _selectedChannel.asStateFlow()
+
+    private val btTrustStore = TrustedBluetoothHostStore(application.applicationContext)
+    private val _savedBluetoothProfile = MutableStateFlow(btTrustStore.getAuthorizedProfile())
+    val savedBluetoothProfile: StateFlow<SavedBluetoothProfile?> = _savedBluetoothProfile.asStateFlow()
+
+    private val _hidKeyboardLayout = MutableStateFlow(btTrustStore.getKeyboardLayout())
+    val hidKeyboardLayout: StateFlow<HidKeyboardLayout> = _hidKeyboardLayout.asStateFlow()
 
     private val _ipAddress = MutableStateFlow(prefs.getString(KEY_IP, DEFAULT_IP) ?: DEFAULT_IP)
     val ipAddress: StateFlow<String> = _ipAddress.asStateFlow()
@@ -346,8 +377,107 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val pingState: StateFlow<PingState> = _pingState.asStateFlow()
     val discoveryState: StateFlow<PcDiscoveryState> = lanDiscovery.discoveryState
 
+    private fun loadSelectedChannelFromPrefs(): ConnectionChannel {
+        val raw = prefs.getString(KEY_SELECTED_CHANNEL, ConnectionChannel.WIFI.name)
+        return when (raw?.trim()?.uppercase()) {
+            ConnectionChannel.BLUETOOTH.name -> ConnectionChannel.BLUETOOTH
+            else -> ConnectionChannel.WIFI
+        }
+    }
+
+    /**
+     * Manual transport selection strictly from Connection Settings (Phase D.3.4).
+     * Never performs automatic transport switching. Safely releases held inputs, cancels
+     * pending batches/reconnection, disconnects outgoing transport, and persists selection.
+     */
     fun selectConnectionChannel(channel: ConnectionChannel) {
+        if (channel != ConnectionChannel.WIFI && channel != ConnectionChannel.BLUETOOTH) return
+        if (_selectedChannel.value == channel) return
+
+        cancelActiveInertia()
+        cancelPendingAutoConnect()
+        scrollResidualWheelUnits = 0f
+        arrowScrollResidualWheelUnits = 0f
+        clearAllPendingReleaseStates()
+        _mouseHoldState.value = MouseHoldState()
+        _autoConnectStatus.value = AutoConnectStatus.Idle
+
+        routerRef.value?.switchChannelSafely(channel)
         _selectedChannel.value = channel
+        prefs.edit().putString(KEY_SELECTED_CHANNEL, channel.name).apply()
+
+        if (channel == ConnectionChannel.BLUETOOTH) {
+            bluetoothTransportRef.value?.refreshDiagnostics()
+            _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
+        }
+    }
+
+    fun refreshBluetoothDiagnostics() {
+        bluetoothTransportRef.value?.refreshDiagnostics()
+        _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
+    }
+
+    fun prepareBluetoothHidProfile() {
+        try {
+            ContextCompat.startForegroundService(
+                appContext,
+                RemoteConnectionService.prepareBluetoothIntent(appContext)
+            )
+        } catch (_: Exception) {
+        }
+        bluetoothTransportRef.value?.initializeProfileWithRetries()
+    }
+
+    fun selectAndAuthorizeBluetoothHost(host: BondedBluetoothHost) {
+        bluetoothTransportRef.value?.selectAndAuthorizeHost(host)
+            ?: btTrustStore.saveAuthorizedProfile(host.address, host.name)
+        _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
+        bluetoothTransportRef.value?.refreshDiagnostics()
+    }
+
+    fun revokeAuthorizedBluetoothHost() {
+        bluetoothTransportRef.value?.revokeAuthorizedHost()
+            ?: btTrustStore.clearAuthorizedProfile()
+        _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
+        bluetoothTransportRef.value?.refreshDiagnostics()
+    }
+
+    fun updateHidKeyboardLayout(layout: HidKeyboardLayout) {
+        _hidKeyboardLayout.value = layout
+        btTrustStore.setKeyboardLayout(layout)
+        bluetoothTransportRef.value?.setKeyboardLayout(layout)
+        _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
+    }
+
+    fun connectBluetoothHid() {
+        val profile = btTrustStore.getAuthorizedProfile() ?: return
+        AutoConnectSessionGate.manualDisconnectInCurrentSession.set(false)
+        _autoConnectStatus.value = AutoConnectStatus.Idle
+        try {
+            ContextCompat.startForegroundService(
+                appContext,
+                RemoteConnectionService.connectBluetoothIntent(
+                    context = appContext,
+                    address = profile.address,
+                    pcName = profile.displayName
+                )
+            )
+        } catch (_: Exception) {
+            bluetoothTransportRef.value?.connect(host = profile.address, port = 0)
+        }
+    }
+
+    fun disconnectBluetoothHid() {
+        AutoConnectSessionGate.manualDisconnectInCurrentSession.set(true)
+        cancelActiveInertia()
+        clearAllPendingReleaseStates()
+        _mouseHoldState.value = MouseHoldState()
+        bluetoothTransportRef.value?.disconnect(isUserInitiated = true)
+    }
+
+    fun buildBluetoothDiagnosticsSummary(): String {
+        val deviceInfo = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})"
+        return _bluetoothDiagnostics.value.toCopyableSummary(deviceInfo)
     }
 
     fun updateIpAddress(value: String) {
@@ -1011,6 +1141,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         initialFailure: ReconnectFailureKind,
         startImmediately: Boolean = false
     ) {
+        if (_selectedChannel.value != ConnectionChannel.WIFI) return
         if (AutoConnectSessionGate.manualDisconnectInCurrentSession.get()) {
             _autoConnectStatus.value = AutoConnectStatus.ManuallyDisconnected
             return
@@ -1069,13 +1200,22 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (!settings.rememberLastComputer || !settings.autoConnectOnLaunch) {
             return
         }
-        val profile = _savedComputerProfile.value ?: return
-
         val currentState = transport.connectionState.value
         if (currentState is ConnectionState.Connected || currentState is ConnectionState.Connecting) {
             AutoConnectSessionGate.hasAttemptedLaunchAutoConnect.set(true)
             return
         }
+
+        if (_selectedChannel.value == ConnectionChannel.BLUETOOTH) {
+            val btProfile = btTrustStore.getAuthorizedProfile() ?: return
+            if (!AutoConnectSessionGate.hasAttemptedLaunchAutoConnect.compareAndSet(false, true)) {
+                return
+            }
+            connectBluetoothHid()
+            return
+        }
+
+        val profile = _savedComputerProfile.value ?: return
 
         if (!AutoConnectSessionGate.hasAttemptedLaunchAutoConnect.compareAndSet(false, true)) {
             return
@@ -2338,6 +2478,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     companion object {
         private const val TAG = "ConnectionViewModel"
         private const val PREFS_NAME = "android_remote_connection_prefs"
+        private const val KEY_SELECTED_CHANNEL = "connection_selected_channel"
         private const val KEY_IP = "wifi_ip"
         private const val KEY_PORT = "wifi_port"
         private const val KEY_AUTO_RECONNECT = "wifi_auto_reconnect"

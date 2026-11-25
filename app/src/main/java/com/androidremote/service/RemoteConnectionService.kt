@@ -5,8 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Binder
@@ -18,7 +22,12 @@ import androidx.core.app.ServiceCompat
 import com.androidremote.MainActivity
 import com.androidremote.R
 import com.androidremote.data.security.DeviceKeystoreManager
+import com.androidremote.data.security.TrustedBluetoothHostStore
 import com.androidremote.data.security.TrustedReceiverStore
+import com.androidremote.data.transport.ActiveTransportRouter
+import com.androidremote.data.transport.AndroidBluetoothHidGateway
+import com.androidremote.data.transport.BluetoothHidTransport
+import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.RemoteTransport
 import com.androidremote.data.transport.WifiTcpTransport
@@ -32,47 +41,91 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Servicio en primer plano (tipo `connectedDevice`) que es el ÚNICO propietario de la conexión TCP.
- *
- * - La Activity/ViewModel solo se enlazan (bind) para observar el estado y enviar eventos.
- * - Mantiene la notificación persistente con el estado y el PC conectado, y la acción "Desconectar".
- * - Se detiene solo cuando la conexión termina (desconexión manual o error sin reconexión).
- * - Mientras hay conexión mantiene un WifiLock (no mantiene la pantalla encendida).
+ * Servicio en primer plano (tipo `connectedDevice`) que es el ÚNICO propietario de la conexión
+ * activa (Wi-Fi TCP o Bluetooth HID nativo), coordinados mediante [ActiveTransportRouter].
  */
 class RemoteConnectionService : Service() {
 
     inner class LocalBinder : Binder() {
-        val transport: RemoteTransport get() = this@RemoteConnectionService.transport
+        val transport: RemoteTransport get() = this@RemoteConnectionService.router
+        val router: ActiveTransportRouter get() = this@RemoteConnectionService.router
+        val bluetoothTransport: BluetoothHidTransport get() = this@RemoteConnectionService.bluetoothTransport
     }
 
     private val binder = LocalBinder()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private lateinit var transport: WifiTcpTransport
+    private lateinit var wifiTransport: WifiTcpTransport
+    private lateinit var bluetoothTransport: BluetoothHidTransport
+    private lateinit var router: ActiveTransportRouter
+
     private var observeJob: Job? = null
     private var isForeground = false
     private var pcName: String? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var btReceiverRegistered = false
+
+    private val bluetoothSystemReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
+                        bluetoothTransport.onBluetoothTurnedOff()
+                    } else if (state == BluetoothAdapter.STATE_ON) {
+                        bluetoothTransport.refreshDiagnostics()
+                    }
+                }
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    bluetoothTransport.refreshDiagnostics()
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    if (router.activeChannel.value == ConnectionChannel.BLUETOOTH) {
+                        bluetoothTransport.onScreenOffOrBackground()
+                    }
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         val keystoreManager = DeviceKeystoreManager()
         val trustStore = TrustedReceiverStore(applicationContext, keystoreManager)
-        transport = WifiTcpTransport(ioScope, keystoreManager, trustStore)
+        wifiTransport = WifiTcpTransport(ioScope, keystoreManager, trustStore)
+
+        val btGateway = AndroidBluetoothHidGateway(applicationContext)
+        val btTrustStore = TrustedBluetoothHostStore(applicationContext)
+        bluetoothTransport = BluetoothHidTransport(
+            gateway = btGateway,
+            trustRepo = btTrustStore,
+            scope = mainScope
+        )
+
+        router = ActiveTransportRouter(
+            wifiTransport = wifiTransport,
+            bluetoothTransport = bluetoothTransport,
+            scope = mainScope,
+            initialChannel = ConnectionChannel.WIFI
+        )
+
         createNotificationChannel()
+        registerBluetoothReceiver()
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CONNECT -> handleConnect(intent)
-            ACTION_DISCONNECT -> transport.disconnect(isUserInitiated = true)
+            ACTION_CONNECT -> handleConnectWifi(intent)
+            ACTION_CONNECT_BLUETOOTH -> handleConnectBluetooth(intent)
+            ACTION_PREPARE_BLUETOOTH -> handlePrepareBluetooth()
+            ACTION_DISCONNECT -> router.disconnect(isUserInitiated = true)
             ACTION_REFRESH_LOCALE -> {
                 createNotificationChannel()
                 if (isForeground) {
-                    updateNotificationFor(transport.connectionState.value)
+                    updateNotificationFor(router.connectionState.value)
                 }
             }
             else -> if (!isForeground) stopSelf()
@@ -80,7 +133,37 @@ class RemoteConnectionService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun handleConnect(intent: Intent) {
+    private fun handlePrepareBluetooth() {
+        router.switchChannelSafely(ConnectionChannel.BLUETOOTH)
+        val locCtx = AppLocaleHelper.localizedContext(this)
+        if (!promoteToForeground(buildNotification(locCtx.getString(R.string.bt_notif_preparing)))) {
+            stopSelf()
+            return
+        }
+        releaseWifiLock()
+        bluetoothTransport.initializeProfileWithRetries()
+        if (observeJob?.isActive != true) {
+            startObserving(ignoreInitial = null)
+        }
+    }
+
+    private fun handleConnectBluetooth(intent: Intent) {
+        val address = intent.getStringExtra(EXTRA_BT_ADDRESS).orEmpty().trim()
+        pcName = intent.getStringExtra(EXTRA_PC_NAME)?.takeIf { it.isNotBlank() }
+        val locCtx = AppLocaleHelper.localizedContext(this)
+
+        router.switchChannelSafely(ConnectionChannel.BLUETOOTH)
+        if (!promoteToForeground(buildNotification(locCtx.getString(R.string.notif_connecting, labelFor(address))))) {
+            stopSelf()
+            return
+        }
+        releaseWifiLock()
+        val current = router.connectionState.value
+        bluetoothTransport.connect(host = address, port = 0)
+        startObserving(ignoreInitial = current)
+    }
+
+    private fun handleConnectWifi(intent: Intent) {
         val host = intent.getStringExtra(EXTRA_HOST).orEmpty().trim()
         val port = intent.getIntExtra(EXTRA_PORT, 0)
         val autoReconnect = intent.getBooleanExtra(EXTRA_AUTO_RECONNECT, true)
@@ -92,7 +175,8 @@ class RemoteConnectionService : Service() {
         val target = "$host:$port"
         val locCtx = AppLocaleHelper.localizedContext(this)
 
-        // Android exige llamar a startForeground poco después de startForegroundService.
+        router.switchChannelSafely(ConnectionChannel.WIFI)
+
         if (!promoteToForeground(buildNotification(locCtx.getString(R.string.notif_connecting, labelFor(target))))) {
             stopSelf()
             return
@@ -103,14 +187,13 @@ class RemoteConnectionService : Service() {
             return
         }
 
-        val current = transport.connectionState.value
+        val current = wifiTransport.connectionState.value
         val alreadyActive = when (current) {
             is ConnectionState.Connected -> current.target == target
             is ConnectionState.Connecting -> current.target == target
             else -> false
         }
 
-        // Evita crear una segunda conexión TCP si ya hay una activa hacia el mismo PC.
         if (alreadyActive) {
             if (observeJob?.isActive != true) startObserving(ignoreInitial = null)
             updateNotificationFor(current)
@@ -118,7 +201,7 @@ class RemoteConnectionService : Service() {
         }
 
         acquireWifiLock()
-        transport.connect(
+        wifiTransport.connect(
             host = host,
             port = port,
             autoReconnect = autoReconnect,
@@ -130,15 +213,11 @@ class RemoteConnectionService : Service() {
         startObserving(ignoreInitial = current)
     }
 
-    /**
-     * Observa el estado del transporte. El valor previo a connect() se ignora para no
-     * detener el servicio por un estado antiguo (por ejemplo, un Error de una sesión anterior).
-     */
     private fun startObserving(ignoreInitial: ConnectionState?) {
         observeJob?.cancel()
         var skipping = ignoreInitial != null
         observeJob = mainScope.launch {
-            transport.connectionState.collect { state ->
+            router.connectionState.collect { state ->
                 if (skipping) {
                     if (state == ignoreInitial) return@collect
                     skipping = false
@@ -149,26 +228,36 @@ class RemoteConnectionService : Service() {
     }
 
     private fun handleState(state: ConnectionState) {
+        val isBt = router.activeChannel.value == ConnectionChannel.BLUETOOTH
         when (state) {
             is ConnectionState.Connecting -> {
-                acquireWifiLock()
+                if (!isBt) acquireWifiLock() else releaseWifiLock()
                 updateNotificationFor(state)
             }
             is ConnectionState.Connected -> {
                 if (state.pcName.isNotBlank()) {
                     pcName = state.pcName
                 }
-                acquireWifiLock()
+                if (!isBt) acquireWifiLock() else releaseWifiLock()
                 updateNotificationFor(state)
             }
             is ConnectionState.Error -> {
                 if (state.isRetrying) {
                     updateNotificationFor(state)
-                } else {
+                } else if (!isBt) {
                     shutdown()
+                } else {
+                    updateNotificationFor(state)
                 }
             }
-            is ConnectionState.Disconnected -> shutdown()
+            is ConnectionState.Disconnected -> {
+                // Keep foreground alive during Bluetooth HID profile registration if user explicitly prepared it
+                if (!isBt || !bluetoothTransport.diagnostics.value.isAppRegistered) {
+                    shutdown()
+                } else {
+                    updateNotificationFor(state)
+                }
+            }
         }
     }
 
@@ -262,6 +351,26 @@ class RemoteConnectionService : Service() {
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
     }
 
+    private fun registerBluetoothReceiver() {
+        if (btReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        registerReceiver(bluetoothSystemReceiver, filter)
+        btReceiverRegistered = true
+    }
+
+    private fun unregisterBluetoothReceiver() {
+        if (!btReceiverRegistered) return
+        try {
+            unregisterReceiver(bluetoothSystemReceiver)
+        } catch (_: Exception) {
+        }
+        btReceiverRegistered = false
+    }
+
     @Suppress("DEPRECATION")
     private fun acquireWifiLock() {
         if (wifiLock?.isHeld == true) return
@@ -290,10 +399,11 @@ class RemoteConnectionService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterBluetoothReceiver()
         mainScope.cancel()
         releaseWifiLock()
-        // Cierra el socket de forma ordenada SIN marcar desconexión manual del usuario (Fase D.2.5).
-        transport.disconnect(isUserInitiated = false)
+        wifiTransport.disconnect(isUserInitiated = false)
+        bluetoothTransport.shutdown()
         ioScope.launch {
             delay(1000L)
             ioScope.cancel()
@@ -307,6 +417,8 @@ class RemoteConnectionService : Service() {
         private const val NOTIFICATION_ID = 4501
 
         const val ACTION_CONNECT = "com.androidremote.action.CONNECT"
+        const val ACTION_CONNECT_BLUETOOTH = "com.androidremote.action.CONNECT_BLUETOOTH"
+        const val ACTION_PREPARE_BLUETOOTH = "com.androidremote.action.PREPARE_BLUETOOTH"
         const val ACTION_DISCONNECT = "com.androidremote.action.DISCONNECT"
         const val ACTION_REFRESH_LOCALE = "com.androidremote.action.REFRESH_LOCALE"
         private const val EXTRA_HOST = "extra_host"
@@ -317,11 +429,27 @@ class RemoteConnectionService : Service() {
         private const val EXTRA_PINNED_SERVER_SPKI = "extra_pinned_server_spki"
         private const val EXTRA_MAX_INITIAL_ATTEMPTS = "extra_max_initial_attempts"
         private const val EXTRA_CONNECT_TIMEOUT_MS = "extra_connect_timeout_ms"
+        private const val EXTRA_BT_ADDRESS = "extra_bt_address"
 
         fun refreshLocaleIntent(context: Context): Intent =
             Intent(context, RemoteConnectionService::class.java).apply {
                 action = ACTION_REFRESH_LOCALE
             }
+
+        fun prepareBluetoothIntent(context: Context): Intent =
+            Intent(context, RemoteConnectionService::class.java).apply {
+                action = ACTION_PREPARE_BLUETOOTH
+            }
+
+        fun connectBluetoothIntent(
+            context: Context,
+            address: String,
+            pcName: String?
+        ): Intent = Intent(context, RemoteConnectionService::class.java).apply {
+            action = ACTION_CONNECT_BLUETOOTH
+            putExtra(EXTRA_BT_ADDRESS, address)
+            putExtra(EXTRA_PC_NAME, pcName)
+        }
 
         fun connectIntent(
             context: Context,

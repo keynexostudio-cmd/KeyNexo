@@ -214,6 +214,11 @@
     <string name="mouse_double_tap_interval_desc">Intervalo máximo entre dos toques en el trackpad o botón para soltar el arrastre (300 a 1200 ms).</string>
 
     <string name="mouse_group_scroll">Scroll</string>
+    <string name="mouse_nav_buttons_pos_label">Posición de los botones Atrás y Adelante</string>
+    <string name="mouse_nav_buttons_pos_top">Superior (predeterminado)</string>
+    <string name="mouse_nav_buttons_pos_top_desc">Encima de la flecha de desplazamiento hacia arriba.</string>
+    <string name="mouse_nav_buttons_pos_bottom">Inferior</string>
+    <string name="mouse_nav_buttons_pos_bottom_desc">Debajo de la flecha de desplazamiento hacia abajo.</string>
     <string name="mouse_scroll_speed_label">VELOCIDAD DEL SCROLL</string>
     <string name="mouse_scroll_speed_desc" formatted="false">Velocidad del desplazamiento vertical en la franja derecha (10% a 100%).</string>
 

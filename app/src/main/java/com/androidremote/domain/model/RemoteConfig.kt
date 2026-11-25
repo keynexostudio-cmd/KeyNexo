@@ -119,6 +119,23 @@ enum class PersistentDragActivationMode(val prefValue: String) {
 }
 
 /**
+ * Posición vertical configurable de los botones Atrás y Adelante en la columna de scroll (Fase D.2.8.1):
+ * - [TOP]: encima de la flecha Subir (comportamiento original por defecto).
+ * - [BOTTOM]: debajo de la flecha Bajar.
+ */
+enum class NavigationButtonsPosition(val prefValue: String) {
+    TOP("TOP"),
+    BOTTOM("BOTTOM");
+
+    companion object {
+        val DEFAULT: NavigationButtonsPosition = TOP
+
+        fun fromPrefValue(value: String?): NavigationButtonsPosition =
+            entries.firstOrNull { it.prefValue == value } ?: DEFAULT
+    }
+}
+
+/**
  * Configuración de movimiento del puntero con valores por defecto equilibrados
  * y rangos definidos para sensibilidad, aceleración, suavizado e inercia.
  */
@@ -136,6 +153,7 @@ data class PointerMovementConfig(
     val dragActivationMode: PersistentDragActivationMode = DEFAULT_DRAG_ACTIVATION_MODE,
     val doubleTapProtectionIntervalMs: Long = DEFAULT_DOUBLE_TAP_PROTECTION_INTERVAL_MS,
     val singleTouchHoldActivationMs: Long = DEFAULT_SINGLE_TOUCH_HOLD_ACTIVATION_MS,
+    val navigationButtonsPosition: NavigationButtonsPosition = DEFAULT_NAVIGATION_BUTTONS_POSITION,
     val inertia: PointerInertiaConfig = PointerInertiaConfig()
 ) {
     companion object {
@@ -176,6 +194,8 @@ data class PointerMovementConfig(
         const val DEFAULT_SINGLE_TOUCH_HOLD_ACTIVATION_MS = 380L
         val SINGLE_TOUCH_HOLD_ACTIVATION_MS_RANGE = 250f..1500f
         const val SINGLE_TOUCH_HOLD_ACTIVATION_STEP_MS = 10L
+
+        val DEFAULT_NAVIGATION_BUTTONS_POSITION = NavigationButtonsPosition.TOP
     }
 }
 

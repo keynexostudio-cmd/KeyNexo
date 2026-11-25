@@ -58,6 +58,7 @@ import com.androidremote.domain.model.KeyboardSize
 import com.androidremote.domain.model.MouseButton
 import com.androidremote.domain.model.MouseButtonAction
 import com.androidremote.domain.model.MouseHoldState
+import com.androidremote.domain.model.NavigationButtonsPosition
 import com.androidremote.service.RemoteConnectionService
 import com.androidremote.domain.model.PointerInertiaConfig
 import com.androidremote.domain.model.PointerMovementConfig
@@ -1906,6 +1907,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         applyAndSavePointerConfig(_pointerConfig.value.copy(scrollSpeed = clamped))
     }
 
+    fun updateNavigationButtonsPosition(position: NavigationButtonsPosition) {
+        if (_pointerConfig.value.navigationButtonsPosition == position) return
+        // Limpiar residuales de scroll sin liberar botones de mouse bloqueados ni interrumpir la sesión
+        scrollResidualWheelUnits = 0f
+        arrowScrollResidualWheelUnits = 0f
+        transportRef.value?.discardPendingScrollBatch()
+        applyAndSavePointerConfig(_pointerConfig.value.copy(navigationButtonsPosition = position))
+    }
+
     fun updateTapToClickEnabled(enabled: Boolean) {
         applyAndSavePointerConfig(_pointerConfig.value.copy(tapToClickEnabled = enabled))
     }
@@ -1988,6 +1998,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             .putString(KEY_DRAG_ACTIVATION_MODE, newConfig.dragActivationMode.prefValue)
             .putLong(KEY_DOUBLE_TAP_PROTECTION_INTERVAL_MS, newConfig.doubleTapProtectionIntervalMs)
             .putLong(KEY_SINGLE_TOUCH_HOLD_ACTIVATION_MS, newConfig.singleTouchHoldActivationMs)
+            .putString(KEY_NAVIGATION_BUTTONS_POSITION, newConfig.navigationButtonsPosition.prefValue)
             .putBoolean(KEY_INERTIA_ENABLED, newConfig.inertia.isEnabled)
             .putFloat(KEY_INERTIA_INTENSITY, newConfig.inertia.impulseIntensity)
             .putLong(KEY_INERTIA_DURATION_MS, newConfig.inertia.durationMs)
@@ -2078,6 +2089,17 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             }
         )
 
+        val navigationButtonsPosition = NavigationButtonsPosition.fromPrefValue(
+            try {
+                prefs.getString(
+                    KEY_NAVIGATION_BUTTONS_POSITION,
+                    PointerMovementConfig.DEFAULT_NAVIGATION_BUTTONS_POSITION.prefValue
+                )
+            } catch (_: ClassCastException) {
+                PointerMovementConfig.DEFAULT_NAVIGATION_BUTTONS_POSITION.prefValue
+            }
+        )
+
         val inertiaEnabled = prefs.getBoolean(
             KEY_INERTIA_ENABLED,
             PointerInertiaConfig.DEFAULT_INERTIA_ENABLED
@@ -2111,6 +2133,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             dragActivationMode = dragActivationMode,
             doubleTapProtectionIntervalMs = doubleTapProtectionIntervalMs,
             singleTouchHoldActivationMs = singleTouchHoldActivationMs,
+            navigationButtonsPosition = navigationButtonsPosition,
             inertia = PointerInertiaConfig(
                 isEnabled = inertiaEnabled,
                 impulseIntensity = inertiaIntensity,
@@ -2346,6 +2369,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_DRAG_ACTIVATION_MODE = "pointer_drag_activation_mode"
         private const val KEY_DOUBLE_TAP_PROTECTION_INTERVAL_MS = "pointer_double_tap_protection_interval_ms"
         private const val KEY_SINGLE_TOUCH_HOLD_ACTIVATION_MS = "pointer_single_touch_hold_activation_ms"
+        private const val KEY_NAVIGATION_BUTTONS_POSITION = "pointer_navigation_buttons_position"
         private const val KEY_INERTIA_ENABLED = "pointer_inertia_enabled"
         private const val KEY_INERTIA_INTENSITY = "pointer_inertia_intensity"
         private const val KEY_INERTIA_DURATION_MS = "pointer_inertia_duration_ms"

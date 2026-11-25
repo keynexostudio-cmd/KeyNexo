@@ -214,6 +214,11 @@
     <string name="mouse_double_tap_interval_desc">Maximum time between two taps on the trackpad or button to release drag (300 to 1200 ms).</string>
 
     <string name="mouse_group_scroll">Scroll</string>
+    <string name="mouse_nav_buttons_pos_label">Back and Forward button position</string>
+    <string name="mouse_nav_buttons_pos_top">Top (default)</string>
+    <string name="mouse_nav_buttons_pos_top_desc">Above the Scroll Up button.</string>
+    <string name="mouse_nav_buttons_pos_bottom">Bottom</string>
+    <string name="mouse_nav_buttons_pos_bottom_desc">Below the Scroll Down button.</string>
     <string name="mouse_scroll_speed_label">SCROLL SPEED</string>
     <string name="mouse_scroll_speed_desc" formatted="false">Vertical scroll speed on the right strip (10% to 100%).</string>
 

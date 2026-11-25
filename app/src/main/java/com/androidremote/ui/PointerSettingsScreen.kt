@@ -74,6 +74,7 @@ import com.androidremote.domain.model.HapticIntensity
 import com.androidremote.domain.model.HapticScope
 import com.androidremote.domain.model.KeyboardHapticTriggerMode
 import com.androidremote.domain.model.KeyboardSize
+import com.androidremote.domain.model.NavigationButtonsPosition
 import com.androidremote.domain.model.PointerInertiaConfig
 import com.androidremote.domain.model.PointerMovementConfig
 import com.androidremote.domain.model.SettingsTabId
@@ -224,6 +225,26 @@ fun MouseTrackpadSettingsSection(
                     viewModel.updateScrollSpeed(roundedSteps / 20f)
                 }
             )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.mouse_nav_buttons_pos_label),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                DragActivationRadioRow(
+                    title = stringResource(R.string.mouse_nav_buttons_pos_top),
+                    description = stringResource(R.string.mouse_nav_buttons_pos_top_desc),
+                    selected = config.navigationButtonsPosition == NavigationButtonsPosition.TOP,
+                    onSelect = { viewModel.updateNavigationButtonsPosition(NavigationButtonsPosition.TOP) }
+                )
+                DragActivationRadioRow(
+                    title = stringResource(R.string.mouse_nav_buttons_pos_bottom),
+                    description = stringResource(R.string.mouse_nav_buttons_pos_bottom_desc),
+                    selected = config.navigationButtonsPosition == NavigationButtonsPosition.BOTTOM,
+                    onSelect = { viewModel.updateNavigationButtonsPosition(NavigationButtonsPosition.BOTTOM) }
+                )
+            }
         }
 
         SettingsGroupCard(title = stringResource(R.string.mouse_group_clicks)) {

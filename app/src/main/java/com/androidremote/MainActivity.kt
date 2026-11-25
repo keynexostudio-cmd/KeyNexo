@@ -94,6 +94,7 @@ import com.androidremote.domain.model.KeyboardMode
 import com.androidremote.domain.model.KeyboardSize
 import com.androidremote.domain.model.MouseButton
 import com.androidremote.domain.model.MouseHoldState
+import com.androidremote.domain.model.NavigationButtonsPosition
 import com.androidremote.domain.model.PersistentDragActivationMode
 import com.androidremote.domain.model.ProductivityAction
 import com.androidremote.domain.model.SavedComputerProfile
@@ -266,6 +267,7 @@ private fun AndroidRemoteRootScreen(
                 dragActivationMode = pointerConfig.dragActivationMode,
                 doubleTapProtectionIntervalMs = pointerConfig.doubleTapProtectionIntervalMs,
                 singleTouchHoldActivationMs = pointerConfig.singleTouchHoldActivationMs,
+                navigationButtonsPosition = pointerConfig.navigationButtonsPosition,
                 onNormalSingleTap = viewModel::onTrackpadNormalSingleTap,
                 onPersistentDragLock = viewModel::onTrackpadPersistentDragLock,
                 onButtonQuickTap = viewModel::onMouseButtonQuickTap,
@@ -533,6 +535,7 @@ private fun TrackpadWorkspaceView(
     dragActivationMode: PersistentDragActivationMode,
     doubleTapProtectionIntervalMs: Long,
     singleTouchHoldActivationMs: Long,
+    navigationButtonsPosition: NavigationButtonsPosition,
     onNormalSingleTap: () -> Unit,
     onPersistentDragLock: () -> Unit,
     onButtonQuickTap: (MouseButton) -> Unit,
@@ -643,6 +646,7 @@ private fun TrackpadWorkspaceView(
                 onScrollStep = onScrollStep,
                 onScrollEnd = onScrollEnd,
                 scrollArrowCancelKey = Triple(isWorkspaceSwapped, toolbarPosition, keyboardSize),
+                navigationButtonsPosition = navigationButtonsPosition,
                 onScrollArrowRepeatStart = onScrollArrowRepeatStart,
                 onScrollArrowRepeatTick = onScrollArrowRepeatTick,
                 onScrollArrowRepeatEnd = onScrollArrowRepeatEnd,

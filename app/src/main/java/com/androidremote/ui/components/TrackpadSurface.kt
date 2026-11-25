@@ -66,6 +66,7 @@ import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.model.HapticFeedbackConfig
 import com.androidremote.domain.model.MouseHoldState
+import com.androidremote.domain.model.NavigationButtonsPosition
 import com.androidremote.domain.model.PersistentDragActivationMode
 import com.androidremote.domain.model.PointerMovementConfig
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
@@ -105,6 +106,7 @@ fun TrackpadSurface(
     onScrollStep: (scrollUp: Boolean) -> Unit = {},
     onScrollEnd: () -> Unit = {},
     scrollArrowCancelKey: Any? = Unit,
+    navigationButtonsPosition: NavigationButtonsPosition = NavigationButtonsPosition.DEFAULT,
     onScrollArrowRepeatStart: () -> Unit = {},
     onScrollArrowRepeatTick: (scrollUp: Boolean) -> Unit = {},
     onScrollArrowRepeatEnd: () -> Unit = {},
@@ -128,6 +130,14 @@ fun TrackpadSurface(
         pendingSingleTapClickJob?.cancel()
         pendingSingleTapClickJob = null
         tapController.invalidatePending()
+    }
+
+    val effectiveScrollCancelKey = Pair(scrollArrowCancelKey, navigationButtonsPosition)
+
+    LaunchedEffect(navigationButtonsPosition) {
+        isTouchingScrollStrip = false
+        isTouchingNavButton = false
+        activeScrollArrowDirection = null
     }
 
     LaunchedEffect(dragActivationMode, tapToClickEnabled, isConnected, scrollArrowCancelKey) {
@@ -594,18 +604,15 @@ fun TrackpadSurface(
         }
     }
 
-        // Columna derecha (42.dp fijos, sin reducir el ancho del trackpad principal):
-        // [0] Atrás (←), [1] Adelante (→), [2] Flecha Subir (↑), [3] Franja central de scroll, [4] Flecha Bajar (↓).
-        Column(
-            modifier = Modifier
-                .width(42.dp)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
+        // Columna derecha (42.dp fijos, sin reducir el ancho del trackpad principal ni cambiar alturas):
+        // - TOP:    [0] Atrás (←), [1] Adelante (→), [2] Subir (↑), [3] Franja scroll, [4] Bajar (↓).
+        // - BOTTOM: [0] Subir (↑), [1] Franja scroll, [2] Bajar (↓), [3] Atrás (←), [4] Adelante (→).
+        val renderNavigationButtons: @Composable () -> Unit = {
             TrackpadNavigationButton(
                 isBack = true,
                 enabled = isConnected,
                 hapticConfig = hapticConfig,
+                cancelKey = effectiveScrollCancelKey,
                 onClick = onNavigateBack,
                 onTouchActiveChanged = { isTouchingNavButton = it },
                 modifier = Modifier
@@ -616,18 +623,30 @@ fun TrackpadSurface(
                 isBack = false,
                 enabled = isConnected,
                 hapticConfig = hapticConfig,
+                cancelKey = effectiveScrollCancelKey,
                 onClick = onNavigateForward,
                 onTouchActiveChanged = { isTouchingNavButton = it },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(38.dp)
             )
+        }
+
+        Column(
+            modifier = Modifier
+                .width(42.dp)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (navigationButtonsPosition == NavigationButtonsPosition.TOP) {
+                renderNavigationButtons()
+            }
             ScrollArrowRepeatButton(
                 direction = ScrollArrowDirection.UP,
                 enabled = isConnected,
                 otherArrowActive = activeScrollArrowDirection == ScrollArrowDirection.DOWN,
                 hapticConfig = hapticConfig,
-                cancelKey = scrollArrowCancelKey,
+                cancelKey = effectiveScrollCancelKey,
                 onShortTap = { onScrollStep(true) },
                 onRepeatStart = onScrollArrowRepeatStart,
                 onRepeatTick = { onScrollArrowRepeatTick(true) },
@@ -647,6 +666,7 @@ fun TrackpadSurface(
             )
             VerticalScrollStrip(
                 isConnected = isConnected,
+                cancelKey = effectiveScrollCancelKey,
                 onScrollStart = onScrollStart,
                 onVerticalScroll = onVerticalScroll,
                 onScrollEnd = onScrollEnd,
@@ -660,7 +680,7 @@ fun TrackpadSurface(
                 enabled = isConnected,
                 otherArrowActive = activeScrollArrowDirection == ScrollArrowDirection.UP,
                 hapticConfig = hapticConfig,
-                cancelKey = scrollArrowCancelKey,
+                cancelKey = effectiveScrollCancelKey,
                 onShortTap = { onScrollStep(false) },
                 onRepeatStart = onScrollArrowRepeatStart,
                 onRepeatTick = { onScrollArrowRepeatTick(false) },
@@ -678,6 +698,9 @@ fun TrackpadSurface(
                     .fillMaxWidth()
                     .height(34.dp)
             )
+            if (navigationButtonsPosition == NavigationButtonsPosition.BOTTOM) {
+                renderNavigationButtons()
+            }
         }
     }
 }
@@ -920,6 +943,7 @@ private fun TrackpadNavigationButton(
     isBack: Boolean,
     enabled: Boolean,
     hapticConfig: HapticFeedbackConfig,
+    cancelKey: Any? = Unit,
     onClick: () -> Unit,
     onTouchActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
@@ -933,11 +957,9 @@ private fun TrackpadNavigationButton(
     val currentOnClick by rememberUpdatedState(onClick)
     val currentOnTouchActiveChanged by rememberUpdatedState(onTouchActiveChanged)
 
-    LaunchedEffect(enabled) {
-        if (!enabled) {
-            isPressed = false
-            currentOnTouchActiveChanged(false)
-        }
+    LaunchedEffect(enabled, cancelKey) {
+        isPressed = false
+        currentOnTouchActiveChanged(false)
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -965,7 +987,7 @@ private fun TrackpadNavigationButton(
     Surface(
         modifier = modifier
             .semantics { contentDescription = contentDesc }
-            .pointerInput(isBack) {
+            .pointerInput(isBack, cancelKey) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!currentEnabled) return@awaitEachGesture
@@ -1063,6 +1085,7 @@ private fun TrackpadNavigationButton(
 @Composable
 private fun VerticalScrollStrip(
     isConnected: Boolean,
+    cancelKey: Any? = Unit,
     onScrollStart: () -> Unit,
     onVerticalScroll: (rawDy: Float) -> Unit,
     onScrollEnd: () -> Unit = {},
@@ -1076,6 +1099,10 @@ private fun VerticalScrollStrip(
     val currentOnScrollEnd by rememberUpdatedState(onScrollEnd)
     val currentOnStripTouchChanged by rememberUpdatedState(onStripTouchChanged)
 
+    LaunchedEffect(cancelKey) {
+        isTouchingStrip = false
+        currentOnStripTouchChanged(false)
+    }
     LaunchedEffect(isTouchingStrip) {
         currentOnStripTouchChanged(isTouchingStrip)
     }
@@ -1101,7 +1128,7 @@ private fun VerticalScrollStrip(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(cancelKey) {
                     val scrollTapSlopPx = 8.dp.toPx()
 
                     awaitEachGesture {

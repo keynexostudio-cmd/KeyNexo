@@ -68,7 +68,7 @@ class RemoteConnectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CONNECT -> handleConnect(intent)
-            ACTION_DISCONNECT -> transport.disconnect()
+            ACTION_DISCONNECT -> transport.disconnect(isUserInitiated = true)
             ACTION_REFRESH_LOCALE -> {
                 createNotificationChannel()
                 if (isForeground) {
@@ -292,8 +292,8 @@ class RemoteConnectionService : Service() {
     override fun onDestroy() {
         mainScope.cancel()
         releaseWifiLock()
-        // Cierra el socket de forma ordenada antes de cancelar el scope de red.
-        transport.disconnect()
+        // Cierra el socket de forma ordenada SIN marcar desconexión manual del usuario (Fase D.2.5).
+        transport.disconnect(isUserInitiated = false)
         ioScope.launch {
             delay(1000L)
             ioScope.cancel()

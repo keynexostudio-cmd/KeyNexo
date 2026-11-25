@@ -37,9 +37,12 @@ import java.util.concurrent.atomic.AtomicLong
 import com.androidremote.data.security.DeviceKeystoreManager
 import com.androidremote.data.security.PairingCryptoClient
 import com.androidremote.data.security.TrustedReceiverStore
+import com.androidremote.domain.connection.AutoReconnectPolicy
+import com.androidremote.domain.connection.ReconnectFailureKind
 import com.androidremote.domain.model.MouseButton
 import com.androidremote.domain.model.MouseButtonAction
 import com.androidremote.domain.model.ProductivityAction
+import kotlin.random.Random
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -439,6 +442,7 @@ class WifiTcpTransport(
                     attempt = attempt
                 )
 
+                var nextDelayMs = AutoReconnectPolicy.BACKOFF_STEPS_MS.first()
                 try {
                     runSession(
                         host = cleanHost,
@@ -447,7 +451,10 @@ class WifiTcpTransport(
                         expectedReceiverId = cleanExpectedId,
                         pinnedServerSpkiSha256 = cleanPinnedSpki,
                         connectTimeoutMs = safeConnectTimeout,
-                        onHandshakeVerified = { everConnectedInCall = true }
+                        onHandshakeVerified = {
+                            everConnectedInCall = true
+                            attempt = 0
+                        }
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -481,7 +488,8 @@ class WifiTcpTransport(
                     break
                 } catch (e: Exception) {
                     val errorMsg = mapSocketException(e, targetLabel)
-                    val hitInitialLimit = !everConnectedInCall && maxInitialAttempts > 0 && attempt >= maxInitialAttempts
+                    val retryAttempt = (attempt.coerceAtLeast(0)) + 1
+                    val hitInitialLimit = !everConnectedInCall && maxInitialAttempts > 0 && retryAttempt > maxInitialAttempts
                     if (!autoReconnect || manualDisconnectRequested.get() || hitInitialLimit) {
                         _connectionState.value = ConnectionState.Error(
                             message = errorMsg,
@@ -489,8 +497,14 @@ class WifiTcpTransport(
                         )
                         break
                     } else {
+                        nextDelayMs = AutoReconnectPolicy.nextDelayMs(
+                            attemptNumber = retryAttempt,
+                            failureKind = ReconnectFailureKind.RECEIVER_UNAVAILABLE,
+                            jitterUnit = Random.nextDouble(-1.0, 1.0)
+                        ) ?: AutoReconnectPolicy.MAX_NORMAL_RETRY_INTERVAL_MS
+                        val waitSec = ((nextDelayMs + 500L) / 1000L).coerceAtLeast(1L)
                         _connectionState.value = ConnectionState.Error(
-                            message = "$errorMsg (Reintentando en 3 s...)",
+                            message = "$errorMsg (Reintentando en ${waitSec} s...)",
                             isRetrying = true
                         )
                     }
@@ -504,15 +518,15 @@ class WifiTcpTransport(
                 }
 
                 attempt++
-                delay(3000L)
+                delay(nextDelayMs)
             }
         }
         connectionJob = newJob
     }
 
-    override fun disconnect() {
+    override fun disconnect(isUserInitiated: Boolean) {
         manualDisconnectRequested.set(true)
-        _lastDisconnectWasManual.value = true
+        _lastDisconnectWasManual.value = isUserInitiated
         pendingPingDeferred?.cancel()
         pendingPingDeferred = null
 
@@ -1001,7 +1015,12 @@ class WifiTcpTransport(
                     "INPUT_STATUS" -> {
                         _remoteInputStatus.value = RemoteInputStatus.fromProtocol(parts.getOrNull(1))
                     }
-                    "BYE" -> break
+                    "BYE" -> {
+                        if (!manualDisconnectRequested.get()) {
+                            throw IOException("El servidor de Windows cerró la conexión.")
+                        }
+                        break
+                    }
                 }
             }
         } finally {

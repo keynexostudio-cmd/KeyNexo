@@ -133,7 +133,7 @@ interface RemoteTransport {
         connectTimeoutMs: Int = 5000,
         pinnedServerSpkiSha256: String? = null
     )
-    fun disconnect()
+    fun disconnect(isUserInitiated: Boolean = true)
     fun sendPing()
 
     /**

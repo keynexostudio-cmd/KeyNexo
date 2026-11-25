@@ -72,6 +72,14 @@
     <string name="conn_saved_pc_forget_cancel">Cancel</string>
     <string name="conn_auto_status_connecting">Connecting to the last computer...</string>
     <string name="conn_auto_status_searching">Searching for the saved computer...</string>
+    <string name="conn_auto_status_reconnecting">Reconnecting to the saved computer…</string>
+    <string name="conn_auto_status_waiting_computer">Waiting for the computer to become available…</string>
+    <string name="conn_auto_status_waiting_wifi">Waiting for Wi-Fi connection…</string>
+    <string name="conn_auto_status_manual_disconnect">Disconnected manually. Tap Connect to reconnect.</string>
+    <string name="conn_status_reconnecting_title">Reconnecting…</string>
+    <string name="conn_status_waiting_computer_title">Waiting for computer…</string>
+    <string name="conn_status_waiting_wifi_title">Waiting for Wi-Fi connection…</string>
+    <string name="conn_status_manual_disconnect_title">Manually disconnected</string>
     <string name="conn_auto_status_unavailable">Computer unavailable.</string>
     <string name="conn_auto_status_connected">Connected to %1$s.</string>
     <string name="conn_status_busy_title">PC BUSY</string>

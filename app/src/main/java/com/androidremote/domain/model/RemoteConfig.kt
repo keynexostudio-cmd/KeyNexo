@@ -510,6 +510,10 @@ data class AutoConnectSettings(
 sealed interface AutoConnectStatus {
     data object Idle : AutoConnectStatus
     data object ConnectingLast : AutoConnectStatus
+    data object Reconnecting : AutoConnectStatus
+    data object WaitingForComputer : AutoConnectStatus
+    data object WaitingForWifi : AutoConnectStatus
+    data object ManuallyDisconnected : AutoConnectStatus
     data object SearchingSaved : AutoConnectStatus
     data object Unavailable : AutoConnectStatus
     data object ServerBusy : AutoConnectStatus

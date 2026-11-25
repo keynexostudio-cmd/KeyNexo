@@ -784,7 +784,10 @@ private fun WifiConnectionScreen(
     val isConnected = connectionState is ConnectionState.Connected
     val isBusyOrRetrying = connectionState is ConnectionState.Connecting ||
         (connectionState as? ConnectionState.Error)?.isRetrying == true ||
-        autoConnectStatus is AutoConnectStatus.SearchingSaved
+        autoConnectStatus is AutoConnectStatus.SearchingSaved ||
+        autoConnectStatus is AutoConnectStatus.Reconnecting ||
+        autoConnectStatus is AutoConnectStatus.WaitingForComputer ||
+        autoConnectStatus is AutoConnectStatus.WaitingForWifi
     val scrollState = rememberPersistentSettingsScrollState(SettingsTabId.CONNECTION, viewModel)
 
     Column(
@@ -1457,8 +1460,28 @@ private fun ConnectionStatusCard(
     val (indicatorColor, titleText, detailText) = when {
         autoConnectStatus is AutoConnectStatus.SearchingSaved && connectionState !is ConnectionState.Connected -> Triple(
             extColors.statusWarning,
-            stringResource(R.string.status_connecting),
+            stringResource(R.string.conn_status_reconnecting_title),
             stringResource(R.string.conn_auto_status_searching)
+        )
+        autoConnectStatus is AutoConnectStatus.Reconnecting && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.conn_status_reconnecting_title),
+            stringResource(R.string.conn_auto_status_reconnecting)
+        )
+        autoConnectStatus is AutoConnectStatus.WaitingForComputer && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.conn_status_waiting_computer_title),
+            stringResource(R.string.conn_auto_status_waiting_computer)
+        )
+        autoConnectStatus is AutoConnectStatus.WaitingForWifi && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusWarning,
+            stringResource(R.string.conn_status_waiting_wifi_title),
+            stringResource(R.string.conn_auto_status_waiting_wifi)
+        )
+        autoConnectStatus is AutoConnectStatus.ManuallyDisconnected && connectionState !is ConnectionState.Connected -> Triple(
+            extColors.statusDisconnected,
+            stringResource(R.string.conn_status_manual_disconnect_title),
+            stringResource(R.string.conn_auto_status_manual_disconnect)
         )
         autoConnectStatus is AutoConnectStatus.ConnectingLast && connectionState !is ConnectionState.Connected -> Triple(
             extColors.statusWarning,

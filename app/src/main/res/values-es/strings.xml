@@ -72,6 +72,14 @@
     <string name="conn_saved_pc_forget_cancel">Cancelar</string>
     <string name="conn_auto_status_connecting">Conectando con el Ãºltimo computador...</string>
     <string name="conn_auto_status_searching">Buscando el computador guardado...</string>
+    <string name="conn_auto_status_reconnecting">Reconectando con el computador guardado…</string>
+    <string name="conn_auto_status_waiting_computer">Esperando al computador…</string>
+    <string name="conn_auto_status_waiting_wifi">Esperando conexión Wi-Fi…</string>
+    <string name="conn_auto_status_manual_disconnect">Desconectado manualmente. Pulsa Conectar para volver a conectarte.</string>
+    <string name="conn_status_reconnecting_title">Reconectando…</string>
+    <string name="conn_status_waiting_computer_title">Esperando al computador…</string>
+    <string name="conn_status_waiting_wifi_title">Esperando conexión Wi-Fi…</string>
+    <string name="conn_status_manual_disconnect_title">Desconectado manualmente</string>
     <string name="conn_auto_status_unavailable">Computador no disponible.</string>
     <string name="conn_auto_status_connected">Conectado a %1$s.</string>
     <string name="conn_status_busy_title">PC OCUPADO</string>

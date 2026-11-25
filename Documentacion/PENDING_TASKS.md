@@ -1,57 +1,28 @@
 # Tareas Pendientes — AndroidRemote
 
-*Actualizado en Fase D.2.7 (2026-11-25)*
+*Actualizado: Fase D.2.5 candidata en pruebas (2026-11-25)*
 
-## 1. Pendiente de aprobación explícita del usuario (inmediato)
-- **Limpieza de carpetas históricas y lanzador obsoleto** (auditado en Fase D.2.7; **cero archivos eliminados** hasta recibir aprobación):
-  - `staging\` (10 carpetas, `93.85 MiB`) → `SAFE TO REMOVE` (solo artefactos de compilación reproducibles, 0 código fuente).
-  - `windows-receiver\iniciar-receptor.bat` (`271` bytes) → `SAFE TO REMOVE` (lanzador obsoleto hacia `bin\Debug\`).
-  - `backups\` (38 carpetas, `98.11 MiB`) → `ARCHIVE` (sin `.git`; contienen revisiones históricas únicas de código fuente que deben archivarse con manifiesto SHA-256 antes de eliminar la carpeta original).
-  - `diag-c5-2-c8\` (9 archivos, `0.81 MiB`) → `ARCHIVE` (evidencia diagnóstica única de la etapa C5.2-C8).
+## 1. Pendiente de validación física y aprobación explícita (inmediato)
+- **Validación física de Fase D.2.5 (Reconexión automática segura):** Probar `Pruebas\Android\AndroidRemote.apk` (SHA-256 `928FE7F285F066DE1581F3DE098B6A992703B01989031DCBBE2F1FBA615D860A`), incluyendo dejar AndroidRemote abierto, cerrar completamente el receptor Windows, reabrirlo y confirmar reconexión automática sin tocar el teléfono.
+- **Promoción y fusión Git (solo tras validación física aprobada):** Promover `Pruebas\Android\AndroidRemote.apk` a `Actual\Android\` y fusionar `feature/d2.5-auto-reconnect` en `main`.
+- **Autorización explícita de limpieza histórica (cero archivos eliminados hasta confirmar):**
+  - `D:\Downloads\AndroidRemote\staging\` (10 carpetas, `93.85 MiB`) — `SAFE TO REMOVE`.
+  - `D:\Downloads\AndroidRemote\windows-receiver\iniciar-receptor.bat` (`271 B`) — `SAFE TO REMOVE` (ya archivado en `backups-completo-D.2.7.zip`).
+  - `D:\Downloads\AndroidRemote\backups\` (38 carpetas, `98.11 MiB`) — `SAFE TO REMOVE` tras archivo verificado (`719/719` en `Respaldo\Historial-Codigo-Fuente\backups-completo-D.2.7.zip`).
+  - `D:\Downloads\AndroidRemote\diag-c5-2-c8\` (9 archivos, `0.81 MiB`) — `SAFE TO REMOVE` tras archivo verificado (`9/9` en `Respaldo\Diagnostico-Historico\diag-c5-2-c8.zip`).
 
-## 2. Próxima fase de desarrollo — Fase D.2.5 (Reconexión automática en Android — NO implementada)
-AndroidRemote debe reconectarse automáticamente al equipo previamente autorizado tras:
-- Cierre y reapertura del receptor Windows.
-- Reinicio de Windows.
-- Interrupción temporal de Wi-Fi y recuperación de red.
-- Reinicio de la aplicación Android.
-- Cambios de dirección IP en la red local.
+## 2. Validaciones de seguridad pendientes (previas a Fase D.3)
+- Pruebas físicas reales de seguridad con un segundo dispositivo Android (exclusividad `SERVER_BUSY`, rechazo de no autorizados y revocación).
+- Revisión formal de seguridad del broker elevado antes de cualquier activación en producción.
 
-Requisitos obligatorios de Fase D.2.5:
-- Preservar la identidad autenticada del receptor (`receiverId`) y el SPKI certificate pinning.
-- Respetar la desconexión explícita iniciada por el usuario (`disconnect(isUserInitiated)`).
-- Nunca reconectar a dispositivos revocados o no autorizados ni eludir la exclusividad de cliente.
-- Utilizar intervalos de reintento acotados (backoff exponencial) y redescubrimiento autenticado del receptor.
-- Evitar la repetición de comandos de entrada obsoletos o estados de botones retenidos tras reconectar.
+## 3. Futura Fase D.3 — Control elevado automático (NO implementada)
+- Sin selectores de duración, sin cuentas regresivas, sin expiración artificial, sin renovaciones periódicas ni activación/desactivación manual rutinaria.
+- Aprovisionamiento administrativo inicial explícito, instalación protegida (`C:\Program Files\AndroidRemote\`), política persistente protegida por administrador (`%ProgramData%\AndroidRemote\elevated-policy.json`), gestión automática de entrada elevada, arranque y recuperación segura del broker, autenticación mutua IPC, autorización independiente por dispositivo, revocación, desactivación administrativa de emergencia y comportamiento *fail-closed*.
+- Límites preservados: receptor en Medium IL, broker acotado sin servicios de red ni ejecución arbitraria de comandos, sin debilitar UAC ni controlar UAC Secure Desktop, pantalla de bloqueo o inicio de sesión.
 
-## 3. Validaciones de seguridad pendientes (previas a Fase D.3)
-- Pruebas físicas de seguridad con un segundo dispositivo Android (exclusividad de cliente, rechazo de dispositivo no autorizado y revocación).
-- Revisión completa de seguridad de la arquitectura del broker elevado antes de cualquier activación en producción.
+## 4. Futura Fase E — Instalador oficial de Windows (NO implementado)
+- Despliegue autocontenido `.NET 10`, inicio opcional con Windows, acceso directo opcional en escritorio, operación en bandeja, preservación de dispositivos autorizados/ajustes y actualizaciones/desinstalación seguras.
 
-## 4. Futura Fase D.3 — Control elevado automático (NO implementada)
-- Experiencia comparable a un teclado y ratón físicos, sin interrupciones artificiales.
-- **Eliminado:** selectores de duración, cuentas regresivas, expiración artificial, renovaciones periódicas y activación/desactivación manual rutinaria.
-- **Incluido:** aprovisionamiento administrativo inicial, instalación protegida (`C:\Program Files\AndroidRemote\`), política persistente protegida por administrador (`%ProgramData%\AndroidRemote\elevated-policy.json`), gestión automática de entrada elevada, arranque y recuperación segura del broker, autenticación mutua IPC, autorización independiente por dispositivo, aislamiento estricto de procesos/sesiones, revocación, desactivación administrativa de emergencia y comportamiento *fail-closed*.
-- Respetar estrictamente los límites de UAC Secure Desktop, pantalla de bloqueo e inicio de sesión de Windows.
-
-## 5. Hoja de ruta futura — Teclado inteligente adaptativo (NO implementado)
-Integrar un motor de teclado inteligente independiente dentro de AndroidRemote sin reemplazar su interfaz personalizada ni depender de APIs propietarias inaccesibles de Gboard.
-
-Orden de prioridad aprobado:
-1. Precisión táctil y detección de la tecla prevista.
-2. Reconocimiento de toques entre teclas adyacentes.
-3. Objetivos táctiles invisibles adaptativos.
-4. Aprendizaje individual de desviaciones táctiles.
-5. Diccionarios en español e inglés.
-6. Predicción de palabras.
-7. Autocorrección configurable.
-8. Sugerencias sensibles al contexto.
-9. Dictado por voz.
-10. Escritura gestual (*gesture typing*).
-
-Investigación previa obligatoria: evaluar **HeliBoard**, **AOSP LatinIME** y **FlorisBoard** (licencias, compatibilidad Kotlin/Compose, dependencias, funcionamiento offline, privacidad y rendimiento).
-
-## 6. Mejoras futuras adicionales
-- Instalador oficial de Windows (Fase E): opciones *Iniciar con Windows* e *Iniciar minimizado en la bandeja*.
-- Conectividad adicional: USB (receptor Windows / HID) y Bluetooth.
-- Mejoras continuas de accesibilidad para movilidad manual reducida.
+## 5. Futuro Teclado Inteligente Adaptativo (NO implementado)
+- Prioridad aprobada: (1) precisión táctil y detección de tecla prevista, (2) toques entre teclas adyacentes, (3) objetivos táctiles invisibles adaptativos, (4) aprendizaje individual de desviaciones, (5) diccionarios ES/EN, (6) predicción de palabras, (7) autocorrección configurable, (8) sugerencias contextuales, (9) dictado por voz, (10) escritura gestual.
+- Investigación previa obligatoria: **HeliBoard**, **AOSP LatinIME** y **FlorisBoard**. Mantener el teclado personalizado de AndroidRemote sin depender de APIs propietarias de Gboard.

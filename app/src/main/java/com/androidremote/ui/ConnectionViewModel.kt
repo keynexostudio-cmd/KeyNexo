@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
@@ -27,8 +29,13 @@ import com.androidremote.data.transport.PcDiscoveryState
 import com.androidremote.data.transport.PingState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.data.transport.RemoteTransport
+import com.androidremote.domain.connection.AutoReconnectCoordinator
+import com.androidremote.domain.connection.ReconnectDecision
+import com.androidremote.domain.connection.ReconnectFailureKind
+import com.androidremote.domain.connection.ReconnectUiState
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
+import kotlin.random.Random
 import com.androidremote.domain.model.AppAccentTheme
 import com.androidremote.domain.model.AppAppearanceMode
 import com.androidremote.domain.model.AppLanguage
@@ -140,10 +147,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                             }
                         }
                         launch {
+                            var wasConnectedInObserver = false
                             transport.connectionState.collect { state ->
                                 _connectionState.value = state
                                 // Sin conexión no puede haber botones retenidos: el receptor los suelta.
                                 if (state !is ConnectionState.Connected) {
+                                    val droppedFromConnected = wasConnectedInObserver
+                                    wasConnectedInObserver = false
+                                    cancelActiveInertia()
                                     _remoteInputStatus.value = RemoteInputStatus.NORMAL
                                     scrollResidualWheelUnits = 0f
                                     arrowScrollResidualWheelUnits = 0f
@@ -151,9 +162,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                     _mouseHoldState.value = MouseHoldState()
                                     if (state is ConnectionState.Error) {
                                         when {
-                                            state.isServerBusy -> _autoConnectStatus.value = AutoConnectStatus.ServerBusy
-                                            state.isCertificateMismatch -> _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+                                            state.isServerBusy -> {
+                                                _autoConnectStatus.value = AutoConnectStatus.ServerBusy
+                                            }
+                                            state.isCertificateMismatch || state.isIdentityMismatch -> {
+                                                cancelPendingAutoConnect()
+                                                _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+                                            }
                                             state.isAuthRequired -> {
+                                                cancelPendingAutoConnect()
                                                 // Si había un registro pendiente de confirmación (corte tras PAIR_COMMIT) y Windows no guardó, limpiarlo.
                                                 val pendingRid = _savedComputerProfile.value?.receiverId?.trim().orEmpty()
                                                 if (pendingRid.isNotEmpty() && trustStore.getTrustedReceiver(pendingRid)?.isPendingCommit == true) {
@@ -167,9 +184,26 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                                     openPairingDialog(host, port, lastAttemptedName ?: host)
                                                 }
                                             }
+                                            state.isRetrying -> {
+                                                _autoConnectStatus.value = AutoConnectStatus.Reconnecting
+                                            }
+                                            else -> {
+                                                if (droppedFromConnected || (autoConnectJob?.isActive != true && !lastAttemptWasAutoConnect)) {
+                                                    startReconnectSupervisorIfEligible(
+                                                        transport = transport,
+                                                        initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
+                                                    )
+                                                }
+                                            }
                                         }
+                                    } else if (state is ConnectionState.Disconnected && droppedFromConnected) {
+                                        startReconnectSupervisorIfEligible(
+                                            transport = transport,
+                                            initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
+                                        )
                                     }
                                 } else {
+                                    wasConnectedInObserver = true
                                     onHandshakeConnected(state)
                                 }
                             }
@@ -194,6 +228,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             serviceConnection,
             Context.BIND_AUTO_CREATE
         )
+        registerNetworkCallback()
     }
     private val lanDiscovery = LanPcDiscovery(application.applicationContext, viewModelScope)
 
@@ -289,6 +324,11 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val autoConnectGeneration = AtomicLong(0L)
     private var pendingTargetDisplayName: String? = null
     private var suppressNextPersistForActiveSession: Boolean = false
+
+    private val reconnectCoordinator = AutoReconnectCoordinator(
+        jitterProvider = { Random.nextDouble(-1.0, 1.0) }
+    )
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
     val pingState: StateFlow<PingState> = _pingState.asStateFlow()
@@ -803,8 +843,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             _trustedReceivers.value = trustStore.getAllTrustedReceivers()
         }
 
+        reconnectCoordinator.onAuthenticatedConnectionEstablished(SystemClock.elapsedRealtime())
         if (_autoConnectStatus.value is AutoConnectStatus.ConnectingLast ||
-            _autoConnectStatus.value is AutoConnectStatus.SearchingSaved
+            _autoConnectStatus.value is AutoConnectStatus.SearchingSaved ||
+            _autoConnectStatus.value is AutoConnectStatus.Reconnecting ||
+            _autoConnectStatus.value is AutoConnectStatus.WaitingForComputer ||
+            _autoConnectStatus.value is AutoConnectStatus.WaitingForWifi
         ) {
             _autoConnectStatus.value = AutoConnectStatus.ConnectedTo(resolvedName)
         }
@@ -835,14 +879,106 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun onManualDisconnectObserved() {
         AutoConnectSessionGate.manualDisconnectInCurrentSession.set(true)
+        reconnectCoordinator.onUserManualDisconnect()
         cancelPendingAutoConnect()
-        _autoConnectStatus.value = AutoConnectStatus.Idle
+        _autoConnectStatus.value = AutoConnectStatus.ManuallyDisconnected
     }
 
     private fun cancelPendingAutoConnect() {
         autoConnectGeneration.incrementAndGet()
         autoConnectJob?.cancel()
         autoConnectJob = null
+    }
+
+    private fun registerNetworkCallback() {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                viewModelScope.launch {
+                    val hasLocal = isLocalNetworkAvailable()
+                    if (!hasLocal) return@launch
+                    val decision = reconnectCoordinator.onWifiAvailabilityChanged(
+                        available = true,
+                        nowMonotonicMs = SystemClock.elapsedRealtime()
+                    )
+                    if (decision is ReconnectDecision.RetryAfter) {
+                        val transport = transportRef.value ?: return@launch
+                        startReconnectSupervisorIfEligible(
+                            transport = transport,
+                            initialFailure = ReconnectFailureKind.NETWORK_LOST,
+                            startImmediately = true
+                        )
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                viewModelScope.launch {
+                    if (!isLocalNetworkAvailable()) {
+                        val decision = reconnectCoordinator.onWifiAvailabilityChanged(
+                            available = false,
+                            nowMonotonicMs = SystemClock.elapsedRealtime()
+                        )
+                        if (decision is ReconnectDecision.WaitForWifi) {
+                            cancelPendingAutoConnect()
+                            _autoConnectStatus.value = AutoConnectStatus.WaitingForWifi
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+            networkCallback = null
+        }
+    }
+
+    private fun isAutoReconnectIntentActive(): Boolean {
+        val settings = _autoConnectSettings.value
+        return (settings.rememberLastComputer && settings.autoConnectOnLaunch) || _autoReconnect.value
+    }
+
+    private fun startReconnectSupervisorIfEligible(
+        transport: RemoteTransport,
+        initialFailure: ReconnectFailureKind,
+        startImmediately: Boolean = false
+    ) {
+        if (AutoConnectSessionGate.manualDisconnectInCurrentSession.get()) {
+            _autoConnectStatus.value = AutoConnectStatus.ManuallyDisconnected
+            return
+        }
+        val profile = _savedComputerProfile.value ?: return
+        val expectedId = profile.receiverId.takeIf { it.isNotBlank() } ?: return
+        val trusted = trustStore.getTrustedReceiver(expectedId)
+        reconnectCoordinator.configure(
+            autoReconnectEnabled = isAutoReconnectIntentActive(),
+            hasTrustedSavedComputer = trusted != null
+        )
+        if (!isAutoReconnectIntentActive()) return
+        if (trusted == null) {
+            _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+            return
+        }
+        val currentState = transport.connectionState.value
+        if (currentState is ConnectionState.Connected) return
+        if (autoConnectJob?.isActive == true && !startImmediately) return
+
+        val myGeneration = autoConnectGeneration.incrementAndGet()
+        autoConnectJob?.cancel()
+        autoConnectJob = viewModelScope.launch {
+            runSupervisedReconnectLoop(
+                generation = myGeneration,
+                transport = transport,
+                initialFailure = initialFailure,
+                startImmediately = startImmediately
+            )
+        }
     }
 
     private fun isLocalNetworkAvailable(): Boolean {
@@ -883,144 +1019,227 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        if (!isLocalNetworkAvailable()) {
-            _autoConnectStatus.value = AutoConnectStatus.Unavailable
-            return
-        }
-
-        val myGeneration = autoConnectGeneration.incrementAndGet()
-        autoConnectJob?.cancel()
-        autoConnectJob = viewModelScope.launch {
-            runAutoConnectFlow(profile = profile, generation = myGeneration, transport = transport)
-        }
+        startReconnectSupervisorIfEligible(
+            transport = transport,
+            initialFailure = ReconnectFailureKind.RECEIVER_UNAVAILABLE,
+            startImmediately = true
+        )
     }
 
-    private suspend fun runAutoConnectFlow(
-        profile: SavedComputerProfile,
+    private suspend fun runSupervisedReconnectLoop(
         generation: Long,
-        transport: RemoteTransport
+        transport: RemoteTransport,
+        initialFailure: ReconnectFailureKind,
+        startImmediately: Boolean
     ) {
         fun isStale(): Boolean =
             autoConnectGeneration.get() != generation ||
                 AutoConnectSessionGate.manualDisconnectInCurrentSession.get() ||
-                !_autoConnectSettings.value.rememberLastComputer ||
-                !_autoConnectSettings.value.autoConnectOnLaunch
+                !isAutoReconnectIntentActive()
 
         if (isStale()) return
 
-        // Verificar que existe confianza criptográfica fijada (SPKI SHA-256) para el equipo guardado.
-        val expectedId = profile.receiverId.takeIf { it.isNotBlank() }
-        val trusted = expectedId?.let { trustStore.getTrustedReceiver(it) }
-        if (trusted == null) {
-            // Tras actualizar desde Fase B o si se eliminó la confianza: se requiere vinculación inicial de 3 dígitos.
-            _autoConnectStatus.value = AutoConnectStatus.PairingRequired
-            return
-        }
+        var firstPass = startImmediately
+        var lastFailureKind = initialFailure
 
-        // Paso 1: intento directo inmediato a la última IP conocida con pinning TLS estricto
-        _autoConnectStatus.value = AutoConnectStatus.ConnectingLast
-        pendingTargetDisplayName = profile.displayName
-        suppressNextPersistForActiveSession = false
+        while (!isStale()) {
+            val profile = _savedComputerProfile.value ?: return
+            val expectedId = profile.receiverId.takeIf { it.isNotBlank() }
+            val trusted = expectedId?.let { trustStore.getTrustedReceiver(it) }
+            reconnectCoordinator.configure(
+                autoReconnectEnabled = isAutoReconnectIntentActive(),
+                hasTrustedSavedComputer = trusted != null
+            )
 
-        val directStarted = startConnectionInternal(
-            host = profile.ipAddress,
-            port = profile.tcpPort,
-            pcName = profile.displayName,
-            expectedReceiverId = expectedId,
-            pinnedServerSpkiSha256 = trusted.pinnedServerSpkiSha256,
-            maxInitialAttempts = 1,
-            connectTimeoutMs = AUTO_CONNECT_SOCKET_TIMEOUT_MS,
-            isAutoConnect = true
-        )
-
-        if (!directStarted || isStale()) {
-            if (!isStale()) _autoConnectStatus.value = AutoConnectStatus.Unavailable
-            return
-        }
-
-        val directOutcome = awaitSingleConnectOutcome(transport, AUTO_CONNECT_DIRECT_WAIT_MS)
-        if (isStale()) return
-
-        if (directOutcome is ConnectionState.Connected) {
-            val connectedName = directOutcome.pcName.ifBlank { profile.displayName }
-            _autoConnectStatus.value = AutoConnectStatus.ConnectedTo(connectedName)
-            return
-        }
-
-        if (directOutcome is ConnectionState.Error && directOutcome.isServerBusy) {
-            _autoConnectStatus.value = AutoConnectStatus.ServerBusy
-            return
-        }
-
-        if (directOutcome is ConnectionState.Error && directOutcome.isAuthRequired) {
-            // Dispositivo revocado en Windows: no redescubrir ni reintentar en bucle.
-            _autoConnectStatus.value = AutoConnectStatus.PairingRequired
-            return
-        }
-
-        val hadCertMismatchAtSavedIp = directOutcome is ConnectionState.Error && directOutcome.isCertificateMismatch
-
-        // Paso 2: si falló, no coincidió el receiverId o la IP ahora pertenece a otro receptor,
-        // redescubrir por UDP buscando el receiverId original (sin exponer credenciales al equipo erróneo).
-        _autoConnectStatus.value = AutoConnectStatus.SearchingSaved
-        val rediscovered = lanDiscovery.findReceiverById(targetReceiverId = expectedId)
-        if (isStale()) return
-
-        if (rediscovered == null) {
-            _autoConnectStatus.value = if (hadCertMismatchAtSavedIp) {
-                AutoConnectStatus.IdentityMismatch
-            } else {
-                AutoConnectStatus.Unavailable
-            }
-            return
-        }
-
-        if (hadCertMismatchAtSavedIp && rediscovered.ipAddress == profile.ipAddress) {
-            // Misma IP y mismo UUID pero certificado distinto: cambio inesperado de identidad criptográfica.
-            _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
-            return
-        }
-
-        // Paso 3: conectar a la nueva IP descubierta exigiendo exactamente el mismo pinnedServerSpkiSha256
-        _autoConnectStatus.value = AutoConnectStatus.ConnectingLast
-        pendingTargetDisplayName = rediscovered.pcName.ifBlank { profile.displayName }
-        val rediscoveredStarted = startConnectionInternal(
-            host = rediscovered.ipAddress,
-            port = rediscovered.tcpPort,
-            pcName = rediscovered.pcName.ifBlank { profile.displayName },
-            expectedReceiverId = expectedId,
-            pinnedServerSpkiSha256 = trusted.pinnedServerSpkiSha256,
-            maxInitialAttempts = 1,
-            connectTimeoutMs = AUTO_CONNECT_SOCKET_TIMEOUT_MS,
-            isAutoConnect = true
-        )
-
-        if (!rediscoveredStarted || isStale()) {
-            if (!isStale()) _autoConnectStatus.value = AutoConnectStatus.Unavailable
-            return
-        }
-
-        val finalOutcome = awaitSingleConnectOutcome(transport, AUTO_CONNECT_DIRECT_WAIT_MS)
-        if (isStale()) return
-
-        when {
-            finalOutcome is ConnectionState.Connected -> {
-                val connectedName = finalOutcome.pcName.ifBlank { rediscovered.pcName.ifBlank { profile.displayName } }
-                _autoConnectStatus.value = AutoConnectStatus.ConnectedTo(connectedName)
-            }
-            finalOutcome is ConnectionState.Error && finalOutcome.isServerBusy -> {
-                _autoConnectStatus.value = AutoConnectStatus.ServerBusy
-            }
-            finalOutcome is ConnectionState.Error && finalOutcome.isCertificateMismatch -> {
-                _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
-            }
-            finalOutcome is ConnectionState.Error && finalOutcome.isAuthRequired -> {
+            if (trusted == null || expectedId == null) {
                 _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+                return
             }
-            else -> {
-                _autoConnectStatus.value = AutoConnectStatus.Unavailable
+
+            if (!isLocalNetworkAvailable()) {
+                reconnectCoordinator.onWifiAvailabilityChanged(false, SystemClock.elapsedRealtime())
+                _autoConnectStatus.value = AutoConnectStatus.WaitingForWifi
+                return
+            } else {
+                reconnectCoordinator.onWifiAvailabilityChanged(true, SystemClock.elapsedRealtime())
+            }
+
+            var shouldRediscover = false
+            if (!firstPass) {
+                val (decision, _) = reconnectCoordinator.onConnectionLostOrFailed(
+                    failureKind = lastFailureKind,
+                    nowMonotonicMs = SystemClock.elapsedRealtime()
+                )
+                when (decision) {
+                    is ReconnectDecision.StopManuallyDisconnected -> {
+                        _autoConnectStatus.value = AutoConnectStatus.ManuallyDisconnected
+                        return
+                    }
+                    is ReconnectDecision.StopDisabled -> {
+                        _autoConnectStatus.value = AutoConnectStatus.Idle
+                        return
+                    }
+                    is ReconnectDecision.StopFailClosed -> {
+                        _autoConnectStatus.value = mapUiStateToAutoConnectStatus(decision.uiState)
+                        return
+                    }
+                    is ReconnectDecision.WaitForWifi -> {
+                        _autoConnectStatus.value = AutoConnectStatus.WaitingForWifi
+                        return
+                    }
+                    is ReconnectDecision.RetryAfter -> {
+                        shouldRediscover = decision.useUdpRediscovery
+                        _autoConnectStatus.value = mapUiStateToAutoConnectStatus(decision.uiState)
+                        if (decision.delayMs > 0L) {
+                            delay(decision.delayMs)
+                        }
+                        if (isStale()) return
+                    }
+                }
+            } else {
+                firstPass = false
+                _autoConnectStatus.value = AutoConnectStatus.ConnectingLast
+            }
+
+            if (transport.connectionState.value is ConnectionState.Connected) {
+                return
+            }
+
+            // Paso 1: intento directo a la última IP conocida con pinning TLS estricto
+            pendingTargetDisplayName = profile.displayName
+            suppressNextPersistForActiveSession = false
+
+            val directStarted = startConnectionInternal(
+                host = profile.ipAddress,
+                port = profile.tcpPort,
+                pcName = profile.displayName,
+                expectedReceiverId = expectedId,
+                pinnedServerSpkiSha256 = trusted.pinnedServerSpkiSha256,
+                maxInitialAttempts = 1,
+                connectTimeoutMs = AUTO_CONNECT_SOCKET_TIMEOUT_MS,
+                isAutoConnect = true,
+                managedBySupervisor = true
+            )
+
+            if (isStale()) return
+
+            val directOutcome = if (directStarted) {
+                awaitSingleConnectOutcome(transport, AUTO_CONNECT_DIRECT_WAIT_MS)
+            } else {
+                null
+            }
+            if (isStale()) return
+
+            if (directOutcome is ConnectionState.Connected) {
+                val connectedName = directOutcome.pcName.ifBlank { profile.displayName }
+                _autoConnectStatus.value = AutoConnectStatus.ConnectedTo(connectedName)
+                return
+            }
+
+            if (directOutcome is ConnectionState.Error && directOutcome.isAuthRequired) {
+                _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+                return
+            }
+
+            if (directOutcome is ConnectionState.Error && directOutcome.isServerBusy) {
+                lastFailureKind = ReconnectFailureKind.SERVER_BUSY
+                _autoConnectStatus.value = AutoConnectStatus.ServerBusy
+                continue
+            }
+
+            val hadCertMismatchAtSavedIp = directOutcome is ConnectionState.Error && directOutcome.isCertificateMismatch
+            val hadIdentityMismatchAtSavedIp = directOutcome is ConnectionState.Error && directOutcome.isIdentityMismatch
+
+            // Paso 2: redescubrimiento UDP si falló la IP guardada, cambió la IP o hubo mismatch en la IP antigua
+            if (shouldRediscover || hadCertMismatchAtSavedIp || hadIdentityMismatchAtSavedIp || directOutcome == null || directOutcome is ConnectionState.Error) {
+                if (!isLocalNetworkAvailable()) {
+                    _autoConnectStatus.value = AutoConnectStatus.WaitingForWifi
+                    return
+                }
+                _autoConnectStatus.value = AutoConnectStatus.SearchingSaved
+                val rediscovered = lanDiscovery.findReceiverById(targetReceiverId = expectedId)
+                if (isStale()) return
+
+                if (rediscovered == null) {
+                    if (hadCertMismatchAtSavedIp) {
+                        _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+                        return
+                    }
+                    lastFailureKind = ReconnectFailureKind.RECEIVER_UNAVAILABLE
+                    continue
+                }
+
+                if (hadCertMismatchAtSavedIp && rediscovered.ipAddress == profile.ipAddress) {
+                    _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+                    return
+                }
+
+                // Paso 3: intentar conexión al endpoint descubierto exigiendo exactamente el mismo SPKI y ECDSA.
+                // La IP guardada NO se actualiza hasta que onHandshakeConnected() confirma la autenticación.
+                _autoConnectStatus.value = AutoConnectStatus.Reconnecting
+                pendingTargetDisplayName = rediscovered.pcName.ifBlank { profile.displayName }
+                val rediscoveredStarted = startConnectionInternal(
+                    host = rediscovered.ipAddress,
+                    port = rediscovered.tcpPort,
+                    pcName = rediscovered.pcName.ifBlank { profile.displayName },
+                    expectedReceiverId = expectedId,
+                    pinnedServerSpkiSha256 = trusted.pinnedServerSpkiSha256,
+                    maxInitialAttempts = 1,
+                    connectTimeoutMs = AUTO_CONNECT_SOCKET_TIMEOUT_MS,
+                    isAutoConnect = true,
+                    managedBySupervisor = true
+                )
+                if (isStale()) return
+
+                val finalOutcome = if (rediscoveredStarted) {
+                    awaitSingleConnectOutcome(transport, AUTO_CONNECT_DIRECT_WAIT_MS)
+                } else {
+                    null
+                }
+                if (isStale()) return
+
+                when {
+                    finalOutcome is ConnectionState.Connected -> {
+                        val connectedName = finalOutcome.pcName.ifBlank { rediscovered.pcName.ifBlank { profile.displayName } }
+                        _autoConnectStatus.value = AutoConnectStatus.ConnectedTo(connectedName)
+                        return
+                    }
+                    finalOutcome is ConnectionState.Error && finalOutcome.isCertificateMismatch -> {
+                        _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+                        return
+                    }
+                    finalOutcome is ConnectionState.Error && finalOutcome.isIdentityMismatch -> {
+                        _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
+                        return
+                    }
+                    finalOutcome is ConnectionState.Error && finalOutcome.isAuthRequired -> {
+                        _autoConnectStatus.value = AutoConnectStatus.PairingRequired
+                        return
+                    }
+                    finalOutcome is ConnectionState.Error && finalOutcome.isServerBusy -> {
+                        lastFailureKind = ReconnectFailureKind.SERVER_BUSY
+                        _autoConnectStatus.value = AutoConnectStatus.ServerBusy
+                    }
+                    else -> {
+                        lastFailureKind = ReconnectFailureKind.RECEIVER_UNAVAILABLE
+                    }
+                }
+            } else {
+                lastFailureKind = ReconnectFailureKind.RECEIVER_UNAVAILABLE
             }
         }
+    }
+
+    private fun mapUiStateToAutoConnectStatus(state: ReconnectUiState): AutoConnectStatus = when (state) {
+        ReconnectUiState.IDLE -> AutoConnectStatus.Idle
+        ReconnectUiState.CONNECTED -> AutoConnectStatus.Idle
+        ReconnectUiState.RECONNECTING -> AutoConnectStatus.Reconnecting
+        ReconnectUiState.WAITING_FOR_COMPUTER -> AutoConnectStatus.WaitingForComputer
+        ReconnectUiState.WAITING_FOR_WIFI -> AutoConnectStatus.WaitingForWifi
+        ReconnectUiState.MANUALLY_DISCONNECTED -> AutoConnectStatus.ManuallyDisconnected
+        ReconnectUiState.VERIFY_COMPUTER_IDENTITY -> AutoConnectStatus.IdentityMismatch
+        ReconnectUiState.PAIRING_REQUIRED -> AutoConnectStatus.PairingRequired
+        ReconnectUiState.SERVER_BUSY -> AutoConnectStatus.ServerBusy
     }
 
     private suspend fun awaitSingleConnectOutcome(
@@ -1047,6 +1266,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun selectAndConnectPc(pc: DiscoveredPc) {
         cancelPendingAutoConnect()
         AutoConnectSessionGate.manualDisconnectInCurrentSession.set(false)
+        reconnectCoordinator.onUserExplicitConnect()
         suppressNextPersistForActiveSession = false
         _autoConnectStatus.value = AutoConnectStatus.Idle
         pendingTargetDisplayName = pc.pcName
@@ -1074,6 +1294,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun connectWifi() {
         cancelPendingAutoConnect()
         AutoConnectSessionGate.manualDisconnectInCurrentSession.set(false)
+        reconnectCoordinator.onUserExplicitConnect()
         suppressNextPersistForActiveSession = false
         _autoConnectStatus.value = AutoConnectStatus.Idle
         pendingTargetDisplayName = null
@@ -1119,7 +1340,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         pinnedServerSpkiSha256: String?,
         maxInitialAttempts: Int,
         connectTimeoutMs: Int,
-        isAutoConnect: Boolean
+        isAutoConnect: Boolean,
+        managedBySupervisor: Boolean = false
     ): Boolean {
         val locCtx = AppLocaleHelper.localizedContext(appContext, _appLanguage.value)
         val cleanHost = host.trim()
@@ -1136,6 +1358,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         lastAttemptedName = pcName
         lastAttemptWasAutoConnect = isAutoConnect
 
+        val transportAutoReconnect = if (managedBySupervisor) false else _autoReconnect.value
+
         return try {
             ContextCompat.startForegroundService(
                 appContext,
@@ -1143,7 +1367,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                     context = appContext,
                     host = cleanHost,
                     port = port,
-                    autoReconnect = _autoReconnect.value,
+                    autoReconnect = transportAutoReconnect,
                     pcName = pcName,
                     expectedReceiverId = expectedReceiverId,
                     maxInitialAttempts = maxInitialAttempts,
@@ -1153,6 +1377,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             )
             true
         } catch (e: Exception) {
+            val boundTransport = transportRef.value
+            if (managedBySupervisor && boundTransport != null) {
+                boundTransport.connect(
+                    host = cleanHost,
+                    port = port,
+                    autoReconnect = false,
+                    expectedReceiverId = expectedReceiverId,
+                    maxInitialAttempts = maxInitialAttempts,
+                    connectTimeoutMs = connectTimeoutMs,
+                    pinnedServerSpkiSha256 = pinnedServerSpkiSha256
+                )
+                return true
+            }
             val detail = e.message ?: locCtx.getString(R.string.err_unknown)
             _connectionState.value = ConnectionState.Error(
                 locCtx.getString(R.string.err_start_service, detail)
@@ -1163,13 +1400,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun disconnectWifi() {
         AutoConnectSessionGate.manualDisconnectInCurrentSession.set(true)
+        reconnectCoordinator.onUserManualDisconnect()
         cancelPendingAutoConnect()
-        _autoConnectStatus.value = AutoConnectStatus.Idle
+        _autoConnectStatus.value = AutoConnectStatus.ManuallyDisconnected
         cancelActiveInertia()
         // Suelta cualquier botón retenido antes de cerrar (el receptor también lo hace por seguridad).
         releaseHeldMouseButtons()
         // El servicio observa el estado Disconnected y se detiene solo (quita la notificación).
-        transportRef.value?.disconnect()
+        transportRef.value?.disconnect(isUserInitiated = true)
     }
 
     // --- Botones inferiores del mouse (toque rápido = clic o soltar; mantener = modo persistente) ---
@@ -1988,6 +2226,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         cancelActiveInertia()
+        cancelPendingAutoConnect()
+        networkCallback?.let { cb ->
+            try {
+                val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            } catch (_: Exception) {
+            }
+            networkCallback = null
+        }
         // NO se desconecta: la conexión pertenece al servicio en primer plano.
         if (isServiceBound) {
             try {

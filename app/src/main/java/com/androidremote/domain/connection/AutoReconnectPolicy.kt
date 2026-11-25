@@ -101,9 +101,8 @@ data class SessionCleanupDirective(
  */
 object AutoReconnectPolicy {
     val BACKOFF_STEPS_MS: LongArray = longArrayOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L)
-    val BUSY_BACKOFF_STEPS_MS: LongArray = longArrayOf(10_000L, 20_000L, 30_000L)
+    val BUSY_BACKOFF_STEPS_MS: LongArray = longArrayOf(5_000L, 10_000L, 20_000L, 30_000L)
     const val MAX_NORMAL_RETRY_INTERVAL_MS: Long = 30_000L
-    const val MAX_BUSY_RETRIES: Int = 3
     const val JITTER_RATIO: Double = 0.10
 
     fun isSecurityFailure(kind: ReconnectFailureKind): Boolean = when (kind) {
@@ -143,11 +142,10 @@ object AutoReconnectPolicy {
         val clampedJitter = jitterUnit.coerceIn(-1.0, 1.0)
 
         if (failureKind == ReconnectFailureKind.SERVER_BUSY) {
-            if (attemptNumber > MAX_BUSY_RETRIES) return null
             val idx = (attemptNumber - 1).coerceIn(0, BUSY_BACKOFF_STEPS_MS.lastIndex)
             val base = BUSY_BACKOFF_STEPS_MS[idx]
             val delta = (base * JITTER_RATIO * clampedJitter).roundToLong()
-            return (base + delta).coerceIn(1_000L, MAX_NORMAL_RETRY_INTERVAL_MS)
+            return (base + delta).coerceIn(1_000L, (MAX_NORMAL_RETRY_INTERVAL_MS * (1.0 + JITTER_RATIO)).roundToLong())
         }
 
         val idx = (attemptNumber - 1).coerceIn(0, BACKOFF_STEPS_MS.lastIndex)

@@ -164,6 +164,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                         when {
                                             state.isServerBusy -> {
                                                 _autoConnectStatus.value = AutoConnectStatus.ServerBusy
+                                                if (autoConnectJob?.isActive != true) {
+                                                    startReconnectSupervisorIfEligible(
+                                                        transport = transport,
+                                                        initialFailure = ReconnectFailureKind.SERVER_BUSY
+                                                    )
+                                                }
                                             }
                                             state.isCertificateMismatch || state.isIdentityMismatch -> {
                                                 cancelPendingAutoConnect()

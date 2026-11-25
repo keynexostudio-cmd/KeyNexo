@@ -29,8 +29,9 @@ public sealed class TcpRemoteServer
     private static readonly TimeSpan TlsHandshakeTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AuthMessageTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PairingMessageTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan InactivityTimeout = TimeSpan.FromSeconds(35);
+    public static readonly TimeSpan DefaultInactivityTimeout = TimeSpan.FromSeconds(18);
     private static readonly TimeSpan BusyLogThrottleInterval = TimeSpan.FromSeconds(3);
+    private readonly TimeSpan _inactivityTimeout;
 
     private sealed class ActiveSession
     {
@@ -137,7 +138,8 @@ public sealed class TcpRemoteServer
         string? receiverId = null,
         bool enableInputInjection = true,
         IInputInjector? inputInjector = null,
-        InputRecoveryCoordinator? inputCoordinator = null)
+        InputRecoveryCoordinator? inputCoordinator = null,
+        TimeSpan? inactivityTimeout = null)
     {
         _port = port;
         _certificateStore = certificateStore;
@@ -146,6 +148,9 @@ public sealed class TcpRemoteServer
         _logSink = logSink;
         _receiverId = string.IsNullOrWhiteSpace(receiverId) ? "unknown" : receiverId.Replace('|', '-').Trim();
         _enableInputInjection = enableInputInjection;
+        _inactivityTimeout = inactivityTimeout is { TotalMilliseconds: >= 100 }
+            ? inactivityTimeout.Value
+            : DefaultInactivityTimeout;
         _inputAdapter = new BrokerFallbackInputAdapter(inputInjector ?? Win32InputInjector.Instance, logSink);
         if (inputCoordinator is not null)
         {
@@ -617,8 +622,12 @@ public sealed class TcpRemoteServer
 
             // Verificar autorización + reservar propiedad exclusiva atómicamente bajo _authOwnershipLock
             // (evita condición de carrera entre revocación y adquisición de propiedad).
+            // Si la sesión activa pertenece al MISMO clientDeviceId recién autenticado con ECDSA + nonce fresco,
+            // se reemplaza atómicamente la sesión obsoleta (p. ej. socket semiabierto tras pérdida abrupta de Wi-Fi).
+            // Un dispositivo autorizado DIFERENTE jamás desplaza al cliente activo (recibe SERVER_BUSY).
             bool busy = false;
             bool revokedDuringAuth = false;
+            ActiveSession? replacedSession = null;
             long sessionId = Interlocked.Increment(ref _nextSessionId);
             var candidate = new ActiveSession(sessionId, client, clientDeviceId, deviceRecord.DeviceName, remoteEndPoint, remoteIp);
 
@@ -628,13 +637,25 @@ public sealed class TcpRemoteServer
                 {
                     revokedDuringAuth = true;
                 }
-                else if (Interlocked.CompareExchange(ref _activeSession, candidate, null) is not null)
-                {
-                    busy = true;
-                }
                 else
                 {
-                    ownedSession = candidate;
+                    ActiveSession? existing = Volatile.Read(ref _activeSession);
+                    if (existing is null)
+                    {
+                        Volatile.Write(ref _activeSession, candidate);
+                        ownedSession = candidate;
+                    }
+                    else if (string.Equals(existing.ClientDeviceId, clientDeviceId, StringComparison.Ordinal))
+                    {
+                        existing.TryMarkClosing();
+                        replacedSession = existing;
+                        Volatile.Write(ref _activeSession, candidate);
+                        ownedSession = candidate;
+                    }
+                    else
+                    {
+                        busy = true;
+                    }
                 }
             }
 
@@ -649,6 +670,17 @@ public sealed class TcpRemoteServer
                 LogThrottled($"[OCUPADO] Dispositivo autorizado '{deviceRecord.DeviceName}' rechazado: ya existe un cliente activo.");
                 await WriteLineBoundedAsync(sslStream, ServerBusyResponse, AuthMessageTimeout, serverToken);
                 return;
+            }
+
+            if (replacedSession is not null)
+            {
+                RevokeElevatedBroker("sesión previa reemplazada por reconexión autenticada");
+                if (_enableInputInjection)
+                {
+                    _inputAdapter.EndSession(replacedSession.SessionId);
+                }
+                try { replacedSession.Client.Close(); } catch { }
+                Log($"[RECONEXIÓN] Sesión previa obsoleta #{replacedSession.SessionId} del mismo dispositivo autenticado '{deviceRecord.DeviceName}' reemplazada atómicamente por #{candidate.SessionId}.");
             }
 
             // ¡Autenticado y propietario exclusivo! Liberar ranura de handshake no autenticado.
@@ -689,14 +721,14 @@ public sealed class TcpRemoteServer
                 string? line;
                 using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(serverToken))
                 {
-                    readCts.CancelAfter(InactivityTimeout);
+                    readCts.CancelAfter(_inactivityTimeout);
                     try
                     {
                         line = await reader.ReadLineAsync(MaxInputCommandLineBytes, readCts.Token);
                     }
                     catch (OperationCanceledException) when (!serverToken.IsCancellationRequested && !ownedSession.IsClosing)
                     {
-                        Log($"[DESCONECTADO] Sin actividad de {remoteEndPoint} durante {InactivityTimeout.TotalSeconds:0} s: se cierra la sesión.");
+                        Log($"[DESCONECTADO] Sin actividad de {remoteEndPoint} durante {_inactivityTimeout.TotalSeconds:0.#} s: se cierra la sesión.");
                         break;
                     }
                 }

@@ -1,6 +1,6 @@
 # Manifiesto de Publicaciones — AndroidRemote
 
-*Actualizado: Fase D.2.5 candidata en pruebas (2026-11-25)*
+*Actualizado: Fase D.2.5.1 candidatas Android + Windows en pruebas (2026-11-25)*
 
 ## Actual (Versión Estable Consolidada — Intacta)
 - **Android — Fase D.2.6.4 (20/20 físicas, 7/7 unitarias):** `D:\Downloads\AndroidRemote\Actual\Android\AndroidRemote.apk`
@@ -11,15 +11,17 @@
   - `AndroidRemote.Receiver.exe`: `31EFD013ECAA32E10C823E27F33BC1F2237D26B6005264A92FBE1173637FAE2E`
   - Lanzador permanente: `D:\Downloads\AndroidRemote\Iniciar-AndroidRemote.bat`
 
-## Pruebas (Candidata Fase D.2.5 — Pendiente de Validación Física)
-- **Android — Fase D.2.5 (Reconexión automática segura, 26/26 pruebas unitarias JVM):** `D:\Downloads\AndroidRemote\Pruebas\Android\AndroidRemote.apk`
+## Pruebas (Candidatas Fase D.2.5.1 — Pendientes de Validación Física)
+- **Android — Fase D.2.5.1 (29/29 pruebas unitarias JVM):** `D:\Downloads\AndroidRemote\Pruebas\Android\AndroidRemote.apk`
   - Tamaño: `15,566,075` bytes
-  - SHA-256: `928FE7F285F066DE1581F3DE098B6A992703B01989031DCBBE2F1FBA615D860A`
-  - Origen Gradle verificado: `app\build\outputs\apk\debug\app-debug.apk` (SHA-256 idéntico)
-  - Certificado APK Signature Scheme v2: `A3:2C:38:7E:9F:DD:76:0E:50:E6:0D:D7:0B:73:7D:4F:8C:F9:72:4D:18:99:24:39:AA:B8:BB:92:6B:19:4B:8D` (coincide exactamente con `Actual\Android\`)
-- **Windows:** Sin cambios respecto a Fase D.2.6.2 (`Actual\Windows\`).
+  - SHA-256: `D915EE155893EEEAE1CB407393E79A09062240D635A1715A7D36A0C7436924BA` (coincide con `app-debug.apk`)
+  - Certificado APK Signature Scheme v2: `A3:2C:38:7E:9F:DD:76:0E:50:E6:0D:D7:0B:73:7D:4F:8C:F9:72:4D:18:99:24:39:AA:B8:BB:92:6B:19:4B:8D` (idéntico a `Actual\Android\`)
+- **Windows — Fase D.2.5.1 (109/109 pruebas automatizadas, entorno completo 9/9):** `D:\Downloads\AndroidRemote\Pruebas\Windows\AndroidRemote.Receiver.exe`
+  - `AndroidRemote.Receiver.dll`: `155FDAF07F9CC9185865DDD83B34810DA410A6E431EA5254A891747BA54A1A8F`
+  - `AndroidRemote.Receiver.exe`: `86C597188AD7EEB5D4E6B3DCDE50307CB3D5E2A8F3DA3CC8BAA650F79108D45C`
+  - `AndroidRemote.InputCore.dll`: `D8CA19796149C77DA8E9612DF88A3788DCEF5E3137723DCF76F76D47B410DFC4`
+  - `BouncyCastle.Cryptography.dll`: `EF92FC661E8D7BA8EC4D39A7CDFCDBA41F14CB327F0D24FE79D0B5BB428899B5`
 
 ## Respaldo (Reversión y Archivo Histórico Verificado)
-- **Estable anterior:** `Respaldo\Android\AndroidRemote.apk` (D.2.3, `515AC8DE960AE0E4E56AD2DACD0AF59B4CE59781ACEF3D705CA821D6164285ED`), `Respaldo\Windows-D.2.4\` (9/9 archivos), `Respaldo\SHA256-MANIFEST-D.2.7.txt`.
-- **Archivo histórico de código fuente:** `Respaldo\Historial-Codigo-Fuente\backups-completo-D.2.7.zip` (719/719 archivos verificados, `63,248,031` B, SHA-256 `4FFBBB2FFC1972F30C26AE09F45EB2DB87DCEA90200FDD87B10AEE75495FA271`) + `INDEX.md` + `ORIGINAL-SHA256-MANIFEST.txt` + `ARCHIVE-SHA256-MANIFEST.txt`.
-- **Archivo histórico de diagnóstico:** `Respaldo\Diagnostico-Historico\diag-c5-2-c8.zip` (9/9 archivos verificados, `44,548` B, SHA-256 `1D6D36244EBEC371ACE86A5671DACE38F6D6B9451813C7554520E51E8649065E`) + `ORIGINAL-SHA256-MANIFEST.txt` + `ARCHIVE-SHA256-MANIFEST.txt`.
+- `Respaldo\Android\AndroidRemote.apk` (D.2.3), `Respaldo\Windows-D.2.4\` (9/9), `Respaldo\SHA256-MANIFEST-D.2.7.txt`.
+- `Respaldo\Historial-Codigo-Fuente\backups-completo-D.2.7.zip` (719/719) y `Respaldo\Diagnostico-Historico\diag-c5-2-c8.zip` (9/9).

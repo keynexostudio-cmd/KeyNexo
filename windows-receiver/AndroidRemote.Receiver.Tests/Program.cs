@@ -60,6 +60,14 @@ internal static class Program
         await RunTestAsync("R20: High-frequency movement performance regression (10,000 MOVE ops)", TestR20_HighFrequencyMovePerformance);
         await RunTestAsync("R21: No interference with unrelated physical input (untracked Release sends 0 SendInput)", TestR21_NoUnrelatedPhysicalRelease);
 
+        // Phase D.2.5.1 Stale-session & half-open TCP recovery tests
+        await RunTestAsync("R22: Abrupt Wi-Fi loss / half-open TCP timeout cleans up stale session and held buttons", TestR22_HalfOpenTimeoutCleansStaleSessionAsync);
+        await RunTestAsync("R23: Same authenticated phone replaces its own stale half-open session atomically after Wi-Fi recovery", TestR23_SameDeviceAuthenticatedStaleReplacementAsync);
+        await RunTestAsync("R24: Genuinely different authorized device still receives SERVER_BUSY and cannot displace active client", TestR24_DifferentAuthorizedDeviceStillBusyAsync);
+        await RunTestAsync("R25: Unauthorized device attempting session replacement is rejected with AUTH_FAIL|UNAUTHORIZED", TestR25_UnauthorizedDeviceCannotReplaceSessionAsync);
+        await RunTestAsync("R26: Delayed cleanup from obsolete replaced session does not affect newer authenticated session", TestR26_DelayedObsoleteCleanupDoesNotAffectNewSessionAsync);
+        await RunTestAsync("R27: Wi-Fi loss during persistent drag releases LEFT cleanly with zero stale input replay", TestR27_WifiLossDuringPersistentDragReleasesButtonAsync);
+
         Console.WriteLine();
         Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -200,7 +208,8 @@ internal static class Program
             Func<long>? tickProvider = null,
             long? tickFreq = null,
             string? receiverId = null,
-            bool enableInputInjection = true)
+            bool enableInputInjection = true,
+            TimeSpan? inactivityTimeout = null)
         {
             TempDir = Path.Combine(Path.GetTempPath(), "AndroidRemote_D21_Test_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(TempDir);
@@ -218,7 +227,8 @@ internal static class Program
                 logSink: Logs.Enqueue,
                 receiverId: ReceiverId,
                 enableInputInjection: enableInputInjection,
-                inputInjector: Injector);
+                inputInjector: Injector,
+                inactivityTimeout: inactivityTimeout);
             _serverTask = Task.Run(() => Server.RunAsync(_cts.Token));
 
             var sw = Stopwatch.StartNew();
@@ -1119,5 +1129,163 @@ internal static class Program
         // Release a button that AndroidRemote never submitted DOWN for -> must NOT inject synthetic UP
         AssertTrue(coord.ReleaseMouseButton(1, MouseButton.Right, out _), "Release untracked returns true");
         AssertEqual(0, inj.MouseButtonEvents.Count, "Must NOT emit synthetic UP for untracked physical button");
+    }
+
+    private static async Task TestR22_HalfOpenTimeoutCleansStaleSessionAsync()
+    {
+        await using var h = new IsolatedServerHarness(
+            enableInputInjection: true,
+            inactivityTimeout: TimeSpan.FromMilliseconds(350));
+        using var dev = new TestDeviceIdentity("HalfOpenPhone");
+        var snap = h.PairingManager.StartNewPairingSession();
+        var paired = await RunPairingFlowAsync(h.Port, dev, snap.ActiveCode!, h.PairingManager);
+
+        // Keep client socket open silently without sending heartbeats (simulates abrupt Wi-Fi loss)
+        var auth = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+        AssertTrue(auth.Ok && auth.Conn is not null, "Initial auth must succeed");
+        using (auth.Conn!)
+        {
+            await auth.Conn!.SendLineAsync("BTN|L|D");
+            await auth.Conn!.SendLineAsync("PING|alive");
+            AssertEqual("PONG|alive", await auth.Conn!.ReadLineAsync(), "Expected PONG before Wi-Fi drop");
+            AssertTrue(h.Server.IsMouseButtonHeld(MouseButton.Left), "LEFT must be held before timeout");
+
+            // Wait for bounded inactivity timeout to detect half-open socket
+            var sw = Stopwatch.StartNew();
+            while (h.Server.HasActiveSession && sw.ElapsedMilliseconds < 2500)
+            {
+                await Task.Delay(40);
+            }
+            AssertTrue(!h.Server.HasActiveSession, "Half-open stale session must be released within bounded timeout");
+            AssertTrue(!h.Server.IsMouseButtonHeld(MouseButton.Left), "Held LEFT button must be released after half-open timeout");
+        }
+    }
+
+    private static async Task TestR23_SameDeviceAuthenticatedStaleReplacementAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: true);
+        using var dev = new TestDeviceIdentity("SamePhone");
+        var snap = h.PairingManager.StartNewPairingSession();
+        var paired = await RunPairingFlowAsync(h.Port, dev, snap.ActiveCode!, h.PairingManager);
+
+        // Session 1 stays open (simulating half-open socket after abrupt Wi-Fi loss)
+        var s1 = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+        AssertTrue(s1.Ok && s1.Conn is not null, "Session 1 must authenticate");
+        using (s1.Conn!)
+        {
+            await s1.Conn!.SendLineAsync("BTN|L|D");
+            await s1.Conn!.SendLineAsync("PING|s1");
+            AssertEqual("PONG|s1", await s1.Conn!.ReadLineAsync(), "Expected PONG on session 1");
+            AssertTrue(h.Server.IsMouseButtonHeld(MouseButton.Left), "LEFT held on session 1");
+
+            // Same phone recovers Wi-Fi and reconnects with fresh TLS + ECDSA signature
+            var s2 = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+            AssertTrue(s2.Ok && s2.Conn is not null, $"Same authenticated device must replace stale session, got: {s2.Response}");
+            using (s2.Conn!)
+            {
+                AssertTrue(!h.Server.IsMouseButtonHeld(MouseButton.Left), "Old held LEFT must be released before new session");
+                await s2.Conn!.SendLineAsync("PING|s2");
+                AssertEqual("PONG|s2", await s2.Conn!.ReadLineAsync(), "New session must respond to PING");
+            }
+        }
+    }
+
+    private static async Task TestR24_DifferentAuthorizedDeviceStillBusyAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: true);
+        using var dev1 = new TestDeviceIdentity("PhoneA");
+        using var dev2 = new TestDeviceIdentity("PhoneB");
+
+        var p1 = await RunPairingFlowAsync(h.Port, dev1, h.PairingManager.StartNewPairingSession().ActiveCode!, h.PairingManager);
+        var p2 = await RunPairingFlowAsync(h.Port, dev2, h.PairingManager.StartNewPairingSession().ActiveCode!, h.PairingManager);
+
+        var a1 = await AuthenticateAsync(h.Port, dev1, p1.ServerSpki, keepOpen: true);
+        AssertTrue(a1.Ok && a1.Conn is not null, "PhoneA must authenticate");
+        using (a1.Conn!)
+        {
+            var a2 = await AuthenticateAsync(h.Port, dev2, p2.ServerSpki);
+            AssertTrue(!a2.Ok && a2.Response == "SERVER_BUSY|ACTIVE_CLIENT", $"PhoneB must receive SERVER_BUSY|ACTIVE_CLIENT, got {a2.Response}");
+
+            // Confirm PhoneA's session was NOT displaced
+            await a1.Conn!.SendLineAsync("PING|still-owner");
+            AssertEqual("PONG|still-owner", await a1.Conn!.ReadLineAsync(), "PhoneA must remain active owner");
+        }
+    }
+
+    private static async Task TestR25_UnauthorizedDeviceCannotReplaceSessionAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: true);
+        using var dev1 = new TestDeviceIdentity("TrustedPhone");
+        using var rogue = new TestDeviceIdentity("RoguePhone");
+
+        var p1 = await RunPairingFlowAsync(h.Port, dev1, h.PairingManager.StartNewPairingSession().ActiveCode!, h.PairingManager);
+        var a1 = await AuthenticateAsync(h.Port, dev1, p1.ServerSpki, keepOpen: true);
+        AssertTrue(a1.Ok && a1.Conn is not null, "TrustedPhone must authenticate");
+        using (a1.Conn!)
+        {
+            var rogueAttempt = await AuthenticateAsync(h.Port, rogue, p1.ServerSpki);
+            AssertTrue(!rogueAttempt.Ok && rogueAttempt.Response == "AUTH_FAIL|UNAUTHORIZED",
+                $"Unauthorized device must receive AUTH_FAIL|UNAUTHORIZED, got {rogueAttempt.Response}");
+
+            await a1.Conn!.SendLineAsync("PING|trusted-intact");
+            AssertEqual("PONG|trusted-intact", await a1.Conn!.ReadLineAsync(), "TrustedPhone must remain intact");
+        }
+    }
+
+    private static async Task TestR26_DelayedObsoleteCleanupDoesNotAffectNewSessionAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: true);
+        using var dev = new TestDeviceIdentity("FencedPhone");
+        var paired = await RunPairingFlowAsync(h.Port, dev, h.PairingManager.StartNewPairingSession().ActiveCode!, h.PairingManager);
+
+        var s1 = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+        AssertTrue(s1.Ok && s1.Conn is not null, "Session 1 must authenticate");
+        var s2 = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+        AssertTrue(s2.Ok && s2.Conn is not null, "Session 2 must replace session 1");
+
+        // Close obsolete session 1 AFTER session 2 is already active and holding a button
+        using (s2.Conn!)
+        {
+            await s2.Conn!.SendLineAsync("BTN|R|D");
+            await s2.Conn!.SendLineAsync("PING|before-s1-dispose");
+            AssertEqual("PONG|before-s1-dispose", await s2.Conn!.ReadLineAsync(), "Session 2 alive");
+
+            s1.Conn!.Dispose();
+            await Task.Delay(120);
+
+            AssertTrue(h.Server.HasActiveSession, "Session 2 must still be active after delayed s1 cleanup");
+            AssertTrue(h.Server.IsMouseButtonHeld(MouseButton.Right), "Session 2 RIGHT button must not be cleared by obsolete s1 cleanup");
+            await s2.Conn!.SendLineAsync("PING|after-s1-dispose");
+            AssertEqual("PONG|after-s1-dispose", await s2.Conn!.ReadLineAsync(), "Session 2 must still respond after s1 cleanup");
+        }
+    }
+
+    private static async Task TestR27_WifiLossDuringPersistentDragReleasesButtonAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: true);
+        using var dev = new TestDeviceIdentity("DragPhone");
+        var paired = await RunPairingFlowAsync(h.Port, dev, h.PairingManager.StartNewPairingSession().ActiveCode!, h.PairingManager);
+
+        var s1 = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+        AssertTrue(s1.Ok && s1.Conn is not null, "Session 1 must authenticate");
+        using (s1.Conn!)
+        {
+            await s1.Conn!.SendLineAsync("BTN|L|D");
+            await s1.Conn!.SendLineAsync("MOVE|15|10");
+            await s1.Conn!.SendLineAsync("PING|drag-active");
+            AssertEqual("PONG|drag-active", await s1.Conn!.ReadLineAsync(), "Drag active");
+            int movesBeforeDrop = h.Injector.MoveCount;
+
+            // Abrupt Wi-Fi recovery reconnects same phone
+            var s2 = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+            AssertTrue(s2.Ok && s2.Conn is not null, "Reconnect must succeed");
+            using (s2.Conn!)
+            {
+                AssertTrue(!h.Server.IsMouseButtonHeld(MouseButton.Left), "Persistent drag button must be released on reconnect");
+                AssertEqual(movesBeforeDrop, h.Injector.MoveCount, "Zero stale MOVE replay on reconnect");
+                await s2.Conn!.SendLineAsync("PING|clean");
+                AssertEqual("PONG|clean", await s2.Conn!.ReadLineAsync(), "Clean session verified");
+            }
+        }
     }
 }

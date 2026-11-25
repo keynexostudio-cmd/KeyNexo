@@ -267,21 +267,28 @@ class AutoReconnectPolicyTest {
     }
 
     @Test
-    fun t16_exclusiveClientBusyUsesBoundedRetryAndNeverDisplaces() {
+    fun t16_exclusiveClientBusyRetriesWithBoundedSlowBackoffAndRecoversAfterCleanup() {
         val coord = AutoReconnectCoordinator(jitterProvider = { 0.0 })
         coord.configure(autoReconnectEnabled = true, hasTrustedSavedComputer = true)
 
         val d1 = coord.onConnectionLostOrFailed(ReconnectFailureKind.SERVER_BUSY, 1_000L).first as ReconnectDecision.RetryAfter
-        val d2 = coord.onConnectionLostOrFailed(ReconnectFailureKind.SERVER_BUSY, 11_000L).first as ReconnectDecision.RetryAfter
-        val d3 = coord.onConnectionLostOrFailed(ReconnectFailureKind.SERVER_BUSY, 31_000L).first as ReconnectDecision.RetryAfter
-        val d4 = coord.onConnectionLostOrFailed(ReconnectFailureKind.SERVER_BUSY, 61_000L).first
+        val d2 = coord.onConnectionLostOrFailed(ReconnectFailureKind.SERVER_BUSY, 6_000L).first as ReconnectDecision.RetryAfter
+        val d3 = coord.onConnectionLostOrFailed(ReconnectFailureKind.SERVER_BUSY, 16_000L).first as ReconnectDecision.RetryAfter
+        val d4 = coord.onConnectionLostOrFailed(ReconnectFailureKind.SERVER_BUSY, 36_000L).first as ReconnectDecision.RetryAfter
+        val d5 = coord.onConnectionLostOrFailed(ReconnectFailureKind.SERVER_BUSY, 66_000L).first as ReconnectDecision.RetryAfter
 
-        assertEquals(10_000L, d1.delayMs)
-        assertEquals(20_000L, d2.delayMs)
-        assertEquals(30_000L, d3.delayMs)
+        assertEquals(5_000L, d1.delayMs)
+        assertEquals(10_000L, d2.delayMs)
+        assertEquals(20_000L, d3.delayMs)
+        assertEquals(30_000L, d4.delayMs)
+        assertEquals(30_000L, d5.delayMs)
         assertFalse(d1.useUdpRediscovery)
-        assertTrue(d4 is ReconnectDecision.StopFailClosed)
-        assertEquals(ReconnectUiState.SERVER_BUSY, (d4 as ReconnectDecision.StopFailClosed).uiState)
+        assertEquals(ReconnectUiState.SERVER_BUSY, d5.uiState)
+
+        // Once the stale session clears, authenticated reconnection succeeds and resets backoff
+        coord.onAuthenticatedConnectionEstablished(nowMonotonicMs = 70_000L)
+        assertTrue(coord.isConnected)
+        assertEquals(0, coord.consecutiveBusyAttempts)
     }
 
     @Test
@@ -327,5 +334,28 @@ class AutoReconnectPolicyTest {
         assertTrue(reconnectCleanup.clearHeldMouseButtons)
         assertTrue(reconnectCleanup.clearPendingMoveAndScrollBatches)
         assertFalse(reconnectCleanup.restorePreviousDrag)
+    }
+
+    @Test
+    fun t20_wifiLossDuringPersistentDragClearsHeldStateAndRecoversCleanly() {
+        val coord = AutoReconnectCoordinator(jitterProvider = { 0.0 })
+        coord.configure(autoReconnectEnabled = true, hasTrustedSavedComputer = true)
+        coord.onAuthenticatedConnectionEstablished(1_000L)
+
+        val (lossDecision, lossCleanup) = coord.onConnectionLostOrFailed(ReconnectFailureKind.NETWORK_LOST, 4_000L)
+        assertTrue(lossCleanup.clearHeldMouseButtons)
+        assertTrue(lossCleanup.clearPendingDragRelease)
+        assertFalse(lossCleanup.restorePreviousDrag)
+        assertTrue(lossDecision is ReconnectDecision.RetryAfter)
+
+        val wifiDown = coord.onWifiAvailabilityChanged(false, 4_500L)
+        assertTrue(wifiDown is ReconnectDecision.WaitForWifi)
+        val wifiUp = coord.onWifiAvailabilityChanged(true, 9_000L)
+        assertTrue(wifiUp is ReconnectDecision.RetryAfter)
+        assertEquals(0L, (wifiUp as ReconnectDecision.RetryAfter).delayMs)
+
+        val postReconnectCleanup = coord.onAuthenticatedConnectionEstablished(9_400L)
+        assertFalse(postReconnectCleanup.restorePreviousDrag)
+        assertTrue(postReconnectCleanup.clearHeldMouseButtons)
     }
 }

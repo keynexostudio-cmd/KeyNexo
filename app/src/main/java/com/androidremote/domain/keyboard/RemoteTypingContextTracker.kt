@@ -4,21 +4,28 @@ import com.androidremote.domain.model.KeyboardModifierMask
 import java.util.Locale
 
 /**
- * Safe replacement plan computed from the locally tracked word and the selected suggestion.
- * Uses minimal backspaces (only after the shared exact prefix) so valid already-typed characters
- * are preserved and unknown Windows text is NEVER deleted.
+ * Safe replacement / insertion plan computed from the locally tracked context and selected suggestion.
+ *
+ * Safety invariants:
+ * - For completions/corrections ([WordSuggestion.replacesCurrentWord] == true): uses minimal
+ *   backspaces (only after the shared exact prefix) so already-typed valid characters are preserved
+ *   and unknown Windows text is NEVER deleted.
+ * - For next-word/phrase insertions ([WordSuggestion.replacesCurrentWord] == false): ALWAYS sends
+ *   0 backspaces and avoids duplicate spaces or duplicate opening punctuation (¿ / ¡).
  */
 data class SuggestionApplyPlan(
     val backspacesToSend: Int,
     val textToInsert: String,
-    val appliedWord: String
+    val appliedWord: String,
+    val kind: SuggestionKind = SuggestionKind.COMPLETION
 )
 
 /**
- * Bounded, transport-agnostic local typing-context tracker for a remote keyboard (Phase D.4.0).
+ * Bounded, transport-agnostic local typing-context tracker for a remote keyboard (Phases D.4.0 / D.4.1).
  *
  * Safety invariants:
- * - Tracks ONLY characters entered through AndroidRemote since the last word boundary or reset.
+ * - Tracks ONLY characters and bounded recent words entered through AndroidRemote since the last
+ *   invalidation or sentence boundary.
  * - Immediately invalidates context on mouse clicks/drags, app switches, Ctrl/Alt/Win shortcuts,
  *   arrow/navigation keys, transport switches, disconnects, or deleting past the tracked word.
  * - Never proposes replacing or deleting text when local synchronization is uncertain.
@@ -27,30 +34,77 @@ class RemoteTypingContextTracker(
     private val engine: WordPredictionEngine = OfflineBilingualPredictionEngine()
 ) {
     private val buffer = StringBuilder(MAX_TRACKED_WORD_LENGTH)
+    private val recentWords = ArrayDeque<String>(MAX_RECENT_WORDS + 1)
     private var synchronized: Boolean = true
+    private var hasTrailingSpace: Boolean = false
+    private var lastOpenedPunctuation: Char? = null
 
     val currentWord: String get() = if (synchronized) buffer.toString() else ""
+    val lastCommittedWords: List<String> get() = if (synchronized) recentWords.toList() else emptyList()
     val isContextSynchronized: Boolean get() = synchronized
+
+    fun predictionContextState(config: KeyboardPredictionConfig): PredictionContextState {
+        if (!config.enabled || !synchronized) return PredictionContextState.IDLE
+        if (buffer.isNotEmpty()) {
+            val top = engine.suggestForWord(buffer.toString(), config, maxSuggestions = 1).firstOrNull()
+            return if (top?.kind == SuggestionKind.SPELLING_CORRECTION) {
+                PredictionContextState.SPELLING_CORRECTION
+            } else {
+                PredictionContextState.WORD_COMPLETION
+            }
+        }
+        if (recentWords.isNotEmpty() && config.nextWordEnabled) {
+            return PredictionContextState.NEXT_WORD_PREDICTION
+        }
+        return PredictionContextState.IDLE
+    }
 
     fun onTextCommitted(text: String) {
         if (text.isEmpty()) return
         for (ch in text) {
-            if (isWordChar(ch)) {
-                if (!synchronized) {
-                    buffer.clear()
+            when {
+                isWordChar(ch) -> {
+                    if (!synchronized) {
+                        buffer.clear()
+                        recentWords.clear()
+                        synchronized = true
+                        hasTrailingSpace = false
+                        lastOpenedPunctuation = null
+                    }
+                    if (buffer.length < MAX_TRACKED_WORD_LENGTH) {
+                        buffer.append(ch)
+                        hasTrailingSpace = false
+                    } else {
+                        invalidateContext()
+                        return
+                    }
+                }
+                ch == ' ' -> {
+                    commitBufferToRecent()
+                    hasTrailingSpace = true
+                    lastOpenedPunctuation = null
                     synchronized = true
                 }
-                if (buffer.length < MAX_TRACKED_WORD_LENGTH) {
-                    buffer.append(ch)
-                } else {
-                    // Exceeds safe bounded word length: invalidate to avoid partial replacement
-                    invalidateContext()
-                    return
+                ch == '¿' || ch == '¡' -> {
+                    commitBufferToRecent()
+                    lastOpenedPunctuation = ch
+                    hasTrailingSpace = false
+                    synchronized = true
                 }
-            } else {
-                // Space, newline, tab, or punctuation ends the current word cleanly
-                buffer.clear()
-                synchronized = true
+                isSentenceOrLineBoundary(ch) -> {
+                    buffer.clear()
+                    recentWords.clear()
+                    hasTrailingSpace = false
+                    lastOpenedPunctuation = null
+                    synchronized = true
+                }
+                else -> {
+                    // Comma, colon, quotes, etc.: commit current word without ending sentence
+                    commitBufferToRecent()
+                    hasTrailingSpace = false
+                    lastOpenedPunctuation = null
+                    synchronized = true
+                }
             }
         }
     }
@@ -86,8 +140,22 @@ class RemoteTypingContextTracker(
                     invalidateContext()
                 }
             }
-            "SPACE", "ENTER", "RETURN", "TAB" -> {
+            "SPACE" -> {
+                if (synchronized) {
+                    commitBufferToRecent()
+                } else {
+                    buffer.clear()
+                    recentWords.clear()
+                    synchronized = true
+                }
+                hasTrailingSpace = true
+                lastOpenedPunctuation = null
+            }
+            "ENTER", "RETURN", "TAB" -> {
                 buffer.clear()
+                recentWords.clear()
+                hasTrailingSpace = false
+                lastOpenedPunctuation = null
                 synchronized = true
             }
             else -> {
@@ -103,48 +171,146 @@ class RemoteTypingContextTracker(
      */
     fun invalidateContext() {
         buffer.clear()
+        recentWords.clear()
+        hasTrailingSpace = false
+        lastOpenedPunctuation = null
         synchronized = false
     }
 
     fun currentSuggestions(config: KeyboardPredictionConfig, maxSuggestions: Int = 3): List<WordSuggestion> {
-        if (!config.enabled || !synchronized || buffer.isEmpty()) return emptyList()
-        return engine.suggest(buffer.toString(), config.language, maxSuggestions)
+        if (!config.enabled || !synchronized) return emptyList()
+        return if (buffer.isNotEmpty()) {
+            engine.suggestForWord(buffer.toString(), config, maxSuggestions)
+        } else if (recentWords.isNotEmpty() && config.nextWordEnabled) {
+            engine.suggestNext(recentWords.toList(), config, maxSuggestions)
+        } else {
+            emptyList()
+        }
     }
 
     /**
-     * Computes a safe replacement plan for [suggestion] using minimal backspaces + remaining text
-     * plus a trailing space. Returns null if context is not synchronized or empty.
+     * Computes a safe replacement or insertion plan for [suggestion].
+     *
+     * - For [WordSuggestion.replacesCurrentWord] == true (completion / spelling correction):
+     *   requires synchronized non-empty [buffer]; computes minimal backspaces after the shared
+     *   exact prefix and appends a single trailing space (unless ending with terminal punctuation).
+     * - For [WordSuggestion.replacesCurrentWord] == false (next-word / phrase):
+     *   ALWAYS uses 0 backspaces, avoids duplicate spaces and duplicate opening punctuation (¿/¡),
+     *   and updates bounded recent-word context for follow-up predictions.
      */
     fun computeApplyPlan(suggestion: WordSuggestion, appendTrailingSpace: Boolean = true): SuggestionApplyPlan? {
-        if (!synchronized || buffer.isEmpty()) return null
-        val typed = buffer.toString()
+        if (!synchronized) return null
         val target = suggestion.text
         if (target.isEmpty()) return null
 
-        var commonPrefix = 0
-        val limit = minOf(typed.length, target.length)
-        while (commonPrefix < limit && typed[commonPrefix] == target[commonPrefix]) {
-            commonPrefix++
+        val endsTerminal = endsWithTerminalPunctuation(target)
+
+        if (suggestion.replacesCurrentWord) {
+            if (buffer.isEmpty()) return null
+            val typed = buffer.toString()
+
+            var commonPrefix = 0
+            val limit = minOf(typed.length, target.length)
+            while (commonPrefix < limit && typed[commonPrefix] == target[commonPrefix]) {
+                commonPrefix++
+            }
+
+            val backspaces = typed.length - commonPrefix
+            val suffix = target.substring(commonPrefix)
+            val addSpace = appendTrailingSpace && !endsTerminal
+            val insertion = if (addSpace) "$suffix " else suffix
+
+            buffer.clear()
+            lastOpenedPunctuation = null
+            if (endsTerminal) {
+                recentWords.clear()
+                hasTrailingSpace = false
+            } else {
+                appendWordsToRecent(target)
+                hasTrailingSpace = addSpace
+            }
+            synchronized = true
+
+            return SuggestionApplyPlan(
+                backspacesToSend = backspaces,
+                textToInsert = insertion,
+                appliedWord = target,
+                kind = suggestion.kind
+            )
+        } else {
+            // Next-word or phrase insertion: NEVER delete preceding words (0 backspaces)
+            val effectiveTarget = if (lastOpenedPunctuation != null && target.startsWith(lastOpenedPunctuation!!)) {
+                target.substring(1)
+            } else {
+                target
+            }
+            val needsLeadingSpace = !hasTrailingSpace &&
+                lastOpenedPunctuation == null &&
+                recentWords.isNotEmpty()
+            val addTrailingSpace = appendTrailingSpace && !endsTerminal
+            val insertion = buildString {
+                if (needsLeadingSpace) append(' ')
+                append(effectiveTarget)
+                if (addTrailingSpace) append(' ')
+            }
+
+            buffer.clear()
+            lastOpenedPunctuation = null
+            if (endsTerminal) {
+                recentWords.clear()
+                hasTrailingSpace = false
+            } else {
+                appendWordsToRecent(target)
+                hasTrailingSpace = addTrailingSpace
+            }
+            synchronized = true
+
+            return SuggestionApplyPlan(
+                backspacesToSend = 0,
+                textToInsert = insertion,
+                appliedWord = target,
+                kind = suggestion.kind
+            )
         }
+    }
 
-        val backspaces = typed.length - commonPrefix
-        val suffix = target.substring(commonPrefix)
-        val insertion = if (appendTrailingSpace) "$suffix " else suffix
+    private fun commitBufferToRecent() {
+        if (buffer.isNotEmpty()) {
+            pushRecentWord(buffer.toString())
+            buffer.clear()
+        }
+    }
 
-        // Clear tracked word immediately since the word + trailing space are now committed
-        buffer.clear()
-        synchronized = true
+    private fun appendWordsToRecent(phrase: String) {
+        val tokens = phrase.split(' ')
+        for (token in tokens) {
+            val cleaned = token.filter { it.isLetter() }
+            if (cleaned.isNotEmpty()) {
+                pushRecentWord(cleaned)
+            }
+        }
+    }
 
-        return SuggestionApplyPlan(
-            backspacesToSend = backspaces,
-            textToInsert = insertion,
-            appliedWord = target
-        )
+    private fun pushRecentWord(word: String) {
+        if (word.isEmpty()) return
+        if (recentWords.size >= MAX_RECENT_WORDS) {
+            recentWords.removeFirst()
+        }
+        recentWords.addLast(word)
     }
 
     companion object {
         const val MAX_TRACKED_WORD_LENGTH = 48
+        const val MAX_RECENT_WORDS = 3
 
         private fun isWordChar(ch: Char): Boolean = ch.isLetter()
+
+        private fun isSentenceOrLineBoundary(ch: Char): Boolean =
+            ch == '.' || ch == '?' || ch == '!' || ch == '\n' || ch == '\r' || ch == '\t'
+
+        private fun endsWithTerminalPunctuation(text: String): Boolean {
+            val last = text.lastOrNull() ?: return false
+            return last == '.' || last == '?' || last == '!'
+        }
     }
 }

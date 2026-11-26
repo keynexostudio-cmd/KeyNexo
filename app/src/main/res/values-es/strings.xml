@@ -429,9 +429,13 @@
     <string name="const_speed_btn_stop">Detener ahora</string>
     <string name="kb_group_prediction">Sugerencias de palabras (sin conexión)</string>
     <string name="kb_pred_toggle_label">Mostrar sugerencias de palabras</string>
-    <string name="kb_pred_toggle_desc">Barra bilingüe local (hasta 3 palabras) sobre el teclado. Nunca envía texto escrito a servicios externos.</string>
+    <string name="kb_pred_toggle_desc">Franja bilingüe local fija integrada en la fila numérica (hasta 3 opciones). Nunca redimensiona el trackpad ni envía texto a servicios externos.</string>
     <string name="kb_pred_lang_es_en">Español primero</string>
     <string name="kb_pred_lang_en_es">Inglés primero</string>
     <string name="kb_pred_lang_es_only">Solo español</string>
     <string name="kb_pred_lang_en_only">Solo inglés</string>
+    <string name="kb_pred_next_word_label">Siguiente palabra y frases cortas</string>
+    <string name="kb_pred_next_word_desc">Sugiere palabras y frases breves probables tras pulsar Espacio o aceptar una palabra.</string>
+    <string name="kb_pred_spelling_label">Corrección ortográfica</string>
+    <string name="kb_pred_spelling_desc">Sugiere correcciones locales para errores de tipeo y tildes sin reemplazar automáticamente.</string>
 </resources>

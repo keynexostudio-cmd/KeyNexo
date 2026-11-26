@@ -726,6 +726,18 @@ fun KeyboardSettingsSection(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                SettingToggleRow(
+                    label = stringResource(R.string.kb_pred_next_word_label),
+                    description = stringResource(R.string.kb_pred_next_word_desc),
+                    checked = predictionConfig.nextWordEnabled,
+                    onCheckedChange = viewModel::updateKeyboardPredictionNextWordEnabled
+                )
+                SettingToggleRow(
+                    label = stringResource(R.string.kb_pred_spelling_label),
+                    description = stringResource(R.string.kb_pred_spelling_desc),
+                    checked = predictionConfig.spellingCorrectionEnabled,
+                    onCheckedChange = viewModel::updateKeyboardPredictionSpellingEnabled
+                )
             }
         }
 

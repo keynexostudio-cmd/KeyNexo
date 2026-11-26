@@ -429,9 +429,13 @@
     <string name="const_speed_btn_stop">Stop now</string>
     <string name="kb_group_prediction">Word suggestions (offline)</string>
     <string name="kb_pred_toggle_label">Show word suggestions</string>
-    <string name="kb_pred_toggle_desc">Offline bilingual prefix bar (up to 3 words) above the keyboard. Never sends typed text externally.</string>
+    <string name="kb_pred_toggle_desc">Fixed offline bilingual suggestion strip integrated in the number row (up to 3 options). Never resizes the trackpad or sends typed text externally.</string>
     <string name="kb_pred_lang_es_en">Spanish first</string>
     <string name="kb_pred_lang_en_es">English first</string>
     <string name="kb_pred_lang_es_only">Spanish only</string>
     <string name="kb_pred_lang_en_only">English only</string>
+    <string name="kb_pred_next_word_label">Next-word and short phrases</string>
+    <string name="kb_pred_next_word_desc">Suggests likely follow-up words and short phrases after Space or accepting a word.</string>
+    <string name="kb_pred_spelling_label">Spelling correction</string>
+    <string name="kb_pred_spelling_desc">Suggests offline corrections for common typos and missing accents without auto-replacing.</string>
 </resources>

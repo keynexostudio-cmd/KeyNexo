@@ -927,6 +927,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         enabled = prefs.getBoolean(KEY_KEYBOARD_PREDICTION_ENABLED, KeyboardPredictionConfig.DEFAULT_ENABLED),
         language = PredictionLanguage.fromPrefValue(
             prefs.getString(KEY_KEYBOARD_PREDICTION_LANGUAGE, PredictionLanguage.DEFAULT.prefValue)
+        ),
+        nextWordEnabled = prefs.getBoolean(
+            KEY_KEYBOARD_PREDICTION_NEXT_WORD,
+            KeyboardPredictionConfig.DEFAULT_NEXT_WORD_ENABLED
+        ),
+        spellingCorrectionEnabled = prefs.getBoolean(
+            KEY_KEYBOARD_PREDICTION_SPELLING,
+            KeyboardPredictionConfig.DEFAULT_SPELLING_CORRECTION_ENABLED
         )
     )
 
@@ -945,6 +953,20 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val updated = _keyboardPredictionConfig.value.copy(language = language)
         _keyboardPredictionConfig.value = updated
         prefs.edit().putString(KEY_KEYBOARD_PREDICTION_LANGUAGE, language.prefValue).apply()
+        refreshWordSuggestions()
+    }
+
+    fun updateKeyboardPredictionNextWordEnabled(enabled: Boolean) {
+        val updated = _keyboardPredictionConfig.value.copy(nextWordEnabled = enabled)
+        _keyboardPredictionConfig.value = updated
+        prefs.edit().putBoolean(KEY_KEYBOARD_PREDICTION_NEXT_WORD, enabled).apply()
+        refreshWordSuggestions()
+    }
+
+    fun updateKeyboardPredictionSpellingEnabled(enabled: Boolean) {
+        val updated = _keyboardPredictionConfig.value.copy(spellingCorrectionEnabled = enabled)
+        _keyboardPredictionConfig.value = updated
+        prefs.edit().putBoolean(KEY_KEYBOARD_PREDICTION_SPELLING, enabled).apply()
         refreshWordSuggestions()
     }
 
@@ -2257,7 +2279,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (plan.textToInsert.isNotEmpty()) {
             transport.sendUnicodeText(plan.textToInsert)
         }
-        _wordSuggestions.value = emptyList()
+        // Fase D.4.1 Checkpoint B: refrescar inmediatamente para ofrecer predicción de siguiente palabra/frase
+        refreshWordSuggestions()
     }
 
     // --- Controles de configuración del puntero e inercia (aplicación y persistencia inmediata) ---
@@ -2898,6 +2921,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_FN_ALLOW_LOCK = "keyboard_fn_allow_lock"
         private const val KEY_KEYBOARD_PREDICTION_ENABLED = "keyboard_prediction_enabled"
         private const val KEY_KEYBOARD_PREDICTION_LANGUAGE = "keyboard_prediction_language"
+        private const val KEY_KEYBOARD_PREDICTION_NEXT_WORD = "keyboard_prediction_next_word"
+        private const val KEY_KEYBOARD_PREDICTION_SPELLING = "keyboard_prediction_spelling"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 16L
         private const val CLICK_DEBOUNCE_MS = 100L

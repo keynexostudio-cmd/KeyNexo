@@ -1,0 +1,8 @@
+﻿AndroidRemote Curated Educational Dictionary Assets
+License: MIT License (Original project-authored educational content)
+Copyright (c) 2026 AndroidRemote Contributors
+
+These concise educational entries (headword, part of speech, short meaning, usage guidance,
+examples, common confusions, synonyms, and spelling/grammar notes) are original project-authored
+reference material created specifically for AndroidRemote's offline educational keyboard.
+No proprietary third-party dictionary content is copied or redistributed.

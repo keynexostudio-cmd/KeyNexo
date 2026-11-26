@@ -31,8 +31,18 @@ data class SmartPunctuationPlan(
 )
 
 /**
+ * Transient undo metadata preserved only while the last action was an accepted spelling correction
+ * and the remote caret remains synchronized (Phases D.4.2 Checkpoints B / E).
+ */
+data class CorrectionUndoState(
+    val originalTypedWord: String,
+    val appliedSuggestion: String,
+    val appendedTrailingSpace: Boolean
+)
+
+/**
  * Bounded, transport-agnostic local typing-context tracker for a remote keyboard
- * (Phases D.4.0 / D.4.1 / D.4.1.1).
+ * (Phases D.4.0 – D.4.2).
  *
  * Explicit state machine:
  * - [PredictionContextState.IDLE]
@@ -57,6 +67,9 @@ class RemoteTypingContextTracker(
     private var synchronized: Boolean = true
     private var hasTrailingSpace: Boolean = false
     private var lastSpaceWasAutoInserted: Boolean = false
+    private var hadTrailingSpaceBeforeCurrentWord: Boolean = false
+    private var lastAcceptedWordForBackspace: String? = null
+    private var transientCorrectionUndo: CorrectionUndoState? = null
     private var lastOpenedPunctuation: Char? = null
     private var awaitingSentenceStart: Boolean = false
     private var lastTerminalPhrase: String? = null
@@ -66,6 +79,7 @@ class RemoteTypingContextTracker(
     val lastCommittedWords: List<String> get() = if (synchronized) recentWords.toList() else emptyList()
     val isContextSynchronized: Boolean get() = synchronized
     val isAutoSpaceActive: Boolean get() = synchronized && hasTrailingSpace && lastSpaceWasAutoInserted
+    val pendingCorrectionUndo: CorrectionUndoState? get() = if (synchronized) transientCorrectionUndo else null
     val invalidationReason: String? get() = lastInvalidationReason
 
     fun predictionContextState(config: KeyboardPredictionConfig): PredictionContextState {
@@ -129,9 +143,15 @@ class RemoteTypingContextTracker(
                         synchronized = true
                         hasTrailingSpace = false
                         lastSpaceWasAutoInserted = false
+                        hadTrailingSpaceBeforeCurrentWord = false
                         lastOpenedPunctuation = null
                         lastInvalidationReason = null
                     }
+                    if (buffer.isEmpty()) {
+                        hadTrailingSpaceBeforeCurrentWord = hasTrailingSpace
+                    }
+                    lastAcceptedWordForBackspace = null
+                    transientCorrectionUndo = null
                     awaitingSentenceStart = false
                     lastTerminalPhrase = null
                     if (buffer.length < MAX_TRACKED_WORD_LENGTH) {
@@ -147,6 +167,9 @@ class RemoteTypingContextTracker(
                     commitBufferToRecent()
                     hasTrailingSpace = true
                     lastSpaceWasAutoInserted = markTrailingSpaceAsAuto
+                    hadTrailingSpaceBeforeCurrentWord = false
+                    lastAcceptedWordForBackspace = null
+                    transientCorrectionUndo = null
                     lastOpenedPunctuation = null
                     synchronized = true
                     lastInvalidationReason = null
@@ -223,8 +246,31 @@ class RemoteTypingContextTracker(
             "BACKSPACE" -> {
                 if (synchronized && buffer.isNotEmpty()) {
                     buffer.deleteCharAt(buffer.length - 1)
+                    lastAcceptedWordForBackspace = null
+                    transientCorrectionUndo = null
+                    if (buffer.isEmpty()) {
+                        // Deleted last letter of current word: restore preceding space state if safe
+                        hasTrailingSpace = hadTrailingSpaceBeforeCurrentWord
+                        lastSpaceWasAutoInserted = false
+                        hadTrailingSpaceBeforeCurrentWord = false
+                    }
+                } else if (synchronized && buffer.isEmpty() && lastSpaceWasAutoInserted && lastAcceptedWordForBackspace != null) {
+                    // Phase D.4.2 Checkpoint B: Backspace immediately after an accepted suggestion
+                    // removes the auto-inserted trailing space and restores the accepted word into buffer
+                    // for live editing while preserving earlier confirmed words.
+                    val restored = lastAcceptedWordForBackspace!!
+                    lastAcceptedWordForBackspace = null
+                    transientCorrectionUndo = null
+                    hasTrailingSpace = false
+                    lastSpaceWasAutoInserted = false
+                    if (recentWords.isNotEmpty() && recentWords.last() == restored) {
+                        recentWords.removeLast()
+                    }
+                    hadTrailingSpaceBeforeCurrentWord = recentWords.isNotEmpty()
+                    buffer.clear()
+                    buffer.append(restored)
                 } else {
-                    // Deleting past tracked local buffer: caret now sits in unknown Windows text
+                    // Deleting past tracked local buffer or manual space: caret now sits in unknown Windows text
                     invalidateContext("backspace_past_local_buffer")
                 }
             }
@@ -241,6 +287,9 @@ class RemoteTypingContextTracker(
                 }
                 hasTrailingSpace = true
                 lastSpaceWasAutoInserted = false
+                hadTrailingSpaceBeforeCurrentWord = false
+                lastAcceptedWordForBackspace = null
+                transientCorrectionUndo = null
                 lastOpenedPunctuation = null
             }
             "ENTER", "RETURN", "TAB" -> {
@@ -270,6 +319,9 @@ class RemoteTypingContextTracker(
         recentWords.clear()
         hasTrailingSpace = false
         lastSpaceWasAutoInserted = false
+        hadTrailingSpaceBeforeCurrentWord = false
+        lastAcceptedWordForBackspace = null
+        transientCorrectionUndo = null
         lastOpenedPunctuation = null
         awaitingSentenceStart = false
         lastTerminalPhrase = null
@@ -334,12 +386,24 @@ class RemoteTypingContextTracker(
                 lastTerminalPhrase = target
                 hasTrailingSpace = false
                 lastSpaceWasAutoInserted = false
+                lastAcceptedWordForBackspace = null
+                transientCorrectionUndo = null
             } else {
                 appendWordsToRecent(target)
                 awaitingSentenceStart = false
                 lastTerminalPhrase = null
                 hasTrailingSpace = addSpace
                 lastSpaceWasAutoInserted = addSpace
+                lastAcceptedWordForBackspace = if (addSpace) target else null
+                transientCorrectionUndo = if (suggestion.kind == SuggestionKind.SPELLING_CORRECTION) {
+                    CorrectionUndoState(
+                        originalTypedWord = typed,
+                        appliedSuggestion = target,
+                        appendedTrailingSpace = addSpace
+                    )
+                } else {
+                    null
+                }
             }
             synchronized = true
             lastInvalidationReason = null
@@ -375,12 +439,16 @@ class RemoteTypingContextTracker(
                 lastTerminalPhrase = target
                 hasTrailingSpace = false
                 lastSpaceWasAutoInserted = false
+                lastAcceptedWordForBackspace = null
+                transientCorrectionUndo = null
             } else {
                 appendWordsToRecent(target)
                 awaitingSentenceStart = false
                 lastTerminalPhrase = null
                 hasTrailingSpace = addTrailingSpace
                 lastSpaceWasAutoInserted = addTrailingSpace
+                lastAcceptedWordForBackspace = if (addTrailingSpace) target else null
+                transientCorrectionUndo = null
             }
             synchronized = true
             lastInvalidationReason = null

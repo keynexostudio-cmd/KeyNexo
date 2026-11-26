@@ -462,6 +462,34 @@ class RemoteTypingContextTracker(
         }
     }
 
+    /**
+     * Computes a conservative undo plan for the most recently accepted spelling correction.
+     * Returns null whenever the context is unsynchronized or no transient correction undo is active.
+     * Never performs speculative deletions in Windows.
+     */
+    fun computeCorrectionUndoPlan(): SuggestionApplyPlan? {
+        if (!synchronized) return null
+        val undo = transientCorrectionUndo ?: return null
+        val backspaces = undo.appliedSuggestion.length + if (undo.appendedTrailingSpace) 1 else 0
+
+        transientCorrectionUndo = null
+        lastAcceptedWordForBackspace = null
+        hasTrailingSpace = false
+        lastSpaceWasAutoInserted = false
+        if (recentWords.isNotEmpty() && recentWords.last() == undo.appliedSuggestion) {
+            recentWords.removeLast()
+        }
+        buffer.clear()
+        buffer.append(undo.originalTypedWord)
+
+        return SuggestionApplyPlan(
+            backspacesToSend = backspaces,
+            textToInsert = undo.originalTypedWord,
+            appliedWord = undo.originalTypedWord,
+            kind = SuggestionKind.SPELLING_CORRECTION
+        )
+    }
+
     private fun commitBufferToRecent() {
         if (buffer.isNotEmpty()) {
             pushRecentWord(buffer.toString())

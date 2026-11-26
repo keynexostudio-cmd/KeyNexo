@@ -132,6 +132,18 @@ class OfflineBilingualPredictionEngine(
         currentWord: String,
         config: KeyboardPredictionConfig,
         maxSuggestions: Int
+    ): List<WordSuggestion> = suggestForWord(
+        currentWord = currentWord,
+        config = config,
+        maxSuggestions = maxSuggestions,
+        touchHints = emptyList()
+    )
+
+    fun suggestForWord(
+        currentWord: String,
+        config: KeyboardPredictionConfig,
+        maxSuggestions: Int = 3,
+        touchHints: List<TouchCharHint> = emptyList()
     ): List<WordSuggestion> {
         if (!config.enabled || maxSuggestions <= 0) return emptyList()
         val trimmed = currentWord.trim()
@@ -204,7 +216,8 @@ class OfflineBilingualPredictionEngine(
                 folded = foldedPrefix,
                 casing = casing,
                 language = config.language,
-                maxResults = maxSuggestions * 3
+                maxResults = maxSuggestions * 3,
+                touchHints = touchHints
             )
             candidates.addAll(corrections)
         }
@@ -254,7 +267,8 @@ class OfflineBilingualPredictionEngine(
         folded: String,
         casing: WordCasing,
         language: PredictionLanguage,
-        maxResults: Int
+        maxResults: Int,
+        touchHints: List<TouchCharHint> = emptyList()
     ): List<WordSuggestion> {
         val results = ArrayList<WordSuggestion>(maxResults * 2)
 
@@ -318,7 +332,8 @@ class OfflineBilingualPredictionEngine(
                     val distancePenalty = if (dist == 1) 180 else 460
                     val sameFirstCharBonus = if (folded[0] == entry.folded[0]) 95 else 0
                     val proximityBonus = if (dist == 1) singleEditProximityBonus(folded, entry.folded) else 0
-                    val score = entry.rankScore + langBonus + sameFirstCharBonus + proximityBonus - distancePenalty
+                    val touchBonus = TouchProximityScorer.computeCandidateBonus(entry.folded, touchHints)
+                    val score = entry.rankScore + langBonus + sameFirstCharBonus + proximityBonus + touchBonus - distancePenalty
                     results.add(
                         WordSuggestion(
                             text = formatted,

@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -63,6 +64,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.androidremote.R
 import com.androidremote.domain.input.FnLayerState
 import com.androidremote.domain.input.FunctionKeysController
+import com.androidremote.domain.keyboard.KeyboardTopRowLayoutSpec
+import com.androidremote.domain.keyboard.TopRowBandMode
 import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.model.BackspaceRepeatConfig
 import com.androidremote.domain.model.FunctionKeysConfig
@@ -491,21 +494,8 @@ fun RemoteKeyboardPanel(
                 }
             }
 
-            if (keyboardMode == KeyboardMode.ALPHANUMERIC && wordSuggestions.isNotEmpty()) {
-                WordSuggestionBar(
-                    suggestions = wordSuggestions,
-                    enabled = isConnected,
-                    onSelect = { suggestion ->
-                        pendingAccent = PendingAccent.NONE
-                        if (shiftState == ShiftState.ONE_SHOT) {
-                            shiftState = ShiftState.OFF
-                        }
-                        triggerReleaseHaptic(keyTag = "SUGGESTION", testLocation = "OUTSIDE")
-                        onSelectSuggestion(suggestion)
-                    }
-                )
-            }
-
+            // Fase D.4.1 Checkpoint A: las sugerencias ya no se insertan aquí dinámicamente;
+            // viven en la banda superior fija de la fila numérica para que el trackpad jamás cambie de tamaño.
             ModifierControlBar(
                 enabled = isConnected,
                 keyboardSize = keyboardSize,
@@ -692,6 +682,15 @@ fun RemoteKeyboardPanel(
                             fnGeneration = fnGeneration,
                             functionKeysConfig = functionKeysConfig,
                             pendingAccent = pendingAccent,
+                            wordSuggestions = wordSuggestions,
+                            onSelectSuggestion = { suggestion ->
+                                pendingAccent = PendingAccent.NONE
+                                if (shiftState == ShiftState.ONE_SHOT) {
+                                    shiftState = ShiftState.OFF
+                                }
+                                triggerReleaseHaptic(keyTag = "SUGGESTION", testLocation = "INSIDE")
+                                onSelectSuggestion(suggestion)
+                            },
                             keyBoundsRegistry = keyBoundsRegistry,
                             showDiagTestInside = showDiagTestInside,
                             onDiagTestInside = triggerDiagTestInside,
@@ -982,6 +981,8 @@ private fun SpanishAlphanumericGrid(
     fnGeneration: Long,
     functionKeysConfig: FunctionKeysConfig,
     pendingAccent: PendingAccent,
+    wordSuggestions: List<WordSuggestion>,
+    onSelectSuggestion: (WordSuggestion) -> Unit,
     keyBoundsRegistry: KeyboardKeyBoundsRegistry,
     showDiagTestInside: Boolean = false,
     onDiagTestInside: () -> Unit = {},
@@ -1005,7 +1006,6 @@ private fun SpanishAlphanumericGrid(
     onSpace: () -> Unit,
     onEnter: () -> Unit
 ) {
-    val numRowH = keyboardSize.numberRowHeightDp.dp
     val mainRowH = keyboardSize.mainKeyHeightDp.dp
     val numFontSp = (15f + keyboardSize.fontBoostSp).sp
     val letterFontSp = (16f + keyboardSize.fontBoostSp).sp
@@ -1064,76 +1064,183 @@ private fun SpanishAlphanumericGrid(
                 )
             }
 
-            // Fila 1 dinámica (Fase D.2.8):
-            // - Modo símbolos: 10 símbolos (symRow1)
-            // - Capa FN activa (ONE_SHOT o LOCKED): 12 teclas de función (F1..F12) en la misma altura y ancho
-            // - Modo normal: 10 teclas numéricas (1..0) con acceso directo opcional por toque sostenido a F1..F10
+            // Fila 1 integrada con geometría vertical estrictamente fija (Fase D.4.1 Checkpoint A):
+            // - La altura total (upperStripH + interBandGap + lowerKeysH) depende únicamente de keyboardSize.
+            // - Nunca varía al aparecer/desaparecer sugerencias, activar Fn, entrar a símbolos o desactivar predicciones.
+            // - Banda superior (sugerencias / etiquetas F1..F10 / indicador Fn / reservado) y banda inferior
+            //   (dígitos 1..0 / F1..F12 / símbolos) tienen zonas táctiles 100% disjuntas sin solapamiento.
+            val topRowGeometry = KeyboardTopRowLayoutSpec.geometryFor(keyboardSize)
+            val upperStripH = topRowGeometry.upperStripHeightDp.dp
+            val interBandGap = topRowGeometry.interBandGapDp.dp
+            val lowerKeysH = topRowGeometry.lowerKeysHeightDp.dp
             val fnLayerActive = fnState != FnLayerState.OFF && !symbolsMode
-            if (symbolsMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+            val upperBandMode = KeyboardTopRowLayoutSpec.resolveUpperBandMode(
+                symbolsMode = symbolsMode,
+                fnState = fnState,
+                suggestions = wordSuggestions,
+                showSecondaryFnLabels = functionKeysConfig.showSecondaryLabels
+            )
+            val visibleSuggestions = KeyboardTopRowLayoutSpec.visibleSuggestions(
+                symbolsMode = symbolsMode,
+                fnState = fnState,
+                suggestions = wordSuggestions
+            )
+            val suggestionFontSp = (12.5f + keyboardSize.fontBoostSp * 0.45f).sp
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topRowGeometry.totalHeightDp.dp),
+                verticalArrangement = Arrangement.spacedBy(interBandGap)
+            ) {
+                // Banda superior integrada (altura fija constante = upperStripH)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(upperStripH),
+                    contentAlignment = Alignment.Center
                 ) {
-                    symRow1.forEach { ch ->
-                        KeyboardKeyButton(
-                            label = ch,
-                            enabled = enabled,
-                            height = numRowH,
-                            fontSize = numFontSp,
-                            onPressHaptic = { onPressHaptic(charDiagTag(ch)) },
-                            onClick = { onCharTap(ch, null) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            } else if (fnLayerActive) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FunctionKeysController.FUNCTION_ROW.forEach { fCode ->
-                        val fnFontSp = (
-                            (if (fCode.length >= 3) 9.5f else 10.5f) +
-                                keyboardSize.fontBoostSp * 0.45f
-                            ).sp
-                        DirectFunctionKeyButton(
-                            label = fCode,
-                            enabled = enabled,
-                            lockedAccent = fnState == FnLayerState.LOCKED,
-                            cancelKey = fnGeneration,
-                            height = numRowH,
-                            fontSize = fnFontSp,
-                            onPressHaptic = { onPressHaptic(fCode) },
-                            onActivate = { onFunctionKeyTap(fCode) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    numberRow.forEach { digit ->
-                        val mappedFn = FunctionKeysController.DIRECT_LONG_PRESS_MAP[digit]
-                        NumberWithFunctionLongPressKeyButton(
-                            digit = digit,
-                            secondaryFnLabel = if (functionKeysConfig.showSecondaryLabels) mappedFn else null,
-                            longPressEnabled = functionKeysConfig.longPressEnabled && mappedFn != null,
-                            activationDurationMs = functionKeysConfig.activationDurationMs,
-                            enabled = enabled,
-                            cancelKey = fnGeneration,
-                            height = numRowH,
-                            fontSize = numFontSp,
-                            onPressHaptic = { onPressHaptic(charDiagTag(digit)) },
-                            onShortTap = { onCharTap(digit, digit) },
-                            onLongPressFunction = {
-                                if (mappedFn != null) {
-                                    onFunctionKeyLongPress(mappedFn)
+                    when (upperBandMode) {
+                        TopRowBandMode.SUGGESTIONS -> {
+                            IntegratedWordSuggestionStrip(
+                                suggestions = visibleSuggestions,
+                                enabled = enabled,
+                                height = upperStripH,
+                                fontSize = suggestionFontSp,
+                                onSelect = onSelectSuggestion
+                            )
+                        }
+                        TopRowBandMode.FUNCTION_LABELS -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                numberRow.forEach { digit ->
+                                    val fnLabel = FunctionKeysController.DIRECT_LONG_PRESS_MAP[digit].orEmpty()
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
+                                        contentAlignment = Alignment.BottomCenter
+                                    ) {
+                                        Text(
+                                            text = fnLabel,
+                                            fontSize = 9.5.sp,
+                                            lineHeight = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                alpha = if (enabled) 0.72f else 0.35f
+                                            ),
+                                            softWrap = false,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(bottom = 2.dp)
+                                        )
+                                    }
                                 }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
+                            }
+                        }
+                        TopRowBandMode.FN_LAYER -> {
+                            val fnBadgeText = if (fnState == FnLayerState.LOCKED) {
+                                "FN LOCK · F1–F12"
+                            } else {
+                                "FN · F1–F12"
+                            }
+                            Text(
+                                text = fnBadgeText,
+                                fontSize = 10.5.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary.copy(
+                                    alpha = if (enabled) 0.92f else 0.45f
+                                ),
+                                softWrap = false,
+                                maxLines = 1
+                            )
+                        }
+                        TopRowBandMode.SYMBOLS,
+                        TopRowBandMode.RESERVED_EMPTY -> {
+                            // Espacio reservado de altura exacta upperStripH para mantener invariante el layout
+                        }
+                    }
+                }
+
+                // Banda inferior de teclas (altura fija constante = lowerKeysH, hitboxes independientes)
+                if (symbolsMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(lowerKeysH),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        symRow1.forEach { ch ->
+                            KeyboardKeyButton(
+                                label = ch,
+                                enabled = enabled,
+                                height = lowerKeysH,
+                                fontSize = numFontSp,
+                                onPressHaptic = { onPressHaptic(charDiagTag(ch)) },
+                                onClick = { onCharTap(ch, null) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                } else if (fnLayerActive) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(lowerKeysH),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        FunctionKeysController.FUNCTION_ROW.forEach { fCode ->
+                            val fnFontSp = (
+                                (if (fCode.length >= 3) 9.5f else 10.5f) +
+                                    keyboardSize.fontBoostSp * 0.45f
+                                ).sp
+                            DirectFunctionKeyButton(
+                                label = fCode,
+                                enabled = enabled,
+                                lockedAccent = fnState == FnLayerState.LOCKED,
+                                cancelKey = fnGeneration,
+                                height = lowerKeysH,
+                                fontSize = fnFontSp,
+                                onPressHaptic = { onPressHaptic(fCode) },
+                                onActivate = { onFunctionKeyTap(fCode) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(lowerKeysH),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        numberRow.forEach { digit ->
+                            val mappedFn = FunctionKeysController.DIRECT_LONG_PRESS_MAP[digit]
+                            NumberWithFunctionLongPressKeyButton(
+                                digit = digit,
+                                // Etiquetas F1..F10 ahora residen en la banda superior fija sin solapamiento
+                                secondaryFnLabel = null,
+                                longPressEnabled = functionKeysConfig.longPressEnabled && mappedFn != null,
+                                activationDurationMs = functionKeysConfig.activationDurationMs,
+                                enabled = enabled,
+                                cancelKey = fnGeneration,
+                                height = lowerKeysH,
+                                fontSize = numFontSp,
+                                onPressHaptic = { onPressHaptic(charDiagTag(digit)) },
+                                onShortTap = { onCharTap(digit, digit) },
+                                onLongPressFunction = {
+                                    if (mappedFn != null) {
+                                        onFunctionKeyLongPress(mappedFn)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -2470,33 +2577,39 @@ private fun DiagPointerKeyButton(
 }
 
 /**
- * Barra accesible de sugerencias de palabras (hasta 3 opciones, contraste alto, toque directo
- * sin gestos obligatorios ni animaciones que retrasen la escritura) — Fase D.4.0 Checkpoint B.
+ * Franja integrada de sugerencias de palabras/frases dentro de la banda superior fija de la fila numérica
+ * (hasta 3 opciones, contraste alto, truncado legible con elipsis, sin desplazamiento horizontal,
+ * sin animaciones de altura y con objetivos táctiles independientes de los dígitos 1..0) — Fase D.4.1.
  */
 @Composable
-private fun WordSuggestionBar(
+private fun IntegratedWordSuggestionStrip(
     suggestions: List<WordSuggestion>,
     enabled: Boolean,
+    height: Dp,
+    fontSize: TextUnit,
     onSelect: (WordSuggestion) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .height(height),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        suggestions.take(3).forEachIndexed { index, suggestion ->
+        suggestions.take(KeyboardTopRowLayoutSpec.MAX_VISIBLE_SUGGESTIONS).forEachIndexed { index, suggestion ->
             val isPrimary = index == 0
             Surface(
                 onClick = { if (enabled) onSelect(suggestion) },
                 enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(10.dp),
+                    .fillMaxHeight()
+                    .semantics {
+                        contentDescription = suggestion.text
+                    },
+                shape = RoundedCornerShape(7.dp),
                 color = if (isPrimary) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
                 } else {
                     MaterialTheme.colorScheme.surfaceVariant
                 },
@@ -2506,9 +2619,9 @@ private fun WordSuggestionBar(
                     MaterialTheme.colorScheme.onSurface
                 },
                 border = BorderStroke(
-                    width = if (isPrimary) 1.4.dp else 1.dp,
+                    width = if (isPrimary) 1.25.dp else 0.9.dp,
                     color = if (isPrimary) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.70f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
                     }
@@ -2516,14 +2629,17 @@ private fun WordSuggestionBar(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 6.dp)
+                    modifier = Modifier.padding(horizontal = 5.dp)
                 ) {
                     Text(
                         text = suggestion.text,
-                        fontSize = 13.5.sp,
+                        fontSize = fontSize,
+                        lineHeight = (fontSize.value + 1.5f).sp,
                         fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Medium,
                         textAlign = TextAlign.Center,
-                        maxLines = 1
+                        softWrap = false,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

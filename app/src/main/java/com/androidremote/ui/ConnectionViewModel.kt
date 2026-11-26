@@ -57,7 +57,9 @@ import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.keyboard.KeyboardPredictionConfig
 import com.androidremote.domain.keyboard.KeyboardPredictionCoordinator
+import com.androidremote.domain.keyboard.LocalPersonalDictionary
 import com.androidremote.domain.keyboard.OfflineBilingualPredictionEngine
+import com.androidremote.domain.keyboard.PersonalWordEntry
 import com.androidremote.domain.keyboard.PredictionLanguage
 import com.androidremote.domain.keyboard.RemoteTypingContextTracker
 import com.androidremote.domain.keyboard.SuggestionLifecycleDiagnostic
@@ -219,7 +221,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _keyboardPredictionConfig = MutableStateFlow(loadKeyboardPredictionConfigFromPrefs())
     val keyboardPredictionConfig: StateFlow<KeyboardPredictionConfig> = _keyboardPredictionConfig.asStateFlow()
-    private val predictionEngine = OfflineBilingualPredictionEngine()
+    private val personalDictionary = LocalPersonalDictionary(
+        initialEnabled = prefs.getBoolean(KEY_PERSONAL_DICT_ENABLED, false),
+        initialSerialized = prefs.getString(KEY_PERSONAL_DICT_WORDS, "").orEmpty(),
+        onPersist = { serialized ->
+            prefs.edit().putString(KEY_PERSONAL_DICT_WORDS, serialized).apply()
+        }
+    )
+    private val _personalDictionaryEnabled = MutableStateFlow(personalDictionary.isEnabled)
+    val personalDictionaryEnabled: StateFlow<Boolean> = _personalDictionaryEnabled.asStateFlow()
+    private val _personalDictionaryWords = MutableStateFlow(personalDictionary.allWords())
+    val personalDictionaryWords: StateFlow<List<PersonalWordEntry>> = _personalDictionaryWords.asStateFlow()
+
+    private val predictionEngine = OfflineBilingualPredictionEngine(personalizedProvider = personalDictionary)
     private val predictionCoordinator = KeyboardPredictionCoordinator(
         RemoteTypingContextTracker(predictionEngine)
     ).apply {
@@ -982,6 +996,39 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         _keyboardPredictionConfig.value = updated
         prefs.edit().putBoolean(KEY_KEYBOARD_PREDICTION_SPELLING, enabled).apply()
         publishPredictionState(predictionCoordinator.updateConfig(updated))
+    }
+
+    fun updatePersonalDictionaryEnabled(enabled: Boolean) {
+        personalDictionary.setEnabled(enabled)
+        _personalDictionaryEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_PERSONAL_DICT_ENABLED, enabled).apply()
+        publishPredictionState(predictionCoordinator.refreshSuggestions())
+    }
+
+    fun addPersonalDictionaryWord(word: String): Boolean {
+        val lang = when (_keyboardPredictionConfig.value.language) {
+            PredictionLanguage.ENGLISH_FIRST, PredictionLanguage.ENGLISH_ONLY -> "en"
+            else -> "es"
+        }
+        val added = personalDictionary.addWord(word, lang)
+        if (added) {
+            _personalDictionaryWords.value = personalDictionary.allWords()
+            publishPredictionState(predictionCoordinator.refreshSuggestions())
+        }
+        return added
+    }
+
+    fun removePersonalDictionaryWord(word: String) {
+        if (personalDictionary.removeWord(word)) {
+            _personalDictionaryWords.value = personalDictionary.allWords()
+            publishPredictionState(predictionCoordinator.refreshSuggestions())
+        }
+    }
+
+    fun clearPersonalDictionary() {
+        personalDictionary.clearAll()
+        _personalDictionaryWords.value = emptyList()
+        publishPredictionState(predictionCoordinator.refreshSuggestions())
     }
 
     fun invalidateTypingPredictionContext() {
@@ -2295,12 +2342,16 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun onSelectWordSuggestion(suggestion: WordSuggestion) {
         val transport = transportRef.value ?: return
         val connected = _connectionState.value is ConnectionState.Connected
-        predictionCoordinator.onSelectSuggestion(
+        val applied = predictionCoordinator.onSelectSuggestion(
             suggestion = suggestion,
             isConnected = connected,
             sendBackspace = { transport.sendVirtualKey("BACKSPACE", KeyboardModifierMask.NONE) },
             sendUnicodeText = { text -> transport.sendUnicodeText(text) }
         )
+        if (applied != null) {
+            personalDictionary.recordConfirmedSelectionIfSaved(applied.appliedWord)
+            _personalDictionaryWords.value = personalDictionary.allWords()
+        }
         publishPredictionState(predictionCoordinator.currentSuggestions)
     }
 
@@ -2944,6 +2995,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_KEYBOARD_PREDICTION_LANGUAGE = "keyboard_prediction_language"
         private const val KEY_KEYBOARD_PREDICTION_NEXT_WORD = "keyboard_prediction_next_word"
         private const val KEY_KEYBOARD_PREDICTION_SPELLING = "keyboard_prediction_spelling"
+        private const val KEY_PERSONAL_DICT_ENABLED = "keyboard_personal_dict_enabled"
+        private const val KEY_PERSONAL_DICT_WORDS = "keyboard_personal_dict_words"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 16L
         private const val CLICK_DEBOUNCE_MS = 100L

@@ -438,4 +438,10 @@
     <string name="kb_pred_next_word_desc">Suggests likely individual follow-up words after Space or accepting a word.</string>
     <string name="kb_pred_spelling_label">Spelling correction</string>
     <string name="kb_pred_spelling_desc">Suggests offline corrections for common typos and missing accents without auto-replacing.</string>
+    <string name="kb_pred_personal_label">Personal local dictionary</string>
+    <string name="kb_pred_personal_desc">Optional private word list stored only on this device. Off by default; never learns silently or uploads text.</string>
+    <string name="kb_pred_personal_placeholder">Single word…</string>
+    <string name="kb_pred_personal_add">Add</string>
+    <string name="kb_pred_personal_remove">Remove</string>
+    <string name="kb_pred_personal_clear_all">Clear saved words</string>
 </resources>

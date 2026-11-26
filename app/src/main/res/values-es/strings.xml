@@ -438,4 +438,10 @@
     <string name="kb_pred_next_word_desc">Sugiere palabras individuales probables tras pulsar Espacio o aceptar una palabra.</string>
     <string name="kb_pred_spelling_label">Corrección ortográfica</string>
     <string name="kb_pred_spelling_desc">Sugiere correcciones locales para errores de tipeo y tildes sin reemplazar automáticamente.</string>
+    <string name="kb_pred_personal_label">Diccionario personal local</string>
+    <string name="kb_pred_personal_desc">Lista privada opcional guardada solo en este dispositivo. Desactivado por defecto; nunca aprende en silencio ni sube texto.</string>
+    <string name="kb_pred_personal_placeholder">Una palabra…</string>
+    <string name="kb_pred_personal_add">Añadir</string>
+    <string name="kb_pred_personal_remove">Eliminar</string>
+    <string name="kb_pred_personal_clear_all">Borrar todas las palabras</string>
 </resources>

@@ -30,11 +30,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -455,6 +457,9 @@ fun KeyboardSettingsSection(
     val backspaceRepeatConfig by viewModel.backspaceRepeatConfig.collectAsState()
     val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
     val predictionConfig by viewModel.keyboardPredictionConfig.collectAsState()
+    val personalDictEnabled by viewModel.personalDictionaryEnabled.collectAsState()
+    val personalDictWords by viewModel.personalDictionaryWords.collectAsState()
+    var newPersonalWordInput by remember { mutableStateOf("") }
     val isWorkspaceSwapped by viewModel.isWorkspaceSwapped.collectAsState()
     val context = LocalContext.current
     val view = LocalView.current
@@ -738,6 +743,63 @@ fun KeyboardSettingsSection(
                     checked = predictionConfig.spellingCorrectionEnabled,
                     onCheckedChange = viewModel::updateKeyboardPredictionSpellingEnabled
                 )
+                SettingToggleRow(
+                    label = stringResource(R.string.kb_pred_personal_label),
+                    description = stringResource(R.string.kb_pred_personal_desc),
+                    checked = personalDictEnabled,
+                    onCheckedChange = viewModel::updatePersonalDictionaryEnabled
+                )
+                if (personalDictEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = newPersonalWordInput,
+                            onValueChange = { newPersonalWordInput = it },
+                            singleLine = true,
+                            placeholder = { Text(stringResource(R.string.kb_pred_personal_placeholder)) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                if (viewModel.addPersonalDictionaryWord(newPersonalWordInput)) {
+                                    newPersonalWordInput = ""
+                                }
+                            },
+                            enabled = newPersonalWordInput.trim().isNotEmpty()
+                        ) {
+                            Text(stringResource(R.string.kb_pred_personal_add))
+                        }
+                    }
+                    if (personalDictWords.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            personalDictWords.take(20).forEach { entry ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = entry.word,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    TextButton(onClick = { viewModel.removePersonalDictionaryWord(entry.word) }) {
+                                        Text(stringResource(R.string.kb_pred_personal_remove))
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = viewModel::clearPersonalDictionary,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(stringResource(R.string.kb_pred_personal_clear_all))
+                            }
+                        }
+                    }
+                }
             }
         }
 

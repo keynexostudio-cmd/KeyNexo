@@ -57,6 +57,7 @@ import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.keyboard.EducationalDictionaryEntry
 import com.androidremote.domain.keyboard.EducationalDictionaryRepository
+import com.androidremote.domain.keyboard.HybridVocabularyLearner
 import com.androidremote.domain.keyboard.KeyboardPredictionConfig
 import com.androidremote.domain.keyboard.KeyboardPredictionCoordinator
 import com.androidremote.domain.keyboard.LocalPersonalDictionary
@@ -253,6 +254,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val personalDictionaryWords: StateFlow<List<PersonalWordEntry>> = _personalDictionaryWords.asStateFlow()
 
     private val predictionEngine = OfflineBilingualPredictionEngine(personalizedProvider = personalDictionary)
+    private val hybridLearner = HybridVocabularyLearner(
+        personalDictionary = personalDictionary,
+        isKnownInBaseLexicon = { word ->
+            predictionEngine.isKnownWord(word, _keyboardPredictionConfig.value.language)
+        }
+    ).apply {
+        setAutoLearningEnabled(_autoLearningEnabled.value)
+    }
     private val educationalDictionary = EducationalDictionaryRepository()
     private val predictionCoordinator = KeyboardPredictionCoordinator(
         RemoteTypingContextTracker(predictionEngine)
@@ -1033,6 +1042,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun updateAutoLearningEnabled(enabled: Boolean) {
         _autoLearningEnabled.value = enabled
+        hybridLearner.setAutoLearningEnabled(enabled)
         prefs.edit().putBoolean(KEY_AUTO_LEARNING_ENABLED, enabled).apply()
     }
 
@@ -1058,6 +1068,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearPersonalDictionary() {
         personalDictionary.clearAll()
+        hybridLearner.clearObservations()
         _personalDictionaryWords.value = emptyList()
         publishPredictionState(predictionCoordinator.refreshSuggestions())
     }
@@ -2411,6 +2422,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             sendUnicodeText = { text -> transport.sendUnicodeText(text) }
         )
         if (applied != null) {
+            if (applied.kind == com.androidremote.domain.keyboard.SuggestionKind.SPELLING_CORRECTION) {
+                hybridLearner.vetoLastObservation()
+            } else if (suggestion.isUnknownTypedWord) {
+                val lang = when (_keyboardPredictionConfig.value.language) {
+                    PredictionLanguage.ENGLISH_FIRST, PredictionLanguage.ENGLISH_ONLY -> "en"
+                    else -> "es"
+                }
+                hybridLearner.observeCompletedWord(applied.appliedWord, lang)
+            }
             personalDictionary.recordConfirmedSelectionIfSaved(applied.appliedWord)
             _personalDictionaryWords.value = personalDictionary.allWords()
         }

@@ -70,6 +70,7 @@ class ActiveTransportRouter(
             val outgoing = currentTransport()
 
             // Release held inputs and cleanly disconnect outgoing transport before switching ownership
+            outgoing.abortPendingRecovery()
             outgoing.discardPendingScrollBatch()
             if (outgoing.connectionState.value is ConnectionState.Connected) {
                 outgoing.sendMouseButton(MouseButton.LEFT, MouseButtonAction.UP)

@@ -169,6 +169,11 @@ interface RemoteTransport {
     fun discardPendingScrollBatch() {}
 
     /**
+     * Aborta cualquier recuperación o reconexión automática pendiente (por ejemplo al cambiar de transporte).
+     */
+    fun abortPendingRecovery() {}
+
+    /**
      * Envía una acción rápida atómica (ACTION|<COPY|PASTE|SWITCH_WINDOW>).
      * Se entrega en orden FIFO estricto dentro de la sesión activa.
      */

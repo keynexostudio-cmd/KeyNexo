@@ -10,7 +10,9 @@ import com.androidremote.domain.hid.HidDiagnosticRow
 import com.androidremote.domain.hid.HidInputStateManager
 import com.androidremote.domain.hid.HidKeyboardLayout
 import com.androidremote.domain.hid.HidKeyboardLayoutMapper
+import com.androidremote.domain.hid.HidLifecycleDiagnostics
 import com.androidremote.domain.hid.HidQosMode
+import com.androidremote.domain.hid.HidRegistrationLifecycleState
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidReportPacket
 import com.androidremote.domain.hid.HidSchedulingMode
@@ -58,7 +60,9 @@ class BluetoothHidTransport(
     private val reportDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
     private val clockNs: () -> Long = { System.nanoTime() },
     private val proxyTimeoutMs: Long = DEFAULT_PROXY_TIMEOUT_MS,
-    private val maxProxyRetries: Int = DEFAULT_MAX_PROXY_RETRIES
+    private val maxProxyRetries: Int = DEFAULT_MAX_PROXY_RETRIES,
+    private val registrationTimeoutMs: Long = DEFAULT_REGISTRATION_TIMEOUT_MS,
+    private val reconnectTimeoutMs: Long = DEFAULT_RECONNECT_TIMEOUT_MS
 ) : RemoteTransport, BluetoothHidGatewayListener {
 
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
@@ -90,17 +94,30 @@ class BluetoothHidTransport(
     @Volatile
     private var qosMode: HidQosMode = trustRepo.getQosMode()
 
-    @Volatile
-    private var awaitingExperimentalQosCallback: Boolean = false
-
-    @Volatile
+    // Explicit registration & QoS lifecycle state machine (Phase D.3.4.8)
+    private val lifecycleLock = Any()
+    private var lifecycleState: HidRegistrationLifecycleState = HidRegistrationLifecycleState.IDLE
+    private var registrationGeneration: Long = 0L
+    private var requestedQosMode: HidQosMode = qosMode
+    private var previousQosMode: HidQosMode = qosMode
+    private var activeRegisteringMode: HidQosMode = qosMode
+    private var confirmedRegisteredMode: HidQosMode? = null
+    private var confirmedConnectedMode: HidQosMode? = null
     private var qosFallbackAttempted: Boolean = false
+    private var hostToRestoreAfterLifecycle: String? = null
+    private var userAbortedRecovery: Boolean = false
+    private var lifecycleTimeoutJob: Job? = null
 
     private val _diagnostics = MutableStateFlow(
         BluetoothHidDiagnosticsState(
             schedulingMode = schedulingMode,
             targetFrequency = targetFrequency,
-            qosMode = qosMode
+            qosMode = qosMode,
+            lifecycle = HidLifecycleDiagnostics(
+                requestedMode = qosMode,
+                previousMode = qosMode,
+                persistedMode = qosMode
+            )
         )
     )
     val diagnostics: StateFlow<BluetoothHidDiagnosticsState> = _diagnostics.asStateFlow()
@@ -143,36 +160,111 @@ class BluetoothHidTransport(
     fun getQosMode(): HidQosMode = qosMode
 
     /**
-     * Switches experimental Bluetooth HID L2CAP QoS mode with a single controlled re-registration
-     * when the HID proxy is already connected. Preserves trusted-host authorization, pairing,
-     * calibration and descriptor, and never enters uncontrolled retry loops.
+     * Switches experimental Bluetooth HID L2CAP QoS mode using an explicit serialized lifecycle:
+     * disconnect (internal) -> unregisterApp() -> wait for onAppStatusChanged(false) ->
+     * registerApp(targetMode) -> wait for onAppStatusChanged(true) -> optional single-shot reconnect
+     * to the previously connected authorized host. Never overlaps registerApp() with unregisterApp().
      */
     fun setQosMode(mode: HidQosMode) {
-        if (qosMode == mode) return
-        qosMode = mode
-        trustRepo.setQosMode(mode)
-        qosFallbackAttempted = false
-        awaitingExperimentalQosCallback = false
-        _diagnostics.update {
-            it.copy(
+        val gen: Long
+        val shouldDisconnectInternal: Boolean
+        val shouldUnregisterFirst: Boolean
+        synchronized(lifecycleLock) {
+            if (requestedQosMode == mode && qosMode == mode &&
+                lifecycleState != HidRegistrationLifecycleState.UNREGISTERING_FOR_SWITCH &&
+                lifecycleState != HidRegistrationLifecycleState.REGISTERING_REQUESTED &&
+                lifecycleState != HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT
+            ) {
+                return
+            }
+
+            cancelLifecycleTimeoutLocked()
+            previousQosMode = confirmedRegisteredMode ?: qosMode
+            requestedQosMode = mode
+            activeRegisteringMode = mode
+            qosMode = mode
+            trustRepo.setQosMode(mode)
+            qosFallbackAttempted = false
+            userAbortedRecovery = false
+            registrationGeneration++
+            gen = registrationGeneration
+
+            val currentlyConnectedHost = _diagnostics.value.connectedHostAddress
+            val authorized = trustRepo.getAuthorizedProfile()
+            val wasConnected = _connectionState.value is ConnectionState.Connected
+            hostToRestoreAfterLifecycle = if (
+                wasConnected &&
+                currentlyConnectedHost != null &&
+                authorized != null &&
+                authorized.address.equals(currentlyConnectedHost, ignoreCase = true)
+            ) {
+                authorized.address
+            } else {
+                null
+            }
+
+            shouldDisconnectInternal = isProxyConnected && (
+                _connectionState.value is ConnectionState.Connected ||
+                    _connectionState.value is ConnectionState.Connecting
+                )
+            shouldUnregisterFirst = isProxyConnected && isAppRegistered
+
+            if (!isProxyConnected) {
+                lifecycleState = HidRegistrationLifecycleState.IDLE
+            } else if (shouldUnregisterFirst) {
+                lifecycleState = HidRegistrationLifecycleState.UNREGISTERING_FOR_SWITCH
+            } else {
+                lifecycleState = HidRegistrationLifecycleState.REGISTERING_REQUESTED
+            }
+        }
+
+        _diagnostics.update { cur ->
+            cur.copy(
                 qosMode = mode,
                 lastQosNote = if (mode == HidQosMode.EXPERIMENTAL_LOW_LATENCY) {
-                    "QoS experimental (Best-Effort 7.5ms) seleccionado; re-registrando perfil HID."
+                    "QoS experimental (outQos Best-Effort 7.5ms) solicitado; iniciando secuencia serializada."
                 } else {
-                    "QoS predeterminado del sistema (null) restaurado."
-                }
+                    "QoS predeterminado del sistema (null) solicitado."
+                },
+                lifecycle = cur.lifecycle.copy(
+                    requestedMode = mode,
+                    previousMode = previousQosMode,
+                    persistedMode = mode,
+                    lifecycleState = lifecycleState,
+                    registrationGeneration = gen,
+                    rollbackReason = "",
+                    recoveryOutcome = if (hostToRestoreAfterLifecycle != null) "IN_PROGRESS" else "NONE"
+                )
             )
         }
 
-        if (isProxyConnected) {
-            if (_connectionState.value is ConnectionState.Connected || _connectionState.value is ConnectionState.Connecting) {
-                disconnect(isUserInitiated = true)
+        if (!isProxyConnected) return
+
+        if (shouldDisconnectInternal) {
+            disconnectInternalForLifecycleSwitch()
+        }
+
+        if (shouldUnregisterFirst) {
+            val unregAccepted = gateway.unregisterHidApp()
+            _diagnostics.update { cur ->
+                cur.copy(
+                    lifecycle = cur.lifecycle.copy(
+                        lastUnregisterReturned = unregAccepted,
+                        lifecycleState = HidRegistrationLifecycleState.UNREGISTERING_FOR_SWITCH
+                    )
+                )
             }
-            if (isAppRegistered) {
-                gateway.unregisterHidApp()
-                isAppRegistered = false
+            if (unregAccepted) {
+                // Wait cleanly for asynchronous onAppStatusChanged(null, false) before calling registerApp()
+                scheduleLifecycleTimeout(gen, registrationTimeoutMs) {
+                    onUnregisterTimeout(gen)
+                }
+            } else {
+                // Stack did not accept unregisterApp(); proceed directly once to register target
+                beginRegistrationForGeneration(gen, mode, isFallback = false)
             }
-            registerHidAppWithCurrentQos()
+        } else {
+            beginRegistrationForGeneration(gen, mode, isFallback = false)
         }
     }
 
@@ -420,6 +512,41 @@ class BluetoothHidTransport(
     }
 
     override fun disconnect(isUserInitiated: Boolean) {
+        val abortedRecovery: Boolean
+        synchronized(lifecycleLock) {
+            abortedRecovery = isUserInitiated && (
+                hostToRestoreAfterLifecycle != null ||
+                    lifecycleState == HidRegistrationLifecycleState.RECONNECTING_HOST ||
+                    lifecycleState == HidRegistrationLifecycleState.RECONNECTING_DEFAULT_FALLBACK
+                )
+            if (isUserInitiated) {
+                userAbortedRecovery = true
+                hostToRestoreAfterLifecycle = null
+                cancelLifecycleTimeoutLocked()
+            }
+            confirmedConnectedMode = null
+            if (lifecycleState == HidRegistrationLifecycleState.CONNECTED ||
+                lifecycleState == HidRegistrationLifecycleState.RECONNECTING_HOST ||
+                lifecycleState == HidRegistrationLifecycleState.RECONNECTING_DEFAULT_FALLBACK
+            ) {
+                lifecycleState = if (isAppRegistered) {
+                    HidRegistrationLifecycleState.REGISTERED_DISCONNECTED
+                } else {
+                    HidRegistrationLifecycleState.IDLE
+                }
+            }
+        }
+        performHostDisconnect(isUserInitiated = isUserInitiated, abortedRecovery = abortedRecovery)
+    }
+
+    private fun disconnectInternalForLifecycleSwitch() {
+        synchronized(lifecycleLock) {
+            confirmedConnectedMode = null
+        }
+        performHostDisconnect(isUserInitiated = false, abortedRecovery = false)
+    }
+
+    private fun performHostDisconnect(isUserInitiated: Boolean, abortedRecovery: Boolean) {
         pendingAutoConnectAddress = null
         stopPersistentWorker()
         val host = _diagnostics.value.connectedHostAddress ?: trustRepo.getAuthorizedProfile()?.address
@@ -446,13 +573,19 @@ class BluetoothHidTransport(
 
         _lastDisconnectWasManual.value = isUserInitiated
         _connectionState.value = ConnectionState.Disconnected
-        _diagnostics.update {
-            it.copy(
+        _diagnostics.update { cur ->
+            cur.copy(
                 connectedHostAddress = null,
                 lastCleanupNote = cleanupNote,
                 perfSnapshot = perfTracker.snapshot(),
                 stageCDSnapshot = stageCDTelemetry.snapshot(),
-                hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected")
+                hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected"),
+                lifecycle = cur.lifecycle.copy(
+                    connectedMode = null,
+                    lifecycleState = lifecycleState,
+                    lastConnectionTransition = if (isUserInitiated) "USER_DISCONNECT" else "INTERNAL_DISCONNECT",
+                    recoveryOutcome = if (abortedRecovery) "ABORTED_USER_DISCONNECT" else cur.lifecycle.recoveryOutcome
+                )
             )
         }
     }
@@ -564,6 +697,30 @@ class BluetoothHidTransport(
         inputState.discardPendingScrollBatch()
     }
 
+    override fun abortPendingRecovery() {
+        val aborted: Boolean
+        synchronized(lifecycleLock) {
+            aborted = hostToRestoreAfterLifecycle != null ||
+                lifecycleState == HidRegistrationLifecycleState.UNREGISTERING_FOR_SWITCH ||
+                lifecycleState == HidRegistrationLifecycleState.REGISTERING_REQUESTED ||
+                lifecycleState == HidRegistrationLifecycleState.RECONNECTING_HOST ||
+                lifecycleState == HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT ||
+                lifecycleState == HidRegistrationLifecycleState.RECONNECTING_DEFAULT_FALLBACK
+            userAbortedRecovery = true
+            hostToRestoreAfterLifecycle = null
+            cancelLifecycleTimeoutLocked()
+        }
+        if (aborted) {
+            _diagnostics.update { cur ->
+                cur.copy(
+                    lifecycle = cur.lifecycle.copy(
+                        recoveryOutcome = "ABORTED_TRANSPORT_SWITCH"
+                    )
+                )
+            }
+        }
+    }
+
     override fun sendProductivityAction(action: ProductivityAction) {
         val host = _diagnostics.value.connectedHostAddress ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
@@ -588,161 +745,473 @@ class BluetoothHidTransport(
     // --- BluetoothHidGatewayListener ---
 
     override fun onProfileProxyConnected() {
-        isProxyConnected = true
+        val gen: Long
+        val modeToRegister: HidQosMode
+        synchronized(lifecycleLock) {
+            isProxyConnected = true
+            qosFallbackAttempted = false
+            registrationGeneration++
+            gen = registrationGeneration
+            modeToRegister = qosMode
+            requestedQosMode = modeToRegister
+            activeRegisteringMode = modeToRegister
+            lifecycleState = HidRegistrationLifecycleState.REGISTERING_REQUESTED
+        }
         proxyWaitJob?.cancel()
-        qosFallbackAttempted = false
-        _diagnostics.update {
-            it.copy(
+        _diagnostics.update { cur ->
+            cur.copy(
                 isProfileReady = true,
                 hidProfileProxy = HidDiagnosticRow(HidCapabilityStatus.OK, "HID_DEVICE proxy ready"),
-                hidAppRegistration = HidDiagnosticRow(HidCapabilityStatus.IN_PROGRESS, "Registering...")
+                hidAppRegistration = HidDiagnosticRow(HidCapabilityStatus.IN_PROGRESS, "Registering..."),
+                lifecycle = cur.lifecycle.copy(
+                    requestedMode = modeToRegister,
+                    persistedMode = modeToRegister,
+                    lifecycleState = HidRegistrationLifecycleState.REGISTERING_REQUESTED,
+                    registrationGeneration = gen
+                )
             )
         }
-        registerHidAppWithCurrentQos()
+        beginRegistrationForGeneration(gen, modeToRegister, isFallback = false)
     }
 
-    private fun registerHidAppWithCurrentQos() {
-        val requestedMode = qosMode
-        awaitingExperimentalQosCallback = requestedMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY
+    private fun beginRegistrationForGeneration(gen: Long, mode: HidQosMode, isFallback: Boolean) {
+        synchronized(lifecycleLock) {
+            if (gen != registrationGeneration || !isProxyConnected) return
+            cancelLifecycleTimeoutLocked()
+            activeRegisteringMode = mode
+            lifecycleState = if (isFallback) {
+                HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT
+            } else {
+                HidRegistrationLifecycleState.REGISTERING_REQUESTED
+            }
+        }
+
         val accepted = gateway.registerHidApp(
             name = "AndroidRemote",
             description = "Bluetooth HID Keyboard & Mouse",
             provider = "AndroidRemote",
             descriptor = HidDescriptor.COMPOSITE_DESCRIPTOR,
-            qosMode = requestedMode
+            qosMode = mode
         )
-        if (!accepted) {
-            awaitingExperimentalQosCallback = false
-            if (requestedMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY && !qosFallbackAttempted) {
-                // Single-shot automatic rollback to SYSTEM_DEFAULT (never loops)
-                qosFallbackAttempted = true
-                qosMode = HidQosMode.SYSTEM_DEFAULT
-                trustRepo.setQosMode(HidQosMode.SYSTEM_DEFAULT)
-                val fallbackAccepted = gateway.registerHidApp(
-                    name = "AndroidRemote",
-                    description = "Bluetooth HID Keyboard & Mouse",
-                    provider = "AndroidRemote",
-                    descriptor = HidDescriptor.COMPOSITE_DESCRIPTOR,
-                    qosMode = HidQosMode.SYSTEM_DEFAULT
-                )
-                _diagnostics.update {
-                    it.copy(
-                        qosMode = HidQosMode.SYSTEM_DEFAULT,
-                        isAppRegistered = false,
-                        lastQosNote = if (fallbackAccepted) {
-                            "QoS experimental rechazado en registerApp(); revertido automáticamente a predeterminado del sistema."
-                        } else {
-                            "QoS experimental rechazado y respaldo predeterminado también rechazado en registerApp()."
-                        },
-                        hidAppRegistration = HidDiagnosticRow(
-                            if (fallbackAccepted) HidCapabilityStatus.IN_PROGRESS else HidCapabilityStatus.FAILED,
-                            if (fallbackAccepted) "Fallback SYSTEM_DEFAULT registering..."
-                            else "registerApp() returned false — otra app Bluetooth HID puede seguir registrada."
-                        )
-                    )
-                }
-                return
-            }
 
+        _diagnostics.update { cur ->
+            cur.copy(
+                lifecycle = cur.lifecycle.copy(
+                    lastRegisterReturned = accepted,
+                    lifecycleState = lifecycleState,
+                    registrationGeneration = gen
+                )
+            )
+        }
+
+        if (accepted) {
+            scheduleLifecycleTimeout(gen, registrationTimeoutMs) {
+                onRegistrationTimeout(gen, mode, isFallback)
+            }
+            return
+        }
+
+        // Synchronous registerApp() == false
+        if (!isFallback && mode == HidQosMode.EXPERIMENTAL_LOW_LATENCY && !qosFallbackAttempted) {
+            triggerSingleShotFallbackToDefault(
+                gen = gen,
+                reason = "registerApp() devolvió false de forma síncrona"
+            )
+            return
+        }
+
+        synchronized(lifecycleLock) {
+            if (gen != registrationGeneration) return
             isAppRegistered = false
-            _diagnostics.update {
-                it.copy(
-                    isAppRegistered = false,
-                    hidAppRegistration = HidDiagnosticRow(
-                        HidCapabilityStatus.FAILED,
-                        "registerApp() returned false — otra app Bluetooth HID (como el prototipo aislado) puede seguir registrada. Ciérrala y pulsa Reintentar HID."
+            confirmedRegisteredMode = null
+            lifecycleState = HidRegistrationLifecycleState.RECOVERY_FAILED
+        }
+        _diagnostics.update { cur ->
+            cur.copy(
+                isAppRegistered = false,
+                hidAppRegistration = HidDiagnosticRow(
+                    HidCapabilityStatus.FAILED,
+                    "registerApp() returned false — otra app Bluetooth HID (como el prototipo aislado) puede seguir registrada. Ciérrala y pulsa Reintentar HID."
+                ),
+                lifecycle = cur.lifecycle.copy(
+                    registeredMode = null,
+                    lifecycleState = HidRegistrationLifecycleState.RECOVERY_FAILED,
+                    recoveryOutcome = if (isFallback) "FAILED" else cur.lifecycle.recoveryOutcome
+                )
+            )
+        }
+    }
+
+    private fun triggerSingleShotFallbackToDefault(gen: Long, reason: String) {
+        synchronized(lifecycleLock) {
+            if (gen != registrationGeneration || qosFallbackAttempted || !isProxyConnected) return
+            qosFallbackAttempted = true
+            qosMode = HidQosMode.SYSTEM_DEFAULT
+            activeRegisteringMode = HidQosMode.SYSTEM_DEFAULT
+            trustRepo.setQosMode(HidQosMode.SYSTEM_DEFAULT)
+            lifecycleState = HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT
+        }
+        _diagnostics.update { cur ->
+            cur.copy(
+                qosMode = HidQosMode.SYSTEM_DEFAULT,
+                isAppRegistered = false,
+                lastQosNote = "QoS experimental revertido a predeterminado del sistema ($reason).",
+                hidAppRegistration = HidDiagnosticRow(
+                    HidCapabilityStatus.IN_PROGRESS,
+                    "Fallback SYSTEM_DEFAULT registering..."
+                ),
+                lifecycle = cur.lifecycle.copy(
+                    persistedMode = HidQosMode.SYSTEM_DEFAULT,
+                    registeredMode = null,
+                    connectedMode = null,
+                    lifecycleState = HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT,
+                    rollbackReason = reason
+                )
+            )
+        }
+        beginRegistrationForGeneration(gen, HidQosMode.SYSTEM_DEFAULT, isFallback = true)
+    }
+
+    private fun onUnregisterTimeout(gen: Long) {
+        val mode: HidQosMode
+        synchronized(lifecycleLock) {
+            if (gen != registrationGeneration || lifecycleState != HidRegistrationLifecycleState.UNREGISTERING_FOR_SWITCH) return
+            isAppRegistered = false
+            confirmedRegisteredMode = null
+            mode = activeRegisteringMode
+        }
+        _diagnostics.update { cur ->
+            cur.copy(
+                lifecycle = cur.lifecycle.copy(
+                    timeoutCount = cur.lifecycle.timeoutCount + 1L
+                )
+            )
+        }
+        beginRegistrationForGeneration(gen, mode, isFallback = false)
+    }
+
+    private fun onRegistrationTimeout(gen: Long, mode: HidQosMode, isFallback: Boolean) {
+        synchronized(lifecycleLock) {
+            if (gen != registrationGeneration) return
+            val expectedState = if (isFallback) {
+                HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT
+            } else {
+                HidRegistrationLifecycleState.REGISTERING_REQUESTED
+            }
+            if (lifecycleState != expectedState) return
+        }
+        _diagnostics.update { cur ->
+            cur.copy(
+                lifecycle = cur.lifecycle.copy(
+                    timeoutCount = cur.lifecycle.timeoutCount + 1L
+                )
+            )
+        }
+        if (!isFallback && mode == HidQosMode.EXPERIMENTAL_LOW_LATENCY && !qosFallbackAttempted) {
+            triggerSingleShotFallbackToDefault(gen, reason = "Timeout esperando onAppStatusChanged(true)")
+        } else {
+            synchronized(lifecycleLock) {
+                if (gen != registrationGeneration) return
+                lifecycleState = HidRegistrationLifecycleState.RECOVERY_FAILED
+            }
+            _diagnostics.update { cur ->
+                cur.copy(
+                    lifecycle = cur.lifecycle.copy(
+                        lifecycleState = HidRegistrationLifecycleState.RECOVERY_FAILED,
+                        recoveryOutcome = "TIMEOUT"
                     )
                 )
             }
         }
     }
 
+    private fun onReconnectTimeout(gen: Long) {
+        synchronized(lifecycleLock) {
+            if (gen != registrationGeneration) return
+            if (lifecycleState != HidRegistrationLifecycleState.RECONNECTING_HOST &&
+                lifecycleState != HidRegistrationLifecycleState.RECONNECTING_DEFAULT_FALLBACK
+            ) {
+                return
+            }
+            hostToRestoreAfterLifecycle = null
+            lifecycleState = if (isAppRegistered) {
+                HidRegistrationLifecycleState.REGISTERED_DISCONNECTED
+            } else {
+                HidRegistrationLifecycleState.IDLE
+            }
+        }
+        _connectionState.value = ConnectionState.Disconnected
+        _diagnostics.update { cur ->
+            cur.copy(
+                hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Reconnect timeout — reconexión manual disponible"),
+                lifecycle = cur.lifecycle.copy(
+                    connectedMode = null,
+                    lifecycleState = lifecycleState,
+                    timeoutCount = cur.lifecycle.timeoutCount + 1L,
+                    recoveryOutcome = "TIMEOUT"
+                )
+            )
+        }
+    }
+
+    private fun scheduleLifecycleTimeout(gen: Long, delayMs: Long, onTimeout: () -> Unit) {
+        if (delayMs <= 0L) return
+        synchronized(lifecycleLock) {
+            cancelLifecycleTimeoutLocked()
+            lifecycleTimeoutJob = scope.launch {
+                delay(delayMs)
+                val stillValid = synchronized(lifecycleLock) { gen == registrationGeneration }
+                if (stillValid) {
+                    onTimeout()
+                }
+            }
+        }
+    }
+
+    private fun cancelLifecycleTimeoutLocked() {
+        lifecycleTimeoutJob?.cancel()
+        lifecycleTimeoutJob = null
+    }
+
     override fun onProfileProxyDisconnected() {
-        isProxyConnected = false
-        isAppRegistered = false
+        synchronized(lifecycleLock) {
+            isProxyConnected = false
+            isAppRegistered = false
+            confirmedRegisteredMode = null
+            confirmedConnectedMode = null
+            hostToRestoreAfterLifecycle = null
+            cancelLifecycleTimeoutLocked()
+            lifecycleState = HidRegistrationLifecycleState.IDLE
+        }
         stopPersistentWorker()
         inputState.invalidateSessionImmediately()
         resetPendingMoveMeta()
         _connectionState.value = ConnectionState.Disconnected
-        _diagnostics.update {
-            it.copy(
+        _diagnostics.update { cur ->
+            cur.copy(
                 isProfileReady = false,
                 isAppRegistered = false,
                 connectedHostAddress = null,
                 hidProfileProxy = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Proxy disconnected"),
                 hidAppRegistration = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Unregistered"),
-                hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected")
+                hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected"),
+                lifecycle = cur.lifecycle.copy(
+                    registeredMode = null,
+                    connectedMode = null,
+                    lifecycleState = HidRegistrationLifecycleState.IDLE
+                )
             )
         }
     }
 
     override fun onAppStatusChanged(pluggedHostAddress: String?, registered: Boolean) {
-        isAppRegistered = registered
         if (registered) {
-            awaitingExperimentalQosCallback = false
-            qosFallbackAttempted = false
-            _diagnostics.update {
-                it.copy(
+            val confirmedMode: HidQosMode
+            val gen: Long
+            val hostToRestore: String?
+            val isFallbackReconnect: Boolean
+            synchronized(lifecycleLock) {
+                // Ignore duplicate onAppStatusChanged(true) when already confirmed for the same mode
+                if (isAppRegistered &&
+                    confirmedRegisteredMode == activeRegisteringMode &&
+                    (lifecycleState == HidRegistrationLifecycleState.REGISTERED_DISCONNECTED ||
+                        lifecycleState == HidRegistrationLifecycleState.CONNECTED ||
+                        lifecycleState == HidRegistrationLifecycleState.RECONNECTING_HOST ||
+                        lifecycleState == HidRegistrationLifecycleState.RECONNECTING_DEFAULT_FALLBACK)
+                ) {
+                    return
+                }
+                cancelLifecycleTimeoutLocked()
+                isAppRegistered = true
+                confirmedMode = activeRegisteringMode
+                confirmedRegisteredMode = confirmedMode
+                qosMode = confirmedMode
+                gen = registrationGeneration
+                isFallbackReconnect = lifecycleState == HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT
+
+                val authorized = trustRepo.getAuthorizedProfile()
+                val candidateHost = hostToRestoreAfterLifecycle
+                hostToRestore = if (
+                    !userAbortedRecovery &&
+                    candidateHost != null &&
+                    authorized != null &&
+                    authorized.address.equals(candidateHost, ignoreCase = true)
+                ) {
+                    candidateHost
+                } else {
+                    null
+                }
+                hostToRestoreAfterLifecycle = null
+                lifecycleState = if (hostToRestore != null) {
+                    if (isFallbackReconnect) {
+                        HidRegistrationLifecycleState.RECONNECTING_DEFAULT_FALLBACK
+                    } else {
+                        HidRegistrationLifecycleState.RECONNECTING_HOST
+                    }
+                } else {
+                    HidRegistrationLifecycleState.REGISTERED_DISCONNECTED
+                }
+            }
+
+            _diagnostics.update { cur ->
+                cur.copy(
                     isAppRegistered = true,
-                    qosMode = qosMode,
-                    hidAppRegistration = HidDiagnosticRow(HidCapabilityStatus.OK, "Registered (callback confirmed)")
+                    qosMode = confirmedMode,
+                    hidAppRegistration = HidDiagnosticRow(HidCapabilityStatus.OK, "Registered (callback confirmed)"),
+                    lifecycle = cur.lifecycle.copy(
+                        persistedMode = trustRepo.getQosMode(),
+                        registeredMode = confirmedMode,
+                        lastRegisterCallbackResult = true,
+                        lifecycleState = lifecycleState,
+                        recoveryAttemptCount = if (hostToRestore != null) {
+                            cur.lifecycle.recoveryAttemptCount + 1L
+                        } else {
+                            cur.lifecycle.recoveryAttemptCount
+                        }
+                    )
                 )
             }
+
+            if (hostToRestore != null) {
+                attemptSingleHostRestore(gen, hostToRestore)
+                return
+            }
+
             val target = pendingAutoConnectAddress
             pendingAutoConnectAddress = null
             if (!target.isNullOrBlank()) {
                 connectAuthorizedBluetoothHost(target)
             }
-        } else {
-            val shouldFallbackFromExperimentalQos =
-                awaitingExperimentalQosCallback &&
-                    qosMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY &&
-                    !qosFallbackAttempted &&
-                    isProxyConnected
-            awaitingExperimentalQosCallback = false
+            return
+        }
 
-            stopPersistentWorker()
-            inputState.invalidateSessionImmediately()
-            resetPendingMoveMeta()
-            _connectionState.value = ConnectionState.Disconnected
+        // registered == false
+        val currentState: HidRegistrationLifecycleState
+        val gen: Long
+        val modeBeingRegistered: HidQosMode
+        synchronized(lifecycleLock) {
+            currentState = lifecycleState
+            gen = registrationGeneration
+            modeBeingRegistered = activeRegisteringMode
+            isAppRegistered = false
+            confirmedRegisteredMode = null
+            confirmedConnectedMode = null
+            cancelLifecycleTimeoutLocked()
+        }
 
-            if (shouldFallbackFromExperimentalQos) {
-                qosFallbackAttempted = true
-                qosMode = HidQosMode.SYSTEM_DEFAULT
-                trustRepo.setQosMode(HidQosMode.SYSTEM_DEFAULT)
-                val fallbackAccepted = gateway.registerHidApp(
-                    name = "AndroidRemote",
-                    description = "Bluetooth HID Keyboard & Mouse",
-                    provider = "AndroidRemote",
-                    descriptor = HidDescriptor.COMPOSITE_DESCRIPTOR,
-                    qosMode = HidQosMode.SYSTEM_DEFAULT
-                )
-                _diagnostics.update {
-                    it.copy(
-                        isAppRegistered = false,
-                        connectedHostAddress = null,
-                        qosMode = HidQosMode.SYSTEM_DEFAULT,
-                        lastQosNote = "QoS experimental rechazado en callback; revertido automáticamente a predeterminado del sistema.",
-                        hidAppRegistration = HidDiagnosticRow(
-                            if (fallbackAccepted) HidCapabilityStatus.IN_PROGRESS else HidCapabilityStatus.FAILED,
-                            if (fallbackAccepted) "Fallback SYSTEM_DEFAULT registering..." else "Fallback registerApp() failed"
-                        ),
-                        hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected")
-                    )
-                }
-                return
-            }
-
-            _diagnostics.update {
-                it.copy(
+        // Case 1: Expected unregister confirmation during serialized QoS switch!
+        if (currentState == HidRegistrationLifecycleState.UNREGISTERING_FOR_SWITCH && isProxyConnected) {
+            _diagnostics.update { cur ->
+                cur.copy(
                     isAppRegistered = false,
-                    connectedHostAddress = null,
-                    hidAppRegistration = HidDiagnosticRow(
-                        HidCapabilityStatus.FAILED,
-                        "Registro HID perdido o reemplazado por otra app Bluetooth HID. Pulsa Reintentar HID."
-                    ),
-                    hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected")
+                    lifecycle = cur.lifecycle.copy(
+                        registeredMode = null,
+                        connectedMode = null,
+                        lastRegisterCallbackResult = false
+                    )
                 )
+            }
+            beginRegistrationForGeneration(gen, modeBeingRegistered, isFallback = false)
+            return
+        }
+
+        stopPersistentWorker()
+        inputState.invalidateSessionImmediately()
+        resetPendingMoveMeta()
+        _connectionState.value = ConnectionState.Disconnected
+
+        // Case 2: Genuine asynchronous rejection during experimental QoS registration -> single-shot rollback
+        if (currentState == HidRegistrationLifecycleState.REGISTERING_REQUESTED &&
+            modeBeingRegistered == HidQosMode.EXPERIMENTAL_LOW_LATENCY &&
+            !qosFallbackAttempted &&
+            isProxyConnected
+        ) {
+            _diagnostics.update { cur ->
+                cur.copy(
+                    lifecycle = cur.lifecycle.copy(
+                        lastRegisterCallbackResult = false
+                    )
+                )
+            }
+            triggerSingleShotFallbackToDefault(gen, reason = "Rechazo asíncrono en onAppStatusChanged(false)")
+            return
+        }
+
+        // Case 3: Fallback itself rejected or unexpected external unregistration -> stop cleanly (zero loop)
+        synchronized(lifecycleLock) {
+            lifecycleState = if (currentState == HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT) {
+                HidRegistrationLifecycleState.RECOVERY_FAILED
+            } else {
+                HidRegistrationLifecycleState.IDLE
+            }
+            hostToRestoreAfterLifecycle = null
+        }
+
+        _diagnostics.update { cur ->
+            cur.copy(
+                isAppRegistered = false,
+                connectedHostAddress = null,
+                hidAppRegistration = HidDiagnosticRow(
+                    HidCapabilityStatus.FAILED,
+                    "Registro HID perdido o reemplazado por otra app Bluetooth HID. Pulsa Reintentar HID."
+                ),
+                hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected"),
+                lifecycle = cur.lifecycle.copy(
+                    registeredMode = null,
+                    connectedMode = null,
+                    lastRegisterCallbackResult = false,
+                    lifecycleState = lifecycleState,
+                    recoveryOutcome = if (lifecycleState == HidRegistrationLifecycleState.RECOVERY_FAILED) "FAILED" else cur.lifecycle.recoveryOutcome
+                )
+            )
+        }
+    }
+
+    private fun attemptSingleHostRestore(gen: Long, authorizedAddress: String) {
+        val authorized = trustRepo.getAuthorizedProfile()
+        if (authorized == null || !authorized.address.equals(authorizedAddress, ignoreCase = true) || userAbortedRecovery) {
+            synchronized(lifecycleLock) {
+                if (gen == registrationGeneration) {
+                    lifecycleState = HidRegistrationLifecycleState.REGISTERED_DISCONNECTED
+                }
+            }
+            return
+        }
+
+        val accepted = gateway.connectHost(authorized.address)
+        if (!accepted) {
+            synchronized(lifecycleLock) {
+                if (gen == registrationGeneration) {
+                    lifecycleState = HidRegistrationLifecycleState.REGISTERED_DISCONNECTED
+                }
+            }
+            _connectionState.value = ConnectionState.Disconnected
+            _diagnostics.update { cur ->
+                cur.copy(
+                    hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Host no disponible tras cambio QoS — reconexión manual disponible"),
+                    lifecycle = cur.lifecycle.copy(
+                        connectedMode = null,
+                        lifecycleState = HidRegistrationLifecycleState.REGISTERED_DISCONNECTED,
+                        recoveryOutcome = "HOST_UNAVAILABLE"
+                    )
+                )
+            }
+        } else {
+            _connectionState.value = ConnectionState.Connecting(
+                channel = ConnectionChannel.BLUETOOTH,
+                target = authorized.displayName,
+                attempt = 1
+            )
+            _diagnostics.update { cur ->
+                cur.copy(
+                    hidConnection = HidDiagnosticRow(HidCapabilityStatus.IN_PROGRESS, "Reconnecting (${authorized.displayName})..."),
+                    lifecycle = cur.lifecycle.copy(
+                        lastConnectionTransition = "RECONNECT_REQUESTED"
+                    )
+                )
+            }
+            scheduleLifecycleTimeout(gen, reconnectTimeoutMs) {
+                onReconnectTimeout(gen)
             }
         }
     }
@@ -779,6 +1248,17 @@ class BluetoothHidTransport(
                 }
             }
             BluetoothHidLinkStage.CONNECTED -> {
+                val activeConnectedMode: HidQosMode?
+                val wasRecovering: Boolean
+                synchronized(lifecycleLock) {
+                    cancelLifecycleTimeoutLocked()
+                    wasRecovering = lifecycleState == HidRegistrationLifecycleState.RECONNECTING_HOST ||
+                        lifecycleState == HidRegistrationLifecycleState.RECONNECTING_DEFAULT_FALLBACK
+                    activeConnectedMode = confirmedRegisteredMode ?: qosMode
+                    confirmedConnectedMode = activeConnectedMode
+                    hostToRestoreAfterLifecycle = null
+                    lifecycleState = HidRegistrationLifecycleState.CONNECTED
+                }
                 inputState.onAuthorizedHostConnected(hostAddress)
                 resetPendingMoveMeta()
                 perfTracker.reset()
@@ -794,32 +1274,62 @@ class BluetoothHidTransport(
                     pcName = authorized.displayName,
                     receiverId = hostAddress
                 )
-                _diagnostics.update {
-                    it.copy(
+                _diagnostics.update { cur ->
+                    cur.copy(
                         connectedHostAddress = hostAddress,
                         perfSnapshot = perfTracker.snapshot(),
                         stageCDSnapshot = stageCDTelemetry.snapshot(),
-                        hidConnection = HidDiagnosticRow(HidCapabilityStatus.OK, "Connected (${authorized.displayName})")
+                        hidConnection = HidDiagnosticRow(HidCapabilityStatus.OK, "Connected (${authorized.displayName})"),
+                        lifecycle = cur.lifecycle.copy(
+                            connectedMode = activeConnectedMode,
+                            lifecycleState = HidRegistrationLifecycleState.CONNECTED,
+                            lastConnectionTransition = "CONNECTED",
+                            recoveryOutcome = if (wasRecovering) "RECONNECTED" else cur.lifecycle.recoveryOutcome
+                        )
                     )
                 }
                 ensurePersistentWorkerRunning(hostAddress)
             }
             BluetoothHidLinkStage.DISCONNECTING -> {
-                _diagnostics.update {
-                    it.copy(hidConnection = HidDiagnosticRow(HidCapabilityStatus.IN_PROGRESS, "Disconnecting..."))
+                _diagnostics.update { cur ->
+                    cur.copy(
+                        hidConnection = HidDiagnosticRow(HidCapabilityStatus.IN_PROGRESS, "Disconnecting..."),
+                        lifecycle = cur.lifecycle.copy(lastConnectionTransition = "DISCONNECTING")
+                    )
                 }
             }
             BluetoothHidLinkStage.DISCONNECTED -> {
+                val nextLifecycleState: HidRegistrationLifecycleState
+                synchronized(lifecycleLock) {
+                    confirmedConnectedMode = null
+                    // Preserve active switch/registration states if disconnect happened during QoS switch
+                    nextLifecycleState = when (lifecycleState) {
+                        HidRegistrationLifecycleState.UNREGISTERING_FOR_SWITCH,
+                        HidRegistrationLifecycleState.REGISTERING_REQUESTED,
+                        HidRegistrationLifecycleState.REGISTERING_FALLBACK_DEFAULT -> lifecycleState
+                        else -> {
+                            cancelLifecycleTimeoutLocked()
+                            if (isAppRegistered) HidRegistrationLifecycleState.REGISTERED_DISCONNECTED
+                            else HidRegistrationLifecycleState.IDLE
+                        }
+                    }
+                    lifecycleState = nextLifecycleState
+                }
                 stopPersistentWorker()
                 inputState.invalidateSessionImmediately()
                 resetPendingMoveMeta()
                 _connectionState.value = ConnectionState.Disconnected
-                _diagnostics.update {
-                    it.copy(
+                _diagnostics.update { cur ->
+                    cur.copy(
                         connectedHostAddress = null,
                         perfSnapshot = perfTracker.snapshot(),
                         stageCDSnapshot = stageCDTelemetry.snapshot(),
-                        hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected")
+                        hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected"),
+                        lifecycle = cur.lifecycle.copy(
+                            connectedMode = null,
+                            lifecycleState = nextLifecycleState,
+                            lastConnectionTransition = "DISCONNECTED"
+                        )
                     )
                 }
             }
@@ -1077,6 +1587,8 @@ class BluetoothHidTransport(
     companion object {
         const val DEFAULT_PROXY_TIMEOUT_MS = 2500L
         const val DEFAULT_MAX_PROXY_RETRIES = 3
+        const val DEFAULT_REGISTRATION_TIMEOUT_MS = 3500L
+        const val DEFAULT_RECONNECT_TIMEOUT_MS = 5000L
         const val HID_ERR_INVALID_REPORT_ID: Byte = 0x02
         const val HID_ERR_UNSUPPORTED_REQUEST: Byte = 0x03
     }

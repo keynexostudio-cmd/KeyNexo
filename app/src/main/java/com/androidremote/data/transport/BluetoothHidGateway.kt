@@ -191,7 +191,10 @@ class AndroidBluetoothHidGateway(context: Context) : BluetoothHidGateway {
             BluetoothHidDevice.SUBCLASS1_COMBO,
             descriptor
         )
-        val inQos: BluetoothHidDeviceAppQosSettings? = when (qosMode) {
+        // Per official Android BluetoothHidDevice API / AOSP HidDeviceService:
+        // - inQos  = Host -> Android HID Device (incoming to Android)
+        // - outQos = Android HID Device -> Windows HID Host (outgoing mouse/keyboard reports)
+        val outQos: BluetoothHidDeviceAppQosSettings? = when (qosMode) {
             HidQosMode.SYSTEM_DEFAULT -> null
             HidQosMode.EXPERIMENTAL_LOW_LATENCY -> BluetoothHidDeviceAppQosSettings(
                 BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT,
@@ -239,7 +242,7 @@ class AndroidBluetoothHidGateway(context: Context) : BluetoothHidGateway {
             }
         }
         return try {
-            proxy.registerApp(sdp, inQos, null, callbackExecutor, callback)
+            proxy.registerApp(sdp, null, outQos, callbackExecutor, callback)
         } catch (_: SecurityException) {
             false
         }

@@ -161,7 +161,7 @@ class PhaseD34BluetoothHidAndTransportTest {
             val repo = FakeBtTrustRepo().apply {
                 saveAuthorizedProfile("11:22:33:44:55:66", "Lenovo-Win11", HidKeyboardLayout.ES_LATAM)
             }
-            val transport = BluetoothHidTransport(gw, repo, scope)
+            val transport = BluetoothHidTransport(gw, repo, scope, reportDispatcher = Dispatchers.Unconfined)
 
             transport.onProfileProxyConnected()
             transport.onAppStatusChanged(null, true)

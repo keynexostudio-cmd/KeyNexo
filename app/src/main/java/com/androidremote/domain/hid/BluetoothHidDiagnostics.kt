@@ -64,6 +64,46 @@ enum class HidQosMode(val prefValue: String) {
     }
 }
 
+/**
+ * Explicit registration & QoS switch lifecycle states (Phase D.3.4.8).
+ * Guarantees serialized unregister -> callback -> register -> callback -> optional single reconnect.
+ */
+enum class HidRegistrationLifecycleState {
+    IDLE,
+    REGISTERED_DISCONNECTED,
+    CONNECTED,
+    UNREGISTERING_FOR_SWITCH,
+    REGISTERING_REQUESTED,
+    RECONNECTING_HOST,
+    REGISTERING_FALLBACK_DEFAULT,
+    RECONNECTING_DEFAULT_FALLBACK,
+    RECOVERY_FAILED
+}
+
+data class HidLifecycleDiagnostics(
+    val requestedMode: HidQosMode = HidQosMode.DEFAULT,
+    val previousMode: HidQosMode = HidQosMode.DEFAULT,
+    val persistedMode: HidQosMode = HidQosMode.DEFAULT,
+    val registeredMode: HidQosMode? = null,
+    val connectedMode: HidQosMode? = null,
+    val lifecycleState: HidRegistrationLifecycleState = HidRegistrationLifecycleState.IDLE,
+    val registrationGeneration: Long = 0L,
+    val lastUnregisterReturned: Boolean? = null,
+    val lastRegisterReturned: Boolean? = null,
+    val lastRegisterCallbackResult: Boolean? = null,
+    val lastConnectionTransition: String = "-",
+    val timeoutCount: Long = 0L,
+    val rollbackReason: String = "",
+    val recoveryAttemptCount: Long = 0L,
+    val recoveryOutcome: String = "NONE"
+) {
+    fun formatSpanishCompact(): String = buildString {
+        appendLine("Ciclo HID: estado=$lifecycleState | gen=$registrationGeneration | unregRet=${lastUnregisterReturned ?: "-"} | regRet=${lastRegisterReturned ?: "-"} | regCb=${lastRegisterCallbackResult ?: "-"} | conn=$lastConnectionTransition")
+        appendLine("Modos QoS: Solicitado=$requestedMode | Persistido=$persistedMode | Registrado=${registeredMode ?: "NINGUNO"} | Conectado=${connectedMode ?: "NINGUNO"} (prev=$previousMode)")
+        appendLine("Recuperación: intentos=$recoveryAttemptCount | resultado=$recoveryOutcome | timeouts=$timeoutCount${if (rollbackReason.isNotBlank()) " | rollback=$rollbackReason" else ""}")
+    }.trimEnd()
+}
+
 data class BondedBluetoothHost(
     val address: String,
     val name: String,
@@ -105,6 +145,7 @@ data class BluetoothHidDiagnosticsState(
     val targetFrequency: HidReportFrequency = HidReportFrequency.DEFAULT,
     val qosMode: HidQosMode = HidQosMode.DEFAULT,
     val lastQosNote: String = "",
+    val lifecycle: HidLifecycleDiagnostics = HidLifecycleDiagnostics(),
     val reportsAccepted: Long = 0L,
     val reportsFailed: Long = 0L,
     val perfSnapshot: BluetoothHidPerfSnapshot = BluetoothHidPerfSnapshot(),
@@ -120,7 +161,7 @@ data class BluetoothHidDiagnosticsState(
         scrollOverride: ScrollDiagnosticsSnapshot? = null,
         speedOverride: SpeedBreakdownSnapshot? = null
     ): String = buildString {
-        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.7) ===")
+        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.8) ===")
         appendLine("Device: $deviceSummary")
         appendLine("1. API: [${apiSupport.status}] ${apiSupport.detail}")
         appendLine("2. Adapter: [${adapterAvailable.status}] ${adapterAvailable.detail}")
@@ -139,11 +180,12 @@ data class BluetoothHidDiagnosticsState(
             "HYBRID (${targetFrequency.hz} Hz)"
         }
         val qosDesc = if (qosMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY) {
-            "EXPERIMENTAL_LOW_LATENCY (Best-Effort 7.5ms)"
+            "EXPERIMENTAL_LOW_LATENCY (outQos Best-Effort 7.5ms)"
         } else {
             "SYSTEM_DEFAULT (null)"
         }
         appendLine("Protocol: $protocolMode | Mode: $modeDesc | QoS: $qosDesc | Session: ${String.format(java.util.Locale.US, "%.1fs", stageCDSnapshot.sessionDurationSec)}")
+        appendLine(lifecycle.formatSpanishCompact())
         if (lastQosNote.isNotBlank()) {
             appendLine("QoS Note: $lastQosNote")
         }

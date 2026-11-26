@@ -159,6 +159,8 @@ class PhaseD347QosAndSharedPipelineTest {
             bt.onConnectionStateChanged(TEST_HOST, BluetoothHidLinkStage.CONNECTED)
 
             bt.setQosMode(HidQosMode.EXPERIMENTAL_LOW_LATENCY)
+            // Deliver expected asynchronous unregister confirmation before registerApp() is invoked
+            bt.onAppStatusChanged(null, false)
 
             assertEquals(1, gw.unregisterCount)
             assertEquals(listOf(HidQosMode.SYSTEM_DEFAULT, HidQosMode.EXPERIMENTAL_LOW_LATENCY), gw.registerCalls)
@@ -183,6 +185,8 @@ class PhaseD347QosAndSharedPipelineTest {
             gw.registerCalls.clear()
 
             bt.setQosMode(HidQosMode.EXPERIMENTAL_LOW_LATENCY)
+            // Deliver expected unregister confirmation -> triggers registerApp(EXPERIMENTAL) which returns false -> fallback
+            bt.onAppStatusChanged(null, false)
 
             assertEquals(listOf(HidQosMode.EXPERIMENTAL_LOW_LATENCY, HidQosMode.SYSTEM_DEFAULT), gw.registerCalls)
             assertEquals(HidQosMode.SYSTEM_DEFAULT, bt.getQosMode())
@@ -206,7 +210,9 @@ class PhaseD347QosAndSharedPipelineTest {
             gw.registerCalls.clear()
 
             bt.setQosMode(HidQosMode.EXPERIMENTAL_LOW_LATENCY)
-            // Simulate stack asynchronously rejecting experimental QoS registration
+            // 1. Expected unregister confirmation -> triggers registerApp(EXPERIMENTAL)
+            bt.onAppStatusChanged(null, false)
+            // 2. Simulate stack asynchronously rejecting experimental QoS registration -> triggers fallback
             bt.onAppStatusChanged(null, false)
 
             assertEquals(listOf(HidQosMode.EXPERIMENTAL_LOW_LATENCY, HidQosMode.SYSTEM_DEFAULT), gw.registerCalls)

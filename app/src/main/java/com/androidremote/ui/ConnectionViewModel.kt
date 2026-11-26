@@ -247,6 +247,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     )
     private val _personalDictionaryEnabled = MutableStateFlow(personalDictionary.isEnabled)
     val personalDictionaryEnabled: StateFlow<Boolean> = _personalDictionaryEnabled.asStateFlow()
+    private val _autoLearningEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_LEARNING_ENABLED, false))
+    val autoLearningEnabled: StateFlow<Boolean> = _autoLearningEnabled.asStateFlow()
     private val _personalDictionaryWords = MutableStateFlow(personalDictionary.allWords())
     val personalDictionaryWords: StateFlow<List<PersonalWordEntry>> = _personalDictionaryWords.asStateFlow()
 
@@ -1023,7 +1025,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         personalDictionary.setEnabled(enabled)
         _personalDictionaryEnabled.value = enabled
         prefs.edit().putBoolean(KEY_PERSONAL_DICT_ENABLED, enabled).apply()
+        if (!enabled && _autoLearningEnabled.value) {
+            updateAutoLearningEnabled(false)
+        }
         publishPredictionState(predictionCoordinator.refreshSuggestions())
+    }
+
+    fun updateAutoLearningEnabled(enabled: Boolean) {
+        _autoLearningEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_AUTO_LEARNING_ENABLED, enabled).apply()
     }
 
     fun addPersonalDictionaryWord(word: String): Boolean {
@@ -3049,6 +3059,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_KEYBOARD_PREDICTION_SPELLING = "keyboard_prediction_spelling"
         private const val KEY_PERSONAL_DICT_ENABLED = "keyboard_personal_dict_enabled"
         private const val KEY_PERSONAL_DICT_WORDS = "keyboard_personal_dict_words"
+        private const val KEY_AUTO_LEARNING_ENABLED = "keyboard_auto_learning_enabled"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 16L
         private const val CLICK_DEBOUNCE_MS = 100L

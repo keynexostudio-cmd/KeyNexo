@@ -444,6 +444,11 @@
     <string name="kb_pred_personal_add">Add</string>
     <string name="kb_pred_personal_remove">Remove</string>
     <string name="kb_pred_personal_clear_all">Clear saved words</string>
+    <string name="kb_pred_auto_learn_label">Automatic vocabulary learning</string>
+    <string name="kb_pred_auto_learn_desc">Off by default. Learns single new words repeated 3+ times locally. Note: AndroidRemote cannot detect Windows password fields.</string>
+    <string name="kb_pred_personal_clear_confirm_title">Clear personal dictionary?</string>
+    <string name="kb_pred_personal_clear_confirm_body">All privately saved words on this device will be permanently removed.</string>
+    <string name="kb_pred_personal_clear_confirm_btn">Clear</string>
     <string name="kb_edu_unavailable">Educational definition is not available locally for this word.</string>
     <string name="kb_edu_examples_title">Examples:</string>
     <string name="kb_edu_tip_prefix">Writing tip:</string>

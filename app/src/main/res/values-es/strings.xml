@@ -444,6 +444,11 @@
     <string name="kb_pred_personal_add">Añadir</string>
     <string name="kb_pred_personal_remove">Eliminar</string>
     <string name="kb_pred_personal_clear_all">Borrar todas las palabras</string>
+    <string name="kb_pred_auto_learn_label">Aprendizaje automático de vocabulario</string>
+    <string name="kb_pred_auto_learn_desc">Desactivado por defecto. Aprende localmente palabras nuevas repetidas 3+ veces. Nota: AndroidRemote no puede detectar campos de contraseña en Windows.</string>
+    <string name="kb_pred_personal_clear_confirm_title">¿Borrar diccionario personal?</string>
+    <string name="kb_pred_personal_clear_confirm_body">Se eliminarán permanentemente todas las palabras guardadas localmente en este dispositivo.</string>
+    <string name="kb_pred_personal_clear_confirm_btn">Borrar</string>
     <string name="kb_edu_unavailable">La definición educativa no está disponible localmente para esta palabra.</string>
     <string name="kb_edu_examples_title">Ejemplos:</string>
     <string name="kb_edu_tip_prefix">Consejo:</string>

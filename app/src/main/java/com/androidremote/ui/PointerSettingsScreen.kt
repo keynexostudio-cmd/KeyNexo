@@ -458,8 +458,9 @@ fun KeyboardSettingsSection(
     val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
     val predictionConfig by viewModel.keyboardPredictionConfig.collectAsState()
     val personalDictEnabled by viewModel.personalDictionaryEnabled.collectAsState()
-    val personalDictWords by viewModel.personalDictionaryWords.collectAsState()
+    val autoLearningEnabled by viewModel.autoLearningEnabled.collectAsState()
     var newPersonalWordInput by remember { mutableStateOf("") }
+    var showClearPersonalDialog by remember { mutableStateOf(false) }
     val isWorkspaceSwapped by viewModel.isWorkspaceSwapped.collectAsState()
     val context = LocalContext.current
     val view = LocalView.current
@@ -750,6 +751,12 @@ fun KeyboardSettingsSection(
                     onCheckedChange = viewModel::updatePersonalDictionaryEnabled
                 )
                 if (personalDictEnabled) {
+                    SettingToggleRow(
+                        label = stringResource(R.string.kb_pred_auto_learn_label),
+                        description = stringResource(R.string.kb_pred_auto_learn_desc),
+                        checked = autoLearningEnabled,
+                        onCheckedChange = viewModel::updateAutoLearningEnabled
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -773,32 +780,36 @@ fun KeyboardSettingsSection(
                             Text(stringResource(R.string.kb_pred_personal_add))
                         }
                     }
-                    if (personalDictWords.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            personalDictWords.take(20).forEach { entry ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = entry.word,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    TextButton(onClick = { viewModel.removePersonalDictionaryWord(entry.word) }) {
-                                        Text(stringResource(R.string.kb_pred_personal_remove))
-                                    }
+                    // Fase D.4.3 Checkpoint C: sin lista persistente de palabras guardadas en Ajustes;
+                    // borrado protegido con confirmación explícita.
+                    OutlinedButton(
+                        onClick = { showClearPersonalDialog = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.kb_pred_personal_clear_all))
+                    }
+                }
+                if (showClearPersonalDialog) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showClearPersonalDialog = false },
+                        title = { Text(stringResource(R.string.kb_pred_personal_clear_confirm_title)) },
+                        text = { Text(stringResource(R.string.kb_pred_personal_clear_confirm_body)) },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    viewModel.clearPersonalDictionary()
+                                    showClearPersonalDialog = false
                                 }
-                            }
-                            OutlinedButton(
-                                onClick = viewModel::clearPersonalDictionary,
-                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(stringResource(R.string.kb_pred_personal_clear_all))
+                                Text(stringResource(R.string.kb_pred_personal_clear_confirm_btn))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showClearPersonalDialog = false }) {
+                                Text(stringResource(R.string.kb_edu_close))
                             }
                         }
-                    }
+                    )
                 }
             }
         }

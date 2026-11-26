@@ -69,11 +69,34 @@ class OfflineBilingualPredictionEngine(
     private var englishIndex: OfflineLexiconIndex = OfflineLexiconIndex.build("en", coreEnglishEntries)
 
     @Volatile
+    private var expandedSpanishContext: OfflineContextGraph = OfflineContextGraph.empty("es")
+
+    @Volatile
+    private var expandedEnglishContext: OfflineContextGraph = OfflineContextGraph.empty("en")
+
+    @Volatile
     private var expandedLoaded: Boolean = false
 
     val spanishVocabularySize: Int get() = spanishIndex.entryCount
     val englishVocabularySize: Int get() = englishIndex.entryCount
     val isExpandedDictionaryLoaded: Boolean get() = expandedLoaded
+
+    fun loadExpandedContextGraphs(spanishStream: InputStream?, englishStream: InputStream?) {
+        if (spanishStream != null) {
+            expandedSpanishContext = OfflineContextGraph.loadFromGzipTsv(spanishStream, "es")
+        }
+        if (englishStream != null) {
+            expandedEnglishContext = OfflineContextGraph.loadFromGzipTsv(englishStream, "en")
+        }
+    }
+
+    fun loadExpandedContextFromAssets(assets: AssetManager): Boolean {
+        val es = OfflineContextGraph.loadFromAssets(assets, OfflineContextGraph.ASSET_CONTEXT_ES, "es")
+        val en = OfflineContextGraph.loadFromAssets(assets, OfflineContextGraph.ASSET_CONTEXT_EN, "en")
+        if (es != null) expandedSpanishContext = es
+        if (en != null) expandedEnglishContext = en
+        return es != null || en != null
+    }
 
     fun setPersonalizedProvider(provider: PersonalizedDictionaryProvider?) {
         personalizedProvider = provider
@@ -495,28 +518,53 @@ class OfflineBilingualPredictionEngine(
         fun collectLanguage(
             trigrams: Map<String, List<NextWordCandidate>>,
             bigrams: Map<String, List<NextWordCandidate>>,
+            expandedGraph: OfflineContextGraph,
             langBonus: Int
         ) {
             if (lastPair != null) {
+                for (e in expandedGraph.lookupTrigram(lastPair)) {
+                    candidates.add(
+                        WordSuggestion(
+                            text = e.word,
+                            languageCode = e.languageCode,
+                            score = e.score + langBonus + 240,
+                            replacesCurrentWord = false,
+                            kind = SuggestionKind.NEXT_WORD
+                        )
+                    )
+                }
                 addNextCandidates(trigrams, lastPair, langBonus = langBonus, contextBonus = 220)
+            }
+            for (e in expandedGraph.lookupBigram(lastWord)) {
+                candidates.add(
+                    WordSuggestion(
+                        text = e.word,
+                        languageCode = e.languageCode,
+                        score = e.score + langBonus + 20,
+                        replacesCurrentWord = false,
+                        kind = SuggestionKind.NEXT_WORD
+                    )
+                )
             }
             addNextCandidates(bigrams, lastWord, langBonus = langBonus, contextBonus = 0)
         }
 
+        val esCtx = expandedSpanishContext
+        val enCtx = expandedEnglishContext
         when (config.language) {
             PredictionLanguage.SPANISH_FIRST -> {
-                collectLanguage(SPANISH_TRIGRAMS, SPANISH_BIGRAMS, langBonus = 400)
-                collectLanguage(ENGLISH_TRIGRAMS, ENGLISH_BIGRAMS, langBonus = 0)
+                collectLanguage(SPANISH_TRIGRAMS, SPANISH_BIGRAMS, esCtx, langBonus = 400)
+                collectLanguage(ENGLISH_TRIGRAMS, ENGLISH_BIGRAMS, enCtx, langBonus = 0)
             }
             PredictionLanguage.ENGLISH_FIRST -> {
-                collectLanguage(ENGLISH_TRIGRAMS, ENGLISH_BIGRAMS, langBonus = 400)
-                collectLanguage(SPANISH_TRIGRAMS, SPANISH_BIGRAMS, langBonus = 0)
+                collectLanguage(ENGLISH_TRIGRAMS, ENGLISH_BIGRAMS, enCtx, langBonus = 400)
+                collectLanguage(SPANISH_TRIGRAMS, SPANISH_BIGRAMS, esCtx, langBonus = 0)
             }
             PredictionLanguage.SPANISH_ONLY -> {
-                collectLanguage(SPANISH_TRIGRAMS, SPANISH_BIGRAMS, langBonus = 400)
+                collectLanguage(SPANISH_TRIGRAMS, SPANISH_BIGRAMS, esCtx, langBonus = 400)
             }
             PredictionLanguage.ENGLISH_ONLY -> {
-                collectLanguage(ENGLISH_TRIGRAMS, ENGLISH_BIGRAMS, langBonus = 400)
+                collectLanguage(ENGLISH_TRIGRAMS, ENGLISH_BIGRAMS, enCtx, langBonus = 400)
             }
         }
 

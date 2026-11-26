@@ -280,6 +280,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         // sin bloquear el hilo principal de Compose; mientras termina, operan los léxicos base inmediatos.
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             predictionEngine.loadExpandedDictionariesFromAssets(appContext.assets)
+            predictionEngine.loadExpandedContextFromAssets(appContext.assets)
             educationalDictionary.loadFromAssets(appContext.assets)
         }
     }

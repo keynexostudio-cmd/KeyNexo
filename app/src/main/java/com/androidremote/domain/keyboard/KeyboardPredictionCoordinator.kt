@@ -62,6 +62,39 @@ class KeyboardPredictionCoordinator(
         )
     }
 
+    /**
+     * Unified text-input handler supporting conservative smart-punctuation rewriting after an
+     * AndroidRemote auto-inserted space (e.g. "Hola " + "," -> 1 BACKSPACE + ", " = "Hola, ";
+     * "Hola " + "." -> 1 BACKSPACE + "." = "Hola."). Never deletes manually entered spaces.
+     */
+    fun onTextInput(
+        text: String,
+        isConnected: Boolean,
+        sendBackspace: () -> Unit,
+        sendUnicodeText: (String) -> Unit
+    ): List<WordSuggestion> {
+        if (text.isEmpty() || !isConnected) return suggestions
+        val prevState = tracker.predictionContextState(config)
+        val beforeCount = suggestions.size
+        stateGeneration++
+
+        val smartPlan = tracker.computeSmartPunctuationPlan(text)
+        if (smartPlan != null) {
+            repeat(smartPlan.backspacesToSend) { sendBackspace() }
+            sendUnicodeText(smartPlan.textToInsert)
+            val endsWithAutoSpace = smartPlan.textToInsert.endsWith(' ')
+            tracker.onTextCommitted(smartPlan.textToInsert, markTrailingSpaceAsAuto = endsWithAutoSpace)
+        } else {
+            sendUnicodeText(text)
+            tracker.onTextCommitted(text, markTrailingSpaceAsAuto = false)
+        }
+        return refreshInternal(
+            selectedKind = null,
+            previousState = prevState,
+            candidatesBefore = beforeCount
+        )
+    }
+
     fun onVirtualKeySent(keyCode: String, modifierMask: Int): List<WordSuggestion> {
         val prevState = tracker.predictionContextState(config)
         val beforeCount = suggestions.size

@@ -2252,9 +2252,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun onKeyboardTextInput(text: String) {
         if (text.isEmpty()) return
         val transport = transportRef.value ?: return
-        if (_connectionState.value !is ConnectionState.Connected) return
-        transport.sendUnicodeText(text)
-        publishPredictionState(predictionCoordinator.onTextCommitted(text))
+        val connected = _connectionState.value is ConnectionState.Connected
+        if (!connected) return
+        val next = predictionCoordinator.onTextInput(
+            text = text,
+            isConnected = true,
+            sendBackspace = { transport.sendVirtualKey("BACKSPACE", KeyboardModifierMask.NONE) },
+            sendUnicodeText = { toSend -> transport.sendUnicodeText(toSend) }
+        )
+        publishPredictionState(next)
     }
 
     fun onKeyboardVirtualKey(keyCode: String, modifierMask: Int = 0) {

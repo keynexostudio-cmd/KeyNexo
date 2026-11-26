@@ -21,6 +21,16 @@ data class SuggestionApplyPlan(
 )
 
 /**
+ * Conservative rewrite plan when the user types attaching punctuation (',', '.', '?', '!', ';', ':')
+ * immediately after an AndroidRemote auto-inserted trailing space (Phase D.4.2 Checkpoint A).
+ * Never removes manually entered or externally modified spaces.
+ */
+data class SmartPunctuationPlan(
+    val backspacesToSend: Int,
+    val textToInsert: String
+)
+
+/**
  * Bounded, transport-agnostic local typing-context tracker for a remote keyboard
  * (Phases D.4.0 / D.4.1 / D.4.1.1).
  *
@@ -46,6 +56,7 @@ class RemoteTypingContextTracker(
     private val recentWords = ArrayDeque<String>(MAX_RECENT_WORDS + 1)
     private var synchronized: Boolean = true
     private var hasTrailingSpace: Boolean = false
+    private var lastSpaceWasAutoInserted: Boolean = false
     private var lastOpenedPunctuation: Char? = null
     private var awaitingSentenceStart: Boolean = false
     private var lastTerminalPhrase: String? = null
@@ -54,6 +65,7 @@ class RemoteTypingContextTracker(
     val currentWord: String get() = if (synchronized) buffer.toString() else ""
     val lastCommittedWords: List<String> get() = if (synchronized) recentWords.toList() else emptyList()
     val isContextSynchronized: Boolean get() = synchronized
+    val isAutoSpaceActive: Boolean get() = synchronized && hasTrailingSpace && lastSpaceWasAutoInserted
     val invalidationReason: String? get() = lastInvalidationReason
 
     fun predictionContextState(config: KeyboardPredictionConfig): PredictionContextState {
@@ -81,7 +93,32 @@ class RemoteTypingContextTracker(
         return PredictionContextState.IDLE
     }
 
-    fun onTextCommitted(text: String) {
+    /**
+     * Computes a conservative smart-punctuation rewrite plan when the user types attaching
+     * punctuation (',', ';', ':', '.', '?', '!') immediately after an auto-inserted trailing space.
+     *
+     * - Returns null whenever the preceding space was typed manually, context is unsynchronized,
+     *   or a word is currently being typed.
+     * - For mid-sentence punctuation (',', ';', ':'): deletes the auto-space and inserts "$ch "
+     *   so the next word flows without double spaces (e.g. "Hola " + "," -> "Hola, ").
+     * - For terminal punctuation ('.', '?', '!'): deletes the auto-space and inserts "$ch"
+     *   without a forced trailing space (e.g. "Hola " + "." -> "Hola."); if the user next selects
+     *   a capitalized sentence-starter suggestion, a single leading space is prepended automatically.
+     */
+    fun computeSmartPunctuationPlan(text: String): SmartPunctuationPlan? {
+        if (!synchronized || !hasTrailingSpace || !lastSpaceWasAutoInserted || buffer.isNotEmpty()) {
+            return null
+        }
+        if (text.length != 1) return null
+        val ch = text[0]
+        return when (ch) {
+            ',', ';', ':' -> SmartPunctuationPlan(backspacesToSend = 1, textToInsert = "$ch ")
+            '.', '?', '!' -> SmartPunctuationPlan(backspacesToSend = 1, textToInsert = ch.toString())
+            else -> null
+        }
+    }
+
+    fun onTextCommitted(text: String, markTrailingSpaceAsAuto: Boolean = false) {
         if (text.isEmpty()) return
         for (ch in text) {
             when {
@@ -91,6 +128,7 @@ class RemoteTypingContextTracker(
                         recentWords.clear()
                         synchronized = true
                         hasTrailingSpace = false
+                        lastSpaceWasAutoInserted = false
                         lastOpenedPunctuation = null
                         lastInvalidationReason = null
                     }
@@ -99,6 +137,7 @@ class RemoteTypingContextTracker(
                     if (buffer.length < MAX_TRACKED_WORD_LENGTH) {
                         buffer.append(ch)
                         hasTrailingSpace = false
+                        lastSpaceWasAutoInserted = false
                     } else {
                         invalidateContext("max_word_length_exceeded")
                         return
@@ -107,6 +146,7 @@ class RemoteTypingContextTracker(
                 ch == ' ' -> {
                     commitBufferToRecent()
                     hasTrailingSpace = true
+                    lastSpaceWasAutoInserted = markTrailingSpaceAsAuto
                     lastOpenedPunctuation = null
                     synchronized = true
                     lastInvalidationReason = null
@@ -115,6 +155,7 @@ class RemoteTypingContextTracker(
                     commitBufferToRecent()
                     lastOpenedPunctuation = ch
                     hasTrailingSpace = false
+                    lastSpaceWasAutoInserted = false
                     synchronized = true
                     lastInvalidationReason = null
                 }
@@ -136,6 +177,7 @@ class RemoteTypingContextTracker(
                         lastTerminalPhrase = phraseSnapshot
                     }
                     hasTrailingSpace = false
+                    lastSpaceWasAutoInserted = false
                     lastOpenedPunctuation = null
                     synchronized = true
                     lastInvalidationReason = null
@@ -144,6 +186,7 @@ class RemoteTypingContextTracker(
                     // Comma, colon, semicolon, quotes: keep preceding word context intact
                     commitBufferToRecent()
                     hasTrailingSpace = false
+                    lastSpaceWasAutoInserted = false
                     lastOpenedPunctuation = null
                     awaitingSentenceStart = false
                     lastTerminalPhrase = null
@@ -197,12 +240,14 @@ class RemoteTypingContextTracker(
                     lastInvalidationReason = null
                 }
                 hasTrailingSpace = true
+                lastSpaceWasAutoInserted = false
                 lastOpenedPunctuation = null
             }
             "ENTER", "RETURN", "TAB" -> {
                 buffer.clear()
                 recentWords.clear()
                 hasTrailingSpace = false
+                lastSpaceWasAutoInserted = false
                 lastOpenedPunctuation = null
                 awaitingSentenceStart = false
                 lastTerminalPhrase = null
@@ -224,6 +269,7 @@ class RemoteTypingContextTracker(
         buffer.clear()
         recentWords.clear()
         hasTrailingSpace = false
+        lastSpaceWasAutoInserted = false
         lastOpenedPunctuation = null
         awaitingSentenceStart = false
         lastTerminalPhrase = null
@@ -287,11 +333,13 @@ class RemoteTypingContextTracker(
                 awaitingSentenceStart = true
                 lastTerminalPhrase = target
                 hasTrailingSpace = false
+                lastSpaceWasAutoInserted = false
             } else {
                 appendWordsToRecent(target)
                 awaitingSentenceStart = false
                 lastTerminalPhrase = null
                 hasTrailingSpace = addSpace
+                lastSpaceWasAutoInserted = addSpace
             }
             synchronized = true
             lastInvalidationReason = null
@@ -326,11 +374,13 @@ class RemoteTypingContextTracker(
                 awaitingSentenceStart = true
                 lastTerminalPhrase = target
                 hasTrailingSpace = false
+                lastSpaceWasAutoInserted = false
             } else {
                 appendWordsToRecent(target)
                 awaitingSentenceStart = false
                 lastTerminalPhrase = null
                 hasTrailingSpace = addTrailingSpace
+                lastSpaceWasAutoInserted = addTrailingSpace
             }
             synchronized = true
             lastInvalidationReason = null

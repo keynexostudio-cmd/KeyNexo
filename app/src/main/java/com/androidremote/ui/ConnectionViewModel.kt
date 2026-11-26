@@ -44,8 +44,12 @@ import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidSchedulingMode
 import com.androidremote.domain.hid.SavedBluetoothProfile
 import com.androidremote.domain.hid.ScrollPipelineTelemetry
+import com.androidremote.domain.hid.SpeedBreakdownSnapshot
+import com.androidremote.domain.hid.SpeedBucketSnapshot
+import com.androidremote.domain.hid.SpeedBucketedTelemetry
 import com.androidremote.domain.hid.TouchAndProcessorTelemetry
 import com.androidremote.domain.input.FunctionKeysController
+import com.androidremote.domain.input.MovementSuppressionReason
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.model.FunctionKeysConfig
@@ -107,6 +111,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val bluetoothTransportRef = MutableStateFlow<BluetoothHidTransport?>(null)
     private val touchProcTelemetry = TouchAndProcessorTelemetry()
     private val scrollGestureTelemetry = ScrollPipelineTelemetry()
+    private val speedStageABTelemetry = SpeedBucketedTelemetry()
     private val _bluetoothDiagnostics = MutableStateFlow(BluetoothHidDiagnosticsState())
     val bluetoothDiagnostics: StateFlow<BluetoothHidDiagnosticsState> = _bluetoothDiagnostics.asStateFlow()
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
@@ -500,6 +505,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun startNewDiagnosticSession() {
         touchProcTelemetry.resetSession()
         scrollGestureTelemetry.reset()
+        speedStageABTelemetry.reset()
         bluetoothTransportRef.value?.startNewMeasurementSession()
         wifiTransportRef.value?.resetTelemetrySession()
     }
@@ -539,11 +545,30 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             touchGesturesDetected = gestureScroll.touchGesturesDetected,
             touchRawDisplacementPx = gestureScroll.touchRawDisplacementPx
         )
+        val abSpeed = speedStageABTelemetry.snapshot()
+        val cdSpeed = bluetoothTransportRef.value?.getSpeedBreakdownSnapshot()
+            ?: _bluetoothDiagnostics.value.speedBreakdown
+        fun mergeBucket(ab: SpeedBucketSnapshot, cd: SpeedBucketSnapshot): SpeedBucketSnapshot = ab.copy(
+            hidReportsAccepted = cd.hidReportsAccepted,
+            hidReportsRejected = cd.hidReportsRejected,
+            hidSplitCount = cd.hidSplitCount,
+            hidMag = cd.hidMag,
+            btIntervalMs = cd.btIntervalMs,
+            pendingAgeMs = cd.pendingAgeMs,
+            submitDurationMs = cd.submitDurationMs,
+            mergedSamplesAvg = cd.mergedSamplesAvg
+        )
+        val combinedSpeed = SpeedBreakdownSnapshot(
+            slow = mergeBucket(abSpeed.slow, cdSpeed.slow),
+            medium = mergeBucket(abSpeed.medium, cdSpeed.medium),
+            fast = mergeBucket(abSpeed.fast, cdSpeed.fast)
+        )
         return _bluetoothDiagnostics.value.toCopyableSummary(
             deviceSummary = deviceInfo,
             stageAB = touchProcTelemetry.snapshot(),
             wifiStageCD = wifiTransportRef.value?.getStageCDSnapshot(),
-            scrollOverride = combinedScroll
+            scrollOverride = combinedScroll,
+            speedOverride = combinedSpeed
         )
     }
 
@@ -2415,6 +2440,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         cancelActiveInertia()
         pointerProcessor.onTouchStart()
         touchProcTelemetry.onGestureStart()
+        speedStageABTelemetry.onGestureStart()
     }
 
     fun onTrackpadScrollStart() {
@@ -2542,7 +2568,18 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onTrackpadFingerMove(rawDx: Float, rawDy: Float) {
         val procStartNs = System.nanoTime()
-        val delta = pointerProcessor.processDelta(rawDx, rawDy)
+        val delta = pointerProcessor.processDeltaWithMetrics(rawDx, rawDy) { rawMag, speed, accel, outDx, outDy, supp ->
+            val cat = speedStageABTelemetry.recordStageAB(
+                rawMagPx = rawMag,
+                fingerSpeedPxPerMs = speed,
+                accelGain = accel,
+                outDx = outDx,
+                outDy = outDy,
+                isDeadZone = supp == MovementSuppressionReason.DEAD_ZONE,
+                isSubpixelSuppressed = supp == MovementSuppressionReason.SUBPIXEL_REMAINDER
+            )
+            bluetoothTransportRef.value?.recordInputSpeedCategory(cat)
+        }
         val procDurationNs = (System.nanoTime() - procStartNs).coerceAtLeast(0L)
         touchProcTelemetry.recordTouchSample(
             procDurationNs = procDurationNs,

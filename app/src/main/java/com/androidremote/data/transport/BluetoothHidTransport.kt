@@ -13,8 +13,11 @@ import com.androidremote.domain.hid.HidKeyboardLayoutMapper
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidReportPacket
 import com.androidremote.domain.hid.HidSchedulingMode
+import com.androidremote.domain.hid.MotionSpeedCategory
 import com.androidremote.domain.hid.ScrollDiagnosticsSnapshot
 import com.androidremote.domain.hid.ScrollPipelineTelemetry
+import com.androidremote.domain.hid.SpeedBreakdownSnapshot
+import com.androidremote.domain.hid.SpeedBucketedTelemetry
 import com.androidremote.domain.hid.StageCDSnapshot
 import com.androidremote.domain.hid.TransportSubmissionTelemetry
 import com.androidremote.domain.model.MouseButton
@@ -72,6 +75,10 @@ class BluetoothHidTransport(
     private val perfTracker = BluetoothHidPerfTracker()
     private val stageCDTelemetry = TransportSubmissionTelemetry(clockNs = clockNs)
     private val scrollTelemetry = ScrollPipelineTelemetry()
+    private val speedTelemetry = SpeedBucketedTelemetry(clockNs = clockNs)
+
+    @Volatile
+    private var lastInputSpeedCategory: MotionSpeedCategory = MotionSpeedCategory.MEDIUM
 
     @Volatile
     private var schedulingMode: HidSchedulingMode = trustRepo.getSchedulingMode()
@@ -144,18 +151,26 @@ class BluetoothHidTransport(
         perfTracker.reset()
         stageCDTelemetry.resetSession()
         scrollTelemetry.reset()
+        speedTelemetry.reset()
         _diagnostics.update {
             it.copy(
                 perfSnapshot = perfTracker.snapshot(),
                 stageCDSnapshot = stageCDTelemetry.snapshot(),
-                scrollSnapshot = scrollTelemetry.snapshot()
+                scrollSnapshot = scrollTelemetry.snapshot(),
+                speedBreakdown = speedTelemetry.snapshot()
             )
         }
+    }
+
+    fun recordInputSpeedCategory(category: MotionSpeedCategory) {
+        lastInputSpeedCategory = category
     }
 
     fun getStageCDSnapshot(): StageCDSnapshot = stageCDTelemetry.snapshot()
 
     fun getScrollDiagnosticsSnapshot(): ScrollDiagnosticsSnapshot = scrollTelemetry.snapshot()
+
+    fun getSpeedBreakdownSnapshot(): SpeedBreakdownSnapshot = speedTelemetry.snapshot()
 
     fun refreshDiagnostics() {
         val sdk = gateway.getSdkInt()
@@ -643,6 +658,7 @@ class BluetoothHidTransport(
                 perfTracker.reset()
                 stageCDTelemetry.resetSession()
                 scrollTelemetry.reset()
+                speedTelemetry.reset()
                 _connectionState.value = ConnectionState.Connected(
                     channel = ConnectionChannel.BLUETOOTH,
                     target = authorized.displayName,
@@ -845,6 +861,17 @@ class BluetoothHidTransport(
                         dy = dy,
                         accepted = true
                     )
+                    speedTelemetry.recordHidSubmission(
+                        category = lastInputSpeedCategory,
+                        submitStartNs = startNs,
+                        submitEndNs = endNs,
+                        firstPendingNs = firstPendingNs,
+                        mergedSamples = mergedSamples,
+                        dx = dx,
+                        dy = dy,
+                        wasSplitBatch = batchSize > 1,
+                        accepted = true
+                    )
                 } else {
                     stageCDTelemetry.recordNonMoveSubmission(accepted = true)
                     if (pkt.reportId == HidDescriptor.REPORT_ID_MOUSE && pkt.payload.size >= 4) {
@@ -868,6 +895,17 @@ class BluetoothHidTransport(
                         mergedSamples = mergedSamples,
                         dx = 0,
                         dy = 0,
+                        accepted = false
+                    )
+                    speedTelemetry.recordHidSubmission(
+                        category = lastInputSpeedCategory,
+                        submitStartNs = startNs,
+                        submitEndNs = endNs,
+                        firstPendingNs = firstPendingNs,
+                        mergedSamples = mergedSamples,
+                        dx = 0,
+                        dy = 0,
+                        wasSplitBatch = batchSize > 1,
                         accepted = false
                     )
                 } else if (pkt.reportId == HidDescriptor.REPORT_ID_MOUSE && pkt.payload.size >= 4) {
@@ -900,6 +938,7 @@ class BluetoothHidTransport(
                     perfSnapshot = perfTracker.snapshot(),
                     stageCDSnapshot = stageCDTelemetry.snapshot(),
                     scrollSnapshot = scrollTelemetry.snapshot(),
+                    speedBreakdown = speedTelemetry.snapshot(),
                     reportSubmission = HidDiagnosticRow(
                         if (err == 0L) HidCapabilityStatus.OK else HidCapabilityStatus.WARNING,
                         "OK=$ok, Failed=$err"

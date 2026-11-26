@@ -4,6 +4,12 @@ import com.androidremote.domain.model.PointerMovementConfig
 import kotlin.math.abs
 import kotlin.math.hypot
 
+enum class MovementSuppressionReason {
+    NONE,
+    DEAD_ZONE,
+    SUBPIXEL_REMAINDER
+}
+
 /**
  * Procesador de desplazamiento relativo del trackpad con soporte de:
  * 1. Sensibilidad ajustable.
@@ -50,7 +56,19 @@ class PointerMovementProcessor(
      * Devuelve null si el desplazamiento efectivo es 0 para evitar envíos innecesarios.
      */
     @Synchronized
-    fun processDelta(rawDx: Float, rawDy: Float): Pair<Int, Int>? {
+    fun processDelta(rawDx: Float, rawDy: Float): Pair<Int, Int>? =
+        processDeltaWithMetrics(rawDx, rawDy, null)
+
+    /**
+     * Variante instrumentada sin cambiar la ecuación ni los resultados de [processDelta].
+     * Permite registrar telemetría agregada por velocidad sin alojar objetos extra en la ruta caliente.
+     */
+    @Synchronized
+    fun processDeltaWithMetrics(
+        rawDx: Float,
+        rawDy: Float,
+        onMetrics: ((rawMagPx: Float, fingerSpeedPxPerMs: Float, accelGain: Float, outDx: Int, outDy: Int, suppression: MovementSuppressionReason) -> Unit)?
+    ): Pair<Int, Int>? {
         val nowNs = System.nanoTime()
         val dtMs = if (lastMoveTimeNs > 0L) {
             ((nowNs - lastMoveTimeNs) / 1_000_000f).coerceIn(2f, 50f)
@@ -59,10 +77,12 @@ class PointerMovementProcessor(
         }
         lastMoveTimeNs = nowNs
 
+        val rawMagPx = hypot(rawDx, rawDy)
         val currentConfig = config
         if (abs(rawDx) < currentConfig.deadZonePx && abs(rawDy) < currentConfig.deadZonePx) {
             releaseVelocityX *= 0.5f
             releaseVelocityY *= 0.5f
+            onMetrics?.invoke(rawMagPx, rawMagPx / dtMs, 1.0f, 0, 0, MovementSuppressionReason.DEAD_ZONE)
             return null
         }
 
@@ -100,9 +120,11 @@ class PointerMovementProcessor(
         remainderY = scaledY - outDy
 
         if (outDx == 0 && outDy == 0) {
+            onMetrics?.invoke(rawMagPx, fingerSpeedPxPerMs, accelGain, 0, 0, MovementSuppressionReason.SUBPIXEL_REMAINDER)
             return null
         }
 
+        onMetrics?.invoke(rawMagPx, fingerSpeedPxPerMs, accelGain, outDx, outDy, MovementSuppressionReason.NONE)
         return outDx to outDy
     }
 

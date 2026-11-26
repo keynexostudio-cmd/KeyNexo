@@ -89,15 +89,17 @@ data class BluetoothHidDiagnosticsState(
     val perfSnapshot: BluetoothHidPerfSnapshot = BluetoothHidPerfSnapshot(),
     val stageCDSnapshot: StageCDSnapshot = StageCDSnapshot(),
     val scrollSnapshot: ScrollDiagnosticsSnapshot = ScrollDiagnosticsSnapshot(),
+    val speedBreakdown: SpeedBreakdownSnapshot = SpeedBreakdownSnapshot(),
     val lastCleanupNote: String = ""
 ) {
     fun toCopyableSummary(
         deviceSummary: String,
         stageAB: StageABSnapshot? = null,
         wifiStageCD: StageCDSnapshot? = null,
-        scrollOverride: ScrollDiagnosticsSnapshot? = null
+        scrollOverride: ScrollDiagnosticsSnapshot? = null,
+        speedOverride: SpeedBreakdownSnapshot? = null
     ): String = buildString {
-        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.5) ===")
+        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.6) ===")
         appendLine("Device: $deviceSummary")
         appendLine("1. API: [${apiSupport.status}] ${apiSupport.detail}")
         appendLine("2. Adapter: [${adapterAvailable.status}] ${adapterAvailable.detail}")
@@ -131,6 +133,18 @@ data class BluetoothHidDiagnosticsState(
             effectiveScroll.arrowReportsRejected > 0L
         ) {
             appendLine(effectiveScroll.formatCompact())
+        }
+        val effectiveSpeed = speedOverride ?: speedBreakdown
+        if (effectiveSpeed.hasAnySamples) {
+            if (effectiveSpeed.slow.sampleCount > 0L || effectiveSpeed.slow.hidReportsAccepted > 0L) {
+                appendLine(effectiveSpeed.slow.formatCompact())
+            }
+            if (effectiveSpeed.medium.sampleCount > 0L || effectiveSpeed.medium.hidReportsAccepted > 0L) {
+                appendLine(effectiveSpeed.medium.formatCompact())
+            }
+            if (effectiveSpeed.fast.sampleCount > 0L || effectiveSpeed.fast.hidReportsAccepted > 0L) {
+                appendLine(effectiveSpeed.fast.formatCompact())
+            }
         }
         if (lastCleanupNote.isNotBlank()) {
             appendLine("Last cleanup: $lastCleanupNote")

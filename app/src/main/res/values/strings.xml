@@ -434,8 +434,8 @@
     <string name="kb_pred_lang_en_es">English first</string>
     <string name="kb_pred_lang_es_only">Spanish only</string>
     <string name="kb_pred_lang_en_only">English only</string>
-    <string name="kb_pred_next_word_label">Next-word and short phrases</string>
-    <string name="kb_pred_next_word_desc">Suggests likely follow-up words and short phrases after Space or accepting a word.</string>
+    <string name="kb_pred_next_word_label">Next-word prediction</string>
+    <string name="kb_pred_next_word_desc">Suggests likely individual follow-up words after Space or accepting a word.</string>
     <string name="kb_pred_spelling_label">Spelling correction</string>
     <string name="kb_pred_spelling_desc">Suggests offline corrections for common typos and missing accents without auto-replacing.</string>
 </resources>

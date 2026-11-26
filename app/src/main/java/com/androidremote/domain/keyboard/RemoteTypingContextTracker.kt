@@ -233,7 +233,7 @@ class RemoteTypingContextTracker(
 
     fun currentSuggestions(config: KeyboardPredictionConfig, maxSuggestions: Int = 3): List<WordSuggestion> {
         if (!config.enabled || !synchronized || maxSuggestions <= 0) return emptyList()
-        return when {
+        val raw = when {
             buffer.isNotEmpty() -> engine.suggestForWord(buffer.toString(), config, maxSuggestions)
             awaitingSentenceStart && lastTerminalPhrase != null && config.nextWordEnabled ->
                 engine.suggestAfterTerminalPhrase(lastTerminalPhrase!!, config, maxSuggestions)
@@ -241,15 +241,19 @@ class RemoteTypingContextTracker(
                 engine.suggestNext(recentWords.toList(), config, maxSuggestions)
             else -> emptyList()
         }
+        // Phase D.4.1.2: strict single-word invariant at tracker boundary
+        return raw.filter { SingleWordValidator.isSingleWord(it.text) }.take(maxSuggestions)
     }
 
     /**
-     * Computes a safe replacement or insertion plan for [suggestion].
+     * Computes a safe single-word replacement or insertion plan for [suggestion].
      *
+     * - Rejects any multiword input ([SingleWordValidator.isSingleWord]) so no hidden multiword
+     *   insertion can ever occur.
      * - For [WordSuggestion.replacesCurrentWord] == true (completion / spelling correction):
      *   requires synchronized non-empty [buffer]; computes minimal backspaces after the shared
      *   exact prefix and appends a single trailing space (unless ending with terminal punctuation).
-     * - For [WordSuggestion.replacesCurrentWord] == false (next-word / phrase / sentence continuation):
+     * - For [WordSuggestion.replacesCurrentWord] == false (next-word / sentence starter):
      *   ALWAYS uses 0 backspaces, avoids duplicate spaces and duplicate opening punctuation (¿/¡),
      *   preserves capitalization at sentence boundaries, and updates context so chained selections
      *   continue seamlessly when meaningful candidates exist.
@@ -257,7 +261,7 @@ class RemoteTypingContextTracker(
     fun computeApplyPlan(suggestion: WordSuggestion, appendTrailingSpace: Boolean = true): SuggestionApplyPlan? {
         if (!synchronized) return null
         val target = suggestion.text
-        if (target.isEmpty()) return null
+        if (!SingleWordValidator.isSingleWord(target)) return null
 
         val endsTerminal = endsWithTerminalPunctuation(target)
 

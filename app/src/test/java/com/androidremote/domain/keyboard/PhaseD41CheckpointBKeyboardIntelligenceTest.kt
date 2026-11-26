@@ -9,9 +9,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pruebas deterministas de Fase D.4.1 Checkpoint B:
- * - Predicción contextual de siguiente palabra y frases cortas tras aceptar sugerencia o Espacio.
- * - Inserción segura de frases y puntuación española (¿ / ¡ / ? / !) sin espacios duplicados ni borrado indebido.
+ * Pruebas deterministas de Fase D.4.1 Checkpoint B (actualizadas a contrato solo-palabras de D.4.1.2):
+ * - Predicción contextual de siguiente palabra tras aceptar sugerencia o Espacio.
+ * - Inserción segura de palabras individuales sin espacios duplicados ni borrado indebido.
  * - Corrección ortográfica offline acotada (Damerau-Levenshtein + proximidad + tildes/ñ) sin autoreemplazo.
  * - Prioridad bilingüe (Español primero, Inglés primero, Solo español, Solo inglés) y conmutadores de configuración.
  * - Invalidación segura del contexto remoto ante clics, atajos, flechas y borrado más allá del búfer local.
@@ -24,11 +24,11 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
         language = PredictionLanguage.SPANISH_FIRST,
         nextWordEnabled = true,
         spellingCorrectionEnabled = true,
-        phraseSuggestionsEnabled = true
+        phraseSuggestionsEnabled = false
     )
 
     @Test
-    fun nextWordAndPhraseSuggestionsAppearImmediatelyAfterAcceptingWord() {
+    fun nextWordSuggestionsAppearImmediatelyAfterAcceptingWord() {
         val tracker = RemoteTypingContextTracker(engine)
         tracker.onTextCommitted("hol")
         val wordSuggestions = tracker.currentSuggestions(spanishFirst)
@@ -40,12 +40,12 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
         assertEquals(0, applyHola.backspacesToSend)
         assertEquals("a ", applyHola.textToInsert)
 
-        // Immediately transitions to NEXT_WORD_PREDICTION
         assertEquals(PredictionContextState.NEXT_WORD_PREDICTION, tracker.predictionContextState(spanishFirst))
         val nextSuggestions = tracker.currentSuggestions(spanishFirst)
-        assertTrue("Expected contextual next-word/phrase suggestions after 'hola'", nextSuggestions.isNotEmpty())
-        assertTrue(nextSuggestions.any { it.text == "¿cómo estás?" && it.kind == SuggestionKind.PHRASE })
-        assertTrue(nextSuggestions.any { it.text == "buenos días" && it.kind == SuggestionKind.PHRASE })
+        assertTrue("Expected contextual next-word suggestions after 'hola'", nextSuggestions.isNotEmpty())
+        assertTrue(nextSuggestions.all { SingleWordValidator.isSingleWord(it.text) })
+        assertTrue(nextSuggestions.any { it.text == "cómo" && it.kind == SuggestionKind.NEXT_WORD })
+        assertTrue(nextSuggestions.any { it.text == "estás" && it.kind == SuggestionKind.NEXT_WORD })
         assertTrue(nextSuggestions.all { !it.replacesCurrentWord })
     }
 
@@ -57,30 +57,29 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
 
         assertEquals(PredictionContextState.NEXT_WORD_PREDICTION, tracker.predictionContextState(spanishFirst))
         val nextSuggestions = tracker.currentSuggestions(spanishFirst)
-        val phrase = nextSuggestions.first { it.text == "¿cómo estás?" }
+        val nextWord = nextSuggestions.first { it.text == "cómo" }
 
-        val plan = tracker.computeApplyPlan(phrase)!!
-        assertEquals("Next-word/phrase insertion must NEVER backspace", 0, plan.backspacesToSend)
-        assertEquals("Must not duplicate space after SPACE and must not add space after terminal '?'", "¿cómo estás?", plan.textToInsert)
-        assertEquals(SuggestionKind.PHRASE, plan.kind)
+        val plan = tracker.computeApplyPlan(nextWord)!!
+        assertEquals("Next-word insertion must NEVER backspace", 0, plan.backspacesToSend)
+        assertEquals("Must not duplicate space after SPACE", "cómo ", plan.textToInsert)
+        assertEquals(SuggestionKind.NEXT_WORD, plan.kind)
     }
 
     @Test
-    fun phraseInsertionAvoidsDuplicateOpeningQuestionMarkInSpanish() {
+    fun manualOpeningQuestionMarkIsPreservedWithoutDuplicateSpaces() {
         val tracker = RemoteTypingContextTracker(engine)
-        tracker.onTextCommitted("Hola ")
-        tracker.onTextCommitted("¿")
+        tracker.onTextCommitted("Hola ¿")
 
-        val phrase = WordSuggestion(
-            text = "¿cómo estás?",
+        val nextWord = WordSuggestion(
+            text = "cómo",
             languageCode = "es",
             score = 960,
             replacesCurrentWord = false,
-            kind = SuggestionKind.PHRASE
+            kind = SuggestionKind.NEXT_WORD
         )
-        val plan = tracker.computeApplyPlan(phrase)!!
+        val plan = tracker.computeApplyPlan(nextWord)!!
         assertEquals(0, plan.backspacesToSend)
-        assertEquals("cómo estás?", plan.textToInsert)
+        assertEquals("cómo ", plan.textToInsert)
     }
 
     @Test
@@ -98,9 +97,10 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
         assertEquals(0, planDias.backspacesToSend)
         assertEquals("días ", planDias.textToInsert)
 
-        // Now recentWords = ["buenos", "días"] -> trigram predictions appear
+        // Now recentWords = ["buenos", "días"] -> single-word trigram predictions appear
         val afterBuenosDias = tracker.currentSuggestions(spanishFirst)
-        assertTrue(afterBuenosDias.any { it.text == "¿cómo estás?" })
+        assertTrue(afterBuenosDias.all { SingleWordValidator.isSingleWord(it.text) })
+        assertTrue(afterBuenosDias.any { it.text == "cómo" })
     }
 
     @Test
@@ -118,7 +118,7 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
                 "Expected '$expected' for '$typed', got ${suggestions.map { it.text }}",
                 suggestions.any { it.text == expected }
             )
-            // Must never return the exact typo as a suggestion
+            assertTrue(suggestions.all { SingleWordValidator.isSingleWord(it.text) })
             assertFalse(suggestions.any { it.text == typed })
         }
     }
@@ -131,7 +131,6 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
         assertEquals(SuggestionKind.SPELLING_CORRECTION, suggestion.kind)
 
         val plan = tracker.computeApplyPlan(suggestion)!!
-        // Shared prefix is "H" -> backspaces = 3 ("loa"), insert = "ola "
         assertEquals(3, plan.backspacesToSend)
         assertEquals("ola ", plan.textToInsert)
 
@@ -163,7 +162,8 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
         tracker.onVirtualKeySent("SPACE", KeyboardModifierMask.NONE)
 
         val next = tracker.currentSuggestions(enFirst)
-        assertTrue(next.any { it.text == "how are you?" && it.kind == SuggestionKind.PHRASE })
+        assertTrue(next.all { SingleWordValidator.isSingleWord(it.text) })
+        assertTrue(next.any { it.text == "how" && it.kind == SuggestionKind.NEXT_WORD })
         assertTrue(next.any { it.text == "there" && it.kind == SuggestionKind.NEXT_WORD })
 
         val teh = engine.suggestForWord("teh", enFirst)
@@ -171,16 +171,15 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
     }
 
     @Test
-    fun configTogglesCleanlyControlNextWordPhrasesAndSpellingCorrection() {
+    fun configTogglesCleanlyControlNextWordAndSpellingCorrection() {
         val tracker = RemoteTypingContextTracker(engine)
         tracker.onTextCommitted("Hola ")
 
         val noNextWord = spanishFirst.copy(nextWordEnabled = false)
         assertTrue(tracker.currentSuggestions(noNextWord).isEmpty())
 
-        val noPhrases = spanishFirst.copy(phraseSuggestionsEnabled = false)
-        val singleNextOnly = tracker.currentSuggestions(noPhrases)
-        assertTrue(singleNextOnly.all { it.kind == SuggestionKind.NEXT_WORD && !it.text.contains(' ') })
+        val singleNextOnly = tracker.currentSuggestions(spanishFirst)
+        assertTrue(singleNextOnly.all { it.kind == SuggestionKind.NEXT_WORD && SingleWordValidator.isSingleWord(it.text) })
 
         val noSpelling = spanishFirst.copy(spellingCorrectionEnabled = false)
         assertTrue(engine.suggestForWord("hloa", noSpelling).isEmpty())
@@ -192,30 +191,26 @@ class PhaseD41CheckpointBKeyboardIntelligenceTest {
         tracker.onTextCommitted("Hola ")
         assertTrue(tracker.currentSuggestions(spanishFirst).isNotEmpty())
 
-        // Simulate mouse click / focus change / disconnect
         tracker.invalidateContext()
         assertFalse(tracker.isContextSynchronized)
         assertTrue(tracker.currentSuggestions(spanishFirst).isEmpty())
         assertNull(
             tracker.computeApplyPlan(
-                WordSuggestion("buenos días", "es", 900, replacesCurrentWord = false, kind = SuggestionKind.PHRASE)
+                WordSuggestion("buenos", "es", 900, replacesCurrentWord = false, kind = SuggestionKind.NEXT_WORD)
             )
         )
 
-        // Ctrl+C shortcut invalidates context
         tracker.onTextCommitted("gracias ")
         assertTrue(tracker.currentSuggestions(spanishFirst).isNotEmpty())
         tracker.onVirtualKeySent("C", KeyboardModifierMask.CTRL)
         assertFalse(tracker.isContextSynchronized)
         assertTrue(tracker.currentSuggestions(spanishFirst).isEmpty())
 
-        // Navigation key LEFT invalidates context
         tracker.onTextCommitted("hola")
         tracker.onVirtualKeySent("LEFT", KeyboardModifierMask.NONE)
         assertFalse(tracker.isContextSynchronized)
         assertNull(tracker.computeApplyPlan(WordSuggestion("hola", "es", 1000)))
 
-        // Backspace past local buffer invalidates context
         tracker.onTextCommitted("ho")
         tracker.onVirtualKeySent("BACKSPACE", KeyboardModifierMask.NONE)
         assertEquals("h", tracker.currentWord)

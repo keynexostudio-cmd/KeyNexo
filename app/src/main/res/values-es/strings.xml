@@ -434,8 +434,8 @@
     <string name="kb_pred_lang_en_es">Inglés primero</string>
     <string name="kb_pred_lang_es_only">Solo español</string>
     <string name="kb_pred_lang_en_only">Solo inglés</string>
-    <string name="kb_pred_next_word_label">Siguiente palabra y frases cortas</string>
-    <string name="kb_pred_next_word_desc">Sugiere palabras y frases breves probables tras pulsar Espacio o aceptar una palabra.</string>
+    <string name="kb_pred_next_word_label">Predicción de siguiente palabra</string>
+    <string name="kb_pred_next_word_desc">Sugiere palabras individuales probables tras pulsar Espacio o aceptar una palabra.</string>
     <string name="kb_pred_spelling_label">Corrección ortográfica</string>
     <string name="kb_pred_spelling_desc">Sugiere correcciones locales para errores de tipeo y tildes sin reemplazar automáticamente.</string>
 </resources>

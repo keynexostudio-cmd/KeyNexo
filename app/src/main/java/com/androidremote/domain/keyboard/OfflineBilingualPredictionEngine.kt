@@ -5,17 +5,21 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Lightweight, 100% offline, deterministic bilingual keyboard intelligence engine
- * (Spanish first + English) — Phases D.4.0, D.4.1 & D.4.1.1.
+ * Lightweight, 100% offline, deterministic bilingual WORD-ONLY keyboard intelligence engine
+ * (Spanish first + English) — Phases D.4.0, D.4.1, D.4.1.1 & D.4.1.2.
+ *
+ * Strict Phase D.4.1.2 invariant:
+ * - EVERY returned suggestion is a single lexical word ([SingleWordValidator.isSingleWord]).
+ * - Multiword expressions and complete phrases are NEVER returned.
  *
  * Capabilities:
- * - Prefix word completion with diacritic folding ("espanol" -> "español", "tamb" -> "también")
- *   and exact casing preservation (lower, Title, UPPER).
+ * - Prefix word completion with diacritic folding ("sen"/"señ" -> "señor", "señora", "señorita";
+ *   "espanol" -> "español"; "tamb" -> "también") and exact casing preservation.
  * - Multi-candidate bounded Damerau-Levenshtein + keyboard/phonetic-proximity spelling correction
  *   ("cimo" -> "cómo", "como", "cima"; "hloa" -> "hola", "hoja", "ola"; "grasias" -> "gracias";
  *   "nesesito" -> "necesito", "necesita") — never auto-replaces without user tap.
- * - Continuous offline contextual next-word, short-phrase, and post-terminal sentence continuation
- *   using curated Spanish & English bigrams, trigrams, and follow-up sentence starters.
+ * - Continuous word-by-word contextual next-word prediction using Spanish & English bigrams,
+ *   trigrams, and capitalized single-word sentence starters after terminal punctuation.
  *
  * Privacy & performance:
  * - Zero external dependencies, zero network access, zero logging of user input.
@@ -34,19 +38,22 @@ class OfflineBilingualPredictionEngine :
     )
 
     private data class NextWordCandidate(
-        val text: String,
+        val word: String,
         val languageCode: String,
-        val baseScore: Int,
-        val isPhrase: Boolean
+        val baseScore: Int
     )
 
-    private val spanishEntries: List<LexiconEntry> = SPANISH_LEXICON.mapIndexed { idx, w ->
-        LexiconEntry(word = w, folded = foldForMatch(w), rankScore = 1000 - idx, languageCode = "es")
-    }
+    private val spanishEntries: List<LexiconEntry> = SPANISH_LEXICON
+        .filter { SingleWordValidator.isSingleWord(it) }
+        .mapIndexed { idx, w ->
+            LexiconEntry(word = w, folded = foldForMatch(w), rankScore = 1000 - idx, languageCode = "es")
+        }
 
-    private val englishEntries: List<LexiconEntry> = ENGLISH_LEXICON.mapIndexed { idx, w ->
-        LexiconEntry(word = w, folded = foldForMatch(w), rankScore = 1000 - idx, languageCode = "en")
-    }
+    private val englishEntries: List<LexiconEntry> = ENGLISH_LEXICON
+        .filter { SingleWordValidator.isSingleWord(it) }
+        .mapIndexed { idx, w ->
+            LexiconEntry(word = w, folded = foldForMatch(w), rankScore = 1000 - idx, languageCode = "en")
+        }
 
     private val spanishByLength: Map<Int, List<LexiconEntry>> = spanishEntries.groupBy { it.folded.length }
     private val englishByLength: Map<Int, List<LexiconEntry>> = englishEntries.groupBy { it.folded.length }
@@ -62,7 +69,7 @@ class OfflineBilingualPredictionEngine :
             language = language,
             nextWordEnabled = true,
             spellingCorrectionEnabled = true,
-            phraseSuggestionsEnabled = true
+            phraseSuggestionsEnabled = false
         ),
         maxSuggestions = maxSuggestions
     )
@@ -123,7 +130,7 @@ class OfflineBilingualPredictionEngine :
             }
         }
 
-        // 2. Intelligent offline multi-candidate spelling correction (when enabled and word >= 2 chars)
+        // 2. Intelligent offline multi-candidate spelling correction (single words only)
         if (config.spellingCorrectionEnabled && foldedPrefix.length >= 2) {
             val corrections = suggestCorrectionsInternal(
                 trimmed = trimmed,
@@ -141,7 +148,9 @@ class OfflineBilingualPredictionEngine :
         return candidates
             .sortedByDescending { it.score }
             .filter { suggestion ->
-                suggestion.text != trimmed && seen.add(suggestion.text.lowercase(ES_LOCALE))
+                SingleWordValidator.isSingleWord(suggestion.text) &&
+                    suggestion.text != trimmed &&
+                    seen.add(suggestion.text.lowercase(ES_LOCALE))
             }
             .take(maxSuggestions)
     }
@@ -165,7 +174,11 @@ class OfflineBilingualPredictionEngine :
             maxResults = maxResults * 3
         )
             .sortedByDescending { it.score }
-            .filter { it.text != trimmed && seen.add(it.text.lowercase(ES_LOCALE)) }
+            .filter {
+                SingleWordValidator.isSingleWord(it.text) &&
+                    it.text != trimmed &&
+                    seen.add(it.text.lowercase(ES_LOCALE))
+            }
             .take(maxResults)
     }
 
@@ -178,20 +191,20 @@ class OfflineBilingualPredictionEngine :
     ): List<WordSuggestion> {
         val results = ArrayList<WordSuggestion>(maxResults * 2)
 
-        // 2a. Curated high-confidence typo / shorthand corrections (respects language mode)
+        // 2a. Curated high-confidence single-word typo / shorthand corrections
         fun addCurated(map: Map<String, List<String>>, langCode: String, langBonus: Int) {
             val targets = map[folded] ?: return
             targets.forEachIndexed { idx, target ->
+                if (!SingleWordValidator.isSingleWord(target)) return@forEachIndexed
                 val formatted = applyCasing(target, casing)
                 if (formatted != trimmed) {
-                    val isPhrase = target.contains(' ')
                     results.add(
                         WordSuggestion(
                             text = formatted,
                             languageCode = langCode,
                             score = 1380 + langBonus - idx * 45,
                             replacesCurrentWord = true,
-                            kind = if (isPhrase) SuggestionKind.PHRASE else SuggestionKind.SPELLING_CORRECTION
+                            kind = SuggestionKind.SPELLING_CORRECTION
                         )
                     )
                 }
@@ -216,8 +229,6 @@ class OfflineBilingualPredictionEngine :
         }
 
         // 2b. Bounded Damerau-Levenshtein + keyboard/phonetic proximity over length-bucketed lexicon
-        // Distance 1 for length 3..4 (prevents 50%-char false positives like "wind" -> "vida");
-        // distance <= 2 for length >= 5 (with same-first-char guard for distance 2).
         val maxDist = when {
             folded.length >= 5 -> 2
             folded.length >= 3 -> 1
@@ -232,7 +243,6 @@ class OfflineBilingualPredictionEngine :
                 val bucket = byLength[len] ?: continue
                 for (entry in bucket) {
                     if (entry.folded == folded) continue
-                    // Skip prefix matches already scored as COMPLETION
                     if (entry.folded.startsWith(folded)) continue
 
                     val dist = boundedDamerauLevenshtein(folded, entry.folded, maxDist)
@@ -289,7 +299,7 @@ class OfflineBilingualPredictionEngine :
             language = language,
             nextWordEnabled = true,
             spellingCorrectionEnabled = true,
-            phraseSuggestionsEnabled = true
+            phraseSuggestionsEnabled = false
         ),
         maxSuggestions = maxResults
     )
@@ -317,14 +327,14 @@ class OfflineBilingualPredictionEngine :
         ) {
             val list = source[key] ?: return
             for (cand in list) {
-                if (cand.isPhrase && !config.phraseSuggestionsEnabled) continue
+                if (!SingleWordValidator.isSingleWord(cand.word)) continue
                 candidates.add(
                     WordSuggestion(
-                        text = cand.text,
+                        text = cand.word,
                         languageCode = cand.languageCode,
                         score = cand.baseScore + langBonus + contextBonus,
                         replacesCurrentWord = false,
-                        kind = if (cand.isPhrase) SuggestionKind.PHRASE else SuggestionKind.NEXT_WORD
+                        kind = SuggestionKind.NEXT_WORD
                     )
                 )
             }
@@ -363,7 +373,7 @@ class OfflineBilingualPredictionEngine :
         val seen = HashSet<String>(maxSuggestions * 2)
         return candidates
             .sortedByDescending { it.score }
-            .filter { seen.add(it.text.lowercase(ES_LOCALE)) }
+            .filter { SingleWordValidator.isSingleWord(it.text) && seen.add(it.text.lowercase(ES_LOCALE)) }
             .take(maxSuggestions)
     }
 
@@ -375,39 +385,48 @@ class OfflineBilingualPredictionEngine :
         if (!config.enabled || !config.nextWordEnabled || maxSuggestions <= 0) return emptyList()
         val key = normalizePhraseKey(lastPhrase)
         if (key.isEmpty()) return emptyList()
+        val tokens = key.split(' ')
+        val lookupKeys = buildList {
+            add(key)
+            if (tokens.size >= 2) add("${tokens[tokens.size - 2]} ${tokens.last()}")
+            if (tokens.size >= 1) add(tokens.last())
+        }.distinct()
 
         val candidates = ArrayList<WordSuggestion>(maxSuggestions * 2)
 
         fun collect(source: Map<String, List<NextWordCandidate>>, langBonus: Int) {
-            val list = source[key] ?: return
-            for (cand in list) {
-                if (cand.isPhrase && !config.phraseSuggestionsEnabled) continue
-                candidates.add(
-                    WordSuggestion(
-                        text = cand.text,
-                        languageCode = cand.languageCode,
-                        score = cand.baseScore + langBonus,
-                        replacesCurrentWord = false,
-                        kind = if (cand.isPhrase) SuggestionKind.PHRASE else SuggestionKind.NEXT_WORD
+            for ((idx, lookupKey) in lookupKeys.withIndex()) {
+                val list = source[lookupKey] ?: continue
+                val specificityBonus = (lookupKeys.size - idx) * 40
+                for (cand in list) {
+                    if (!SingleWordValidator.isSingleWord(cand.word)) continue
+                    candidates.add(
+                        WordSuggestion(
+                            text = cand.word,
+                            languageCode = cand.languageCode,
+                            score = cand.baseScore + langBonus + specificityBonus,
+                            replacesCurrentWord = false,
+                            kind = SuggestionKind.NEXT_WORD
+                        )
                     )
-                )
+                }
             }
         }
 
         when (config.language) {
             PredictionLanguage.SPANISH_FIRST -> {
-                collect(SPANISH_TERMINAL_CONTINUATIONS, langBonus = 400)
-                collect(ENGLISH_TERMINAL_CONTINUATIONS, langBonus = 0)
+                collect(SPANISH_TERMINAL_STARTERS, langBonus = 400)
+                collect(ENGLISH_TERMINAL_STARTERS, langBonus = 0)
             }
             PredictionLanguage.ENGLISH_FIRST -> {
-                collect(ENGLISH_TERMINAL_CONTINUATIONS, langBonus = 400)
-                collect(SPANISH_TERMINAL_CONTINUATIONS, langBonus = 0)
+                collect(ENGLISH_TERMINAL_STARTERS, langBonus = 400)
+                collect(SPANISH_TERMINAL_STARTERS, langBonus = 0)
             }
             PredictionLanguage.SPANISH_ONLY -> {
-                collect(SPANISH_TERMINAL_CONTINUATIONS, langBonus = 400)
+                collect(SPANISH_TERMINAL_STARTERS, langBonus = 400)
             }
             PredictionLanguage.ENGLISH_ONLY -> {
-                collect(ENGLISH_TERMINAL_CONTINUATIONS, langBonus = 400)
+                collect(ENGLISH_TERMINAL_STARTERS, langBonus = 400)
             }
         }
 
@@ -416,7 +435,7 @@ class OfflineBilingualPredictionEngine :
         val seen = HashSet<String>(maxSuggestions * 2)
         return candidates
             .sortedByDescending { it.score }
-            .filter { seen.add(it.text.lowercase(ES_LOCALE)) }
+            .filter { SingleWordValidator.isSingleWord(it.text) && seen.add(it.text.lowercase(ES_LOCALE)) }
             .take(maxSuggestions)
     }
 
@@ -479,12 +498,12 @@ class OfflineBilingualPredictionEngine :
                     val cb = b[j - 1]
                     val cost = if (ca == cb) 0 else 1
                     var best = minOf(
-                        dp[i - 1][j] + 1,      // deletion
-                        dp[i][j - 1] + 1,      // insertion
-                        dp[i - 1][j - 1] + cost // substitution
+                        dp[i - 1][j] + 1,
+                        dp[i][j - 1] + 1,
+                        dp[i - 1][j - 1] + cost
                     )
                     if (i > 1 && j > 1 && ca == b[j - 2] && a[i - 2] == cb) {
-                        best = minOf(best, dp[i - 2][j - 2] + 1) // adjacent transposition
+                        best = minOf(best, dp[i - 2][j - 2] + 1)
                     }
                     dp[i][j] = best
                     if (best < rowMin) rowMin = best
@@ -505,7 +524,6 @@ class OfflineBilingualPredictionEngine :
                     if (diffCount > 2) return 0
                 }
             }
-            // Adjacent transposition bonus (very common fast-typing typo like "hloa" -> "hola")
             if (diffCount == 2) {
                 for (i in 0 until typed.length - 1) {
                     if (typed[i] == target[i + 1] && typed[i + 1] == target[i]) {
@@ -556,6 +574,7 @@ class OfflineBilingualPredictionEngine :
             'm' to "njk"
         )
 
+        // Strictly single-word curated typo corrections
         private val SPANISH_CURATED_CORRECTIONS: Map<String, List<String>> = mapOf(
             "hi" to listOf("hola"),
             "hla" to listOf("hola", "hoja", "ola"),
@@ -571,10 +590,10 @@ class OfflineBilingualPredictionEngine :
             "estaz" to listOf("estás"),
             "estas" to listOf("estás"),
             "espanol" to listOf("español"),
-            "xq" to listOf("porque", "por qué"),
-            "pq" to listOf("porque", "por qué"),
+            "xq" to listOf("porque"),
+            "pq" to listOf("porque"),
             "fabor" to listOf("favor"),
-            "porfa" to listOf("por favor"),
+            "porfa" to listOf("favor"),
             "buenoz" to listOf("buenos"),
             "komo" to listOf("cómo", "como"),
             "qeu" to listOf("qué", "que"),
@@ -599,638 +618,733 @@ class OfflineBilingualPredictionEngine :
             "wierd" to listOf("weird")
         )
 
-        private fun next(text: String, lang: String, score: Int, phrase: Boolean = text.contains(' ')) =
-            NextWordCandidate(text = text, languageCode = lang, baseScore = score, isPhrase = phrase)
+        private fun next(word: String, lang: String, score: Int) =
+            NextWordCandidate(word = word, languageCode = lang, baseScore = score)
 
-        private val SPANISH_TERMINAL_CONTINUATIONS: Map<String, List<NextWordCandidate>> = mapOf(
+        // Single-word capitalized sentence starters after terminal punctuation ('.', '?', '!')
+        private val SPANISH_TERMINAL_STARTERS: Map<String, List<NextWordCandidate>> = mapOf(
             "como estas" to listOf(
-                next("Espero que bien", "es", 960, phrase = true),
-                next("Todo bien por aquí", "es", 930, phrase = true),
-                next("¿Todo bien?", "es", 900, phrase = true)
+                next("Espero", "es", 960),
+                next("Todo", "es", 930),
+                next("Gracias", "es", 900)
             ),
             "que tal" to listOf(
-                next("¿Cómo va todo?", "es", 950, phrase = true),
-                next("Espero que bien", "es", 920, phrase = true),
-                next("Todo bien por aquí", "es", 890, phrase = true)
+                next("Todo", "es", 950),
+                next("Espero", "es", 920),
+                next("Gracias", "es", 890)
             ),
             "todo bien" to listOf(
-                next("Gracias", "es", 940, phrase = false),
-                next("Te cuento", "es", 910, phrase = true),
-                next("¿Necesitas algo?", "es", 880, phrase = true)
+                next("Gracias", "es", 940),
+                next("Ahora", "es", 910),
+                next("Te", "es", 880)
             ),
-            "como te va" to listOf(
-                next("Espero que bien", "es", 950, phrase = true),
-                next("Todo bien por aquí", "es", 920, phrase = true),
-                next("Cuéntame", "es", 880, phrase = false)
-            ),
-            "y tu" to listOf(
-                next("Todo bien", "es", 950, phrase = true),
-                next("Muy bien gracias", "es", 920, phrase = true),
-                next("Aquí trabajando", "es", 890, phrase = true)
-            ),
-            "como va todo" to listOf(
-                next("Espero que bien", "es", 950, phrase = true),
-                next("Por aquí todo bien", "es", 920, phrase = true),
-                next("Avísame cualquier cosa", "es", 880, phrase = true)
-            )
-        )
-
-        private val ENGLISH_TERMINAL_CONTINUATIONS: Map<String, List<NextWordCandidate>> = mapOf(
-            "how are you" to listOf(
-                next("Hope you are well", "en", 950, phrase = true),
-                next("All good here", "en", 920, phrase = true),
-                next("Let me know", "en", 890, phrase = true)
-            ),
-            "how is it going" to listOf(
-                next("Hope all is well", "en", 950, phrase = true),
-                next("All good here", "en", 920, phrase = true),
-                next("Let me know", "en", 890, phrase = true)
-            )
-        )
-
-        private val SPANISH_BIGRAMS: Map<String, List<NextWordCandidate>> = mapOf(
-            "hola" to listOf(
-                next("¿cómo estás?", "es", 960, phrase = true),
-                next("buenos días", "es", 920, phrase = true),
-                next("¿qué tal?", "es", 890, phrase = true),
-                next("gracias", "es", 820, phrase = false)
-            ),
-            "buenos" to listOf(
-                next("días", "es", 970, phrase = false),
-                next("resultados", "es", 850, phrase = false),
-                next("días a todos", "es", 820, phrase = true)
-            ),
-            "buenas" to listOf(
-                next("tardes", "es", 960, phrase = false),
-                next("noches", "es", 950, phrase = false),
-                next("noticias", "es", 840, phrase = false)
-            ),
-            "dias" to listOf(
-                next("¿cómo estás?", "es", 940, phrase = true),
-                next("a todos", "es", 910, phrase = true),
-                next("espero que bien", "es", 880, phrase = true)
-            ),
-            "tardes" to listOf(
-                next("¿cómo estás?", "es", 940, phrase = true),
-                next("a todos", "es", 910, phrase = true),
-                next("gracias", "es", 870, phrase = false)
-            ),
-            "noches" to listOf(
-                next("a todos", "es", 940, phrase = true),
-                next("hasta mañana", "es", 920, phrase = true),
-                next("descansa", "es", 880, phrase = false)
-            ),
-            "gracias" to listOf(
-                next("por", "es", 950, phrase = false),
-                next("a ti", "es", 920, phrase = true),
-                next("de nada", "es", 880, phrase = true),
-                next("por todo", "es", 870, phrase = true)
-            ),
-            "muchas" to listOf(
-                next("gracias", "es", 980, phrase = false),
-                next("veces", "es", 860, phrase = false),
-                next("cosas", "es", 820, phrase = false)
-            ),
-            "mucho" to listOf(
-                next("gusto", "es", 940, phrase = false),
-                next("mejor", "es", 910, phrase = false),
-                next("tiempo", "es", 880, phrase = false)
-            ),
-            "por" to listOf(
-                next("favor", "es", 970, phrase = false),
-                next("eso", "es", 900, phrase = false),
-                next("ejemplo", "es", 880, phrase = false),
-                next("aquí", "es", 840, phrase = false)
-            ),
-            "favor" to listOf(
-                next("revisa", "es", 940, phrase = false),
-                next("espera", "es", 910, phrase = false),
-                next("avísame", "es", 890, phrase = false)
-            ),
-            "de" to listOf(
-                next("nada", "es", 940, phrase = false),
-                next("acuerdo", "es", 920, phrase = false),
-                next("nuevo", "es", 870, phrase = false)
-            ),
-            "como" to listOf(
-                next("estás?", "es", 950, phrase = false),
-                next("te va?", "es", 910, phrase = true),
-                next("funciona", "es", 870, phrase = false)
-            ),
-            "que" to listOf(
-                next("tal?", "es", 940, phrase = false),
-                next("bien", "es", 910, phrase = false),
-                next("bueno", "es", 890, phrase = false)
-            ),
-            "hasta" to listOf(
-                next("luego", "es", 950, phrase = false),
-                next("pronto", "es", 920, phrase = false),
-                next("mañana", "es", 900, phrase = false)
-            ),
-            "nos" to listOf(
-                next("vemos", "es", 940, phrase = false),
-                next("vemos luego", "es", 910, phrase = true),
-                next("hablamos", "es", 870, phrase = false)
-            ),
-            "estoy" to listOf(
-                next("bien", "es", 950, phrase = false),
-                next("listo", "es", 910, phrase = false),
-                next("trabajando", "es", 880, phrase = false)
-            ),
-            "estamos" to listOf(
-                next("listos", "es", 940, phrase = false),
-                next("trabajando", "es", 910, phrase = false),
-                next("en contacto", "es", 880, phrase = true)
-            ),
-            "esta" to listOf(
-                next("bien", "es", 950, phrase = false),
-                next("listo", "es", 910, phrase = false),
-                next("funcionando", "es", 880, phrase = false)
-            ),
-            "este" to listOf(
-                next("archivo", "es", 920, phrase = false),
-                next("mensaje", "es", 900, phrase = false),
-                next("problema", "es", 880, phrase = false)
-            ),
-            "esto" to listOf(
-                next("funciona", "es", 940, phrase = false),
-                next("está bien", "es", 910, phrase = true),
-                next("es", "es", 880, phrase = false)
-            ),
-            "todo" to listOf(
-                next("bien", "es", 960, phrase = false),
-                next("listo", "es", 920, phrase = false),
-                next("perfecto", "es", 890, phrase = false)
-            ),
-            "todos" to listOf(
-                next("los días", "es", 930, phrase = true),
-                next("están bien", "es", 900, phrase = true),
-                next("gracias", "es", 870, phrase = false)
-            ),
-            "muy" to listOf(
-                next("bien", "es", 960, phrase = false),
-                next("bueno", "es", 910, phrase = false),
-                next("rápido", "es", 870, phrase = false)
+            "estas" to listOf(
+                next("Espero", "es", 950),
+                next("Todo", "es", 920),
+                next("Gracias", "es", 890)
             ),
             "bien" to listOf(
-                next("gracias", "es", 950, phrase = false),
-                next("por aquí", "es", 920, phrase = true),
-                next("¿y tú?", "es", 890, phrase = true)
+                next("Gracias", "es", 950),
+                next("Ahora", "es", 910),
+                next("Te", "es", 880)
             ),
-            "sin" to listOf(
-                next("problema", "es", 950, phrase = false),
-                next("duda", "es", 910, phrase = false),
-                next("embargo", "es", 880, phrase = false)
-            ),
-            "con" to listOf(
-                next("mucho gusto", "es", 940, phrase = true),
-                next("todo", "es", 900, phrase = false),
-                next("eso", "es", 870, phrase = false)
-            ),
-            "un" to listOf(
-                next("momento", "es", 940, phrase = false),
-                next("poco", "es", 900, phrase = false),
-                next("saludo", "es", 870, phrase = false)
-            ),
-            "una" to listOf(
-                next("vez", "es", 930, phrase = false),
-                next("pregunta", "es", 910, phrase = false),
-                next("prueba", "es", 880, phrase = false)
-            ),
-            "no" to listOf(
-                next("hay problema", "es", 940, phrase = true),
-                next("puedo", "es", 900, phrase = false),
-                next("funciona", "es", 880, phrase = false)
-            ),
-            "si" to listOf(
-                next("claro", "es", 940, phrase = false),
-                next("quieres", "es", 910, phrase = false),
-                next("puedes", "es", 880, phrase = false)
-            ),
-            "ya" to listOf(
-                next("está", "es", 950, phrase = false),
-                next("listo", "es", 910, phrase = false),
-                next("funciona", "es", 880, phrase = false)
-            ),
-            "lo" to listOf(
-                next("siento", "es", 940, phrase = false),
-                next("reviso", "es", 900, phrase = false),
-                next("hago", "es", 870, phrase = false)
-            ),
-            "puedo" to listOf(
-                next("ayudar", "es", 940, phrase = false),
-                next("hacer", "es", 900, phrase = false),
-                next("ver", "es", 870, phrase = false)
-            ),
-            "puedes" to listOf(
-                next("ver", "es", 940, phrase = false),
-                next("revisar", "es", 910, phrase = false),
-                next("enviar", "es", 880, phrase = false)
-            ),
-            "puede" to listOf(
-                next("ser", "es", 940, phrase = false),
-                next("hacer", "es", 900, phrase = false),
-                next("funcionar", "es", 870, phrase = false)
-            ),
-            "podemos" to listOf(
-                next("hacer", "es", 940, phrase = false),
-                next("ver", "es", 910, phrase = false),
-                next("probar", "es", 880, phrase = false)
-            ),
-            "necesito" to listOf(
-                next("ayuda", "es", 950, phrase = false),
-                next("ver", "es", 900, phrase = false),
-                next("revisar", "es", 870, phrase = false)
-            ),
-            "quiero" to listOf(
-                next("ver", "es", 940, phrase = false),
-                next("saber", "es", 910, phrase = false),
-                next("probar", "es", 880, phrase = false)
-            ),
-            "tengo" to listOf(
-                next("una pregunta", "es", 940, phrase = true),
-                next("tiempo", "es", 900, phrase = false),
-                next("que", "es", 880, phrase = false)
-            ),
-            "te" to listOf(
-                next("envío", "es", 940, phrase = false),
-                next("aviso", "es", 910, phrase = false),
-                next("parece", "es", 880, phrase = false)
-            ),
-            "me" to listOf(
-                next("parece", "es", 940, phrase = false),
-                next("gusta", "es", 910, phrase = false),
-                next("avisas", "es", 880, phrase = false)
-            ),
-            "tambien" to listOf(
-                next("puedo", "es", 930, phrase = false),
-                next("está bien", "es", 900, phrase = true),
-                next("gracias", "es", 870, phrase = false)
-            ),
-            "ahora" to listOf(
-                next("mismo", "es", 950, phrase = false),
-                next("sí", "es", 910, phrase = false),
-                next("puedo", "es", 880, phrase = false)
-            ),
-            "despues" to listOf(
-                next("te aviso", "es", 940, phrase = true),
-                next("hablamos", "es", 910, phrase = false),
-                next("vemos", "es", 880, phrase = false)
-            ),
-            "hoy" to listOf(
-                next("puedo", "es", 930, phrase = false),
-                next("es", "es", 900, phrase = false),
-                next("tengo", "es", 880, phrase = false)
-            ),
-            "manana" to listOf(
-                next("hablamos", "es", 940, phrase = false),
-                next("te aviso", "es", 910, phrase = true),
-                next("vemos", "es", 880, phrase = false)
-            ),
-            "aqui" to listOf(
-                next("todo bien", "es", 940, phrase = true),
-                next("está", "es", 910, phrase = false),
-                next("tienes", "es", 880, phrase = false)
-            ),
-            "claro" to listOf(
-                next("que sí", "es", 950, phrase = true),
-                next("sin problema", "es", 910, phrase = true),
-                next("gracias", "es", 880, phrase = false)
-            ),
-            "perfecto" to listOf(
-                next("muchas gracias", "es", 950, phrase = true),
-                next("entonces", "es", 910, phrase = false),
-                next("listo", "es", 880, phrase = false)
-            ),
-            "listo" to listOf(
-                next("ya está", "es", 940, phrase = true),
-                next("gracias", "es", 910, phrase = false),
-                next("ahora", "es", 880, phrase = false)
-            ),
-            "espero" to listOf(
-                next("que bien", "es", 950, phrase = true),
-                next("que estés bien", "es", 920, phrase = true),
-                next("tu respuesta", "es", 890, phrase = true)
-            ),
-            "creo" to listOf(
-                next("que sí", "es", 950, phrase = true),
-                next("que está bien", "es", 910, phrase = true),
-                next("que funciona", "es", 880, phrase = true)
-            ),
-            "parece" to listOf(
-                next("bien", "es", 950, phrase = false),
-                next("perfecto", "es", 920, phrase = false),
-                next("genial", "es", 890, phrase = false)
-            ),
-            "funciona" to listOf(
-                next("muy bien", "es", 950, phrase = true),
-                next("perfecto", "es", 920, phrase = false),
-                next("ahora", "es", 880, phrase = false)
-            ),
-            "ayuda" to listOf(
-                next("por favor", "es", 950, phrase = true),
-                next("con esto", "es", 910, phrase = true),
-                next("gracias", "es", 880, phrase = false)
-            ),
-            "problema" to listOf(
-                next("ya está", "es", 930, phrase = true),
-                next("gracias", "es", 900, phrase = false),
-                next("por aquí", "es", 870, phrase = true)
-            ),
-            "a" to listOf(
-                next("todos", "es", 940, phrase = false),
-                next("ti", "es", 910, phrase = false),
-                next("ver", "es", 880, phrase = false)
-            ),
-            "ti" to listOf(
-                next("por todo", "es", 940, phrase = true),
-                next("también", "es", 910, phrase = false),
-                next("un saludo", "es", 880, phrase = true)
-            ),
-            "nada" to listOf(
-                next("con gusto", "es", 940, phrase = true),
-                next("cuando quieras", "es", 910, phrase = true),
-                next("un saludo", "es", 880, phrase = true)
-            ),
-            "saludos" to listOf(
-                next("a todos", "es", 950, phrase = true),
-                next("hasta pronto", "es", 910, phrase = true),
-                next("gracias", "es", 880, phrase = false)
-            ),
-            "disculpa" to listOf(
-                next("por favor", "es", 940, phrase = true),
-                next("la espera", "es", 910, phrase = true),
-                next("un momento", "es", 880, phrase = true)
-            ),
-            "perdon" to listOf(
-                next("por la espera", "es", 940, phrase = true),
-                next("un momento", "es", 910, phrase = true),
-                next("gracias", "es", 880, phrase = false)
-            ),
-            "luego" to listOf(
-                next("te aviso", "es", 940, phrase = true),
-                next("hablamos", "es", 910, phrase = false),
-                next("nos vemos", "es", 880, phrase = true)
-            ),
-            "pronto" to listOf(
-                next("te aviso", "es", 940, phrase = true),
-                next("hablamos", "es", 910, phrase = false),
-                next("saludos", "es", 880, phrase = false)
-            ),
-            "para" to listOf(
-                next("ver", "es", 930, phrase = false),
-                next("ti", "es", 900, phrase = false),
-                next("eso", "es", 870, phrase = false)
-            ),
-            "pero" to listOf(
-                next("bueno", "es", 930, phrase = false),
-                next("ahora", "es", 900, phrase = false),
-                next("creo que", "es", 870, phrase = true)
-            ),
-            "porque" to listOf(
-                next("no", "es", 930, phrase = false),
-                next("ahora", "es", 900, phrase = false),
-                next("necesito", "es", 870, phrase = false)
-            ),
-            "cuando" to listOf(
-                next("puedas", "es", 950, phrase = false),
-                next("quieras", "es", 920, phrase = false),
-                next("estés listo", "es", 880, phrase = true)
-            ),
-            "donde" to listOf(
-                next("está", "es", 940, phrase = false),
-                next("estás", "es", 910, phrase = false),
-                next("puedo", "es", 880, phrase = false)
-            ),
-            "hacer" to listOf(
-                next("una prueba", "es", 940, phrase = true),
-                next("esto", "es", 910, phrase = false),
-                next("el cambio", "es", 880, phrase = true)
-            ),
-            "enviar" to listOf(
-                next("el archivo", "es", 940, phrase = true),
-                next("el mensaje", "es", 910, phrase = true),
-                next("ahora", "es", 880, phrase = false)
-            ),
-            "envio" to listOf(
-                next("el archivo", "es", 940, phrase = true),
-                next("el mensaje", "es", 910, phrase = true),
-                next("un saludo", "es", 880, phrase = true)
-            ),
-            "aviso" to listOf(
-                next("cuando pueda", "es", 940, phrase = true),
-                next("luego", "es", 910, phrase = false),
-                next("pronto", "es", 880, phrase = false)
+            "gracias" to listOf(
+                next("Espero", "es", 940),
+                next("Hasta", "es", 910),
+                next("Saludos", "es", 880)
             )
         )
 
-        private val SPANISH_TRIGRAMS: Map<String, List<NextWordCandidate>> = mapOf(
-            "buenos dias" to listOf(
-                next("¿cómo estás?", "es", 960, phrase = true),
-                next("a todos", "es", 910, phrase = true),
-                next("gracias", "es", 860, phrase = false)
-            ),
-            "buenas tardes" to listOf(
-                next("¿cómo estás?", "es", 960, phrase = true),
-                next("a todos", "es", 910, phrase = true),
-                next("gracias", "es", 860, phrase = false)
-            ),
-            "buenas noches" to listOf(
-                next("a todos", "es", 940, phrase = true),
-                next("hasta mañana", "es", 920, phrase = true),
-                next("gracias", "es", 860, phrase = false)
-            ),
-            "muchas gracias" to listOf(
-                next("por todo", "es", 960, phrase = true),
-                next("por", "es", 930, phrase = false),
-                next("a ti", "es", 900, phrase = true)
-            ),
-            "gracias por" to listOf(
-                next("todo", "es", 950, phrase = false),
-                next("tu ayuda", "es", 930, phrase = true),
-                next("avisar", "es", 890, phrase = false)
-            ),
-            "por favor" to listOf(
-                next("revisa", "es", 940, phrase = false),
-                next("espera", "es", 910, phrase = false),
-                next("gracias", "es", 880, phrase = false)
-            ),
-            "todo bien" to listOf(
-                next("gracias", "es", 950, phrase = false),
-                next("por aquí", "es", 920, phrase = true),
-                next("¿y tú?", "es", 890, phrase = true)
-            ),
-            "no hay" to listOf(
-                next("problema", "es", 970, phrase = false),
-                next("de qué", "es", 920, phrase = true),
-                next("nada", "es", 880, phrase = false)
-            ),
-            "espero que" to listOf(
-                next("estés bien", "es", 960, phrase = true),
-                next("todo bien", "es", 930, phrase = true),
-                next("puedas", "es", 890, phrase = false)
-            ),
-            "por aqui" to listOf(
-                next("todo bien", "es", 950, phrase = true),
-                next("gracias", "es", 910, phrase = false),
-                next("¿y tú?", "es", 880, phrase = true)
-            ),
-            "a ti" to listOf(
-                next("por todo", "es", 950, phrase = true),
-                next("también", "es", 910, phrase = false),
-                next("un saludo", "es", 880, phrase = true)
-            ),
-            "de nada" to listOf(
-                next("con mucho gusto", "es", 950, phrase = true),
-                next("cuando quieras", "es", 910, phrase = true),
-                next("un saludo", "es", 880, phrase = true)
-            ),
-            "te envio" to listOf(
-                next("el archivo", "es", 950, phrase = true),
-                next("el mensaje", "es", 920, phrase = true),
-                next("un saludo", "es", 880, phrase = true)
-            ),
-            "me parece" to listOf(
-                next("muy bien", "es", 950, phrase = true),
-                next("perfecto", "es", 920, phrase = false),
-                next("genial", "es", 890, phrase = false)
-            ),
-            "necesito ayuda" to listOf(
-                next("por favor", "es", 950, phrase = true),
-                next("con esto", "es", 920, phrase = true),
-                next("gracias", "es", 880, phrase = false)
-            )
-        )
-
-        private val ENGLISH_BIGRAMS: Map<String, List<NextWordCandidate>> = mapOf(
-            "hello" to listOf(
-                next("how are you?", "en", 950, phrase = true),
-                next("there", "en", 920, phrase = false),
-                next("everyone", "en", 890, phrase = false)
-            ),
-            "hi" to listOf(
-                next("there", "en", 940, phrase = false),
-                next("how are you?", "en", 920, phrase = true),
-                next("everyone", "en", 880, phrase = false)
-            ),
-            "good" to listOf(
-                next("morning", "en", 960, phrase = false),
-                next("afternoon", "en", 930, phrase = false),
-                next("evening", "en", 900, phrase = false)
-            ),
-            "morning" to listOf(
-                next("everyone", "en", 940, phrase = false),
-                next("how are you?", "en", 910, phrase = true),
-                next("all", "en", 870, phrase = false)
-            ),
-            "thank" to listOf(
-                next("you", "en", 980, phrase = false),
-                next("you very much", "en", 930, phrase = true),
-                next("you so much", "en", 900, phrase = true)
-            ),
-            "thanks" to listOf(
-                next("a lot", "en", 950, phrase = true),
-                next("for", "en", 920, phrase = false),
-                next("so much", "en", 900, phrase = true)
+        private val ENGLISH_TERMINAL_STARTERS: Map<String, List<NextWordCandidate>> = mapOf(
+            "how are you" to listOf(
+                next("Hope", "en", 950),
+                next("Thanks", "en", 920),
+                next("Let", "en", 890)
             ),
             "you" to listOf(
-                next("very much", "en", 940, phrase = true),
-                next("can", "en", 900, phrase = false),
-                next("later", "en", 870, phrase = false)
+                next("Hope", "en", 940),
+                next("Thanks", "en", 910),
+                next("All", "en", 880)
             ),
-            "how" to listOf(
-                next("are you?", "en", 960, phrase = true),
-                next("is it going?", "en", 900, phrase = true),
-                next("about", "en", 870, phrase = false)
+            "thanks" to listOf(
+                next("See", "en", 940),
+                next("Let", "en", 910),
+                next("Please", "en", 880)
+            )
+        )
+
+        // Word-only Spanish bigram graph for continuous one-word-at-a-time composition
+        private val SPANISH_BIGRAMS: Map<String, List<NextWordCandidate>> = mapOf(
+            "hola" to listOf(
+                next("cómo", "es", 960),
+                next("estás", "es", 930),
+                next("buenos", "es", 900),
+                next("señorita", "es", 860)
             ),
-            "see" to listOf(
-                next("you later", "en", 950, phrase = true),
-                next("you soon", "en", 920, phrase = true),
-                next("you", "en", 890, phrase = false)
+            "buenos" to listOf(
+                next("días", "es", 970),
+                next("resultados", "es", 850),
+                next("tiempos", "es", 820)
             ),
-            "please" to listOf(
-                next("let me know", "en", 940, phrase = true),
-                next("check", "en", 910, phrase = false),
-                next("wait", "en", 880, phrase = false)
+            "buenas" to listOf(
+                next("tardes", "es", 960),
+                next("noches", "es", 950),
+                next("noticias", "es", 840)
+            ),
+            "dias" to listOf(
+                next("cómo", "es", 940),
+                next("espero", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "tardes" to listOf(
+                next("cómo", "es", 940),
+                next("a", "es", 910),
+                next("gracias", "es", 870)
+            ),
+            "noches" to listOf(
+                next("a", "es", 940),
+                next("hasta", "es", 920),
+                next("descansa", "es", 880)
+            ),
+            "gracias" to listOf(
+                next("por", "es", 950),
+                next("a", "es", 920),
+                next("de", "es", 880)
+            ),
+            "muchas" to listOf(
+                next("gracias", "es", 980),
+                next("veces", "es", 860),
+                next("cosas", "es", 820)
+            ),
+            "mucho" to listOf(
+                next("gusto", "es", 940),
+                next("mejor", "es", 910),
+                next("tiempo", "es", 880)
+            ),
+            "por" to listOf(
+                next("favor", "es", 970),
+                next("eso", "es", 900),
+                next("todo", "es", 880)
+            ),
+            "favor" to listOf(
+                next("revisa", "es", 940),
+                next("espera", "es", 910),
+                next("avísame", "es", 890)
+            ),
+            "de" to listOf(
+                next("nada", "es", 940),
+                next("acuerdo", "es", 920),
+                next("nuevo", "es", 870)
+            ),
+            "como" to listOf(
+                next("estás", "es", 960),
+                next("te", "es", 920),
+                next("va", "es", 890)
+            ),
+            "estas" to listOf(
+                next("hoy", "es", 950),
+                next("bien", "es", 920),
+                next("por", "es", 880)
+            ),
+            "estes" to listOf(
+                next("bien", "es", 960),
+                next("listo", "es", 910),
+                next("mejor", "es", 880)
+            ),
+            "que" to listOf(
+                next("estés", "es", 950),
+                next("bien", "es", 920),
+                next("tal", "es", 890)
+            ),
+            "tal" to listOf(
+                next("todo", "es", 940),
+                next("cómo", "es", 910),
+                next("hoy", "es", 880)
+            ),
+            "va" to listOf(
+                next("todo", "es", 950),
+                next("bien", "es", 920),
+                next("hoy", "es", 880)
+            ),
+            "hasta" to listOf(
+                next("luego", "es", 950),
+                next("pronto", "es", 920),
+                next("mañana", "es", 900)
+            ),
+            "nos" to listOf(
+                next("vemos", "es", 950),
+                next("hablamos", "es", 910),
+                next("ayuda", "es", 870)
+            ),
+            "vemos" to listOf(
+                next("luego", "es", 950),
+                next("pronto", "es", 920),
+                next("mañana", "es", 890)
+            ),
+            "estoy" to listOf(
+                next("bien", "es", 950),
+                next("listo", "es", 910),
+                next("trabajando", "es", 880)
+            ),
+            "estamos" to listOf(
+                next("listos", "es", 940),
+                next("trabajando", "es", 910),
+                next("bien", "es", 880)
+            ),
+            "esta" to listOf(
+                next("bien", "es", 950),
+                next("listo", "es", 910),
+                next("funcionando", "es", 880)
+            ),
+            "este" to listOf(
+                next("archivo", "es", 920),
+                next("mensaje", "es", 900),
+                next("problema", "es", 880)
+            ),
+            "esto" to listOf(
+                next("funciona", "es", 940),
+                next("está", "es", 910),
+                next("es", "es", 880)
+            ),
+            "todo" to listOf(
+                next("bien", "es", 960),
+                next("listo", "es", 920),
+                next("perfecto", "es", 890)
+            ),
+            "todos" to listOf(
+                next("los", "es", 930),
+                next("están", "es", 900),
+                next("gracias", "es", 870)
+            ),
+            "muy" to listOf(
+                next("bien", "es", 960),
+                next("bueno", "es", 910),
+                next("rápido", "es", 870)
+            ),
+            "bien" to listOf(
+                next("gracias", "es", 950),
+                next("por", "es", 920),
+                next("ahora", "es", 890)
+            ),
+            "sin" to listOf(
+                next("problema", "es", 950),
+                next("duda", "es", 910),
+                next("embargo", "es", 880)
+            ),
+            "con" to listOf(
+                next("mucho", "es", 940),
+                next("todo", "es", 900),
+                next("esto", "es", 870)
+            ),
+            "un" to listOf(
+                next("momento", "es", 940),
+                next("poco", "es", 900),
+                next("saludo", "es", 870)
+            ),
+            "una" to listOf(
+                next("vez", "es", 930),
+                next("pregunta", "es", 910),
+                next("prueba", "es", 880)
             ),
             "no" to listOf(
-                next("problem", "en", 960, phrase = false),
-                next("worries", "en", 920, phrase = false),
-                next("thanks", "en", 880, phrase = false)
+                next("hay", "es", 950),
+                next("puedo", "es", 910),
+                next("funciona", "es", 880)
+            ),
+            "hay" to listOf(
+                next("problema", "es", 960),
+                next("nada", "es", 910),
+                next("tiempo", "es", 880)
+            ),
+            "si" to listOf(
+                next("claro", "es", 940),
+                next("quieres", "es", 910),
+                next("puedes", "es", 880)
+            ),
+            "ya" to listOf(
+                next("está", "es", 950),
+                next("listo", "es", 910),
+                next("funciona", "es", 880)
+            ),
+            "lo" to listOf(
+                next("siento", "es", 940),
+                next("reviso", "es", 900),
+                next("hago", "es", 870)
+            ),
+            "puedo" to listOf(
+                next("ayudar", "es", 940),
+                next("hacer", "es", 900),
+                next("ver", "es", 870)
+            ),
+            "puedes" to listOf(
+                next("ver", "es", 940),
+                next("revisar", "es", 910),
+                next("enviar", "es", 880)
+            ),
+            "puede" to listOf(
+                next("ser", "es", 940),
+                next("hacer", "es", 900),
+                next("funcionar", "es", 870)
+            ),
+            "podemos" to listOf(
+                next("hacer", "es", 940),
+                next("ver", "es", 910),
+                next("probar", "es", 880)
+            ),
+            "necesito" to listOf(
+                next("ayuda", "es", 950),
+                next("ver", "es", 900),
+                next("revisar", "es", 870)
+            ),
+            "quiero" to listOf(
+                next("ver", "es", 940),
+                next("saber", "es", 910),
+                next("probar", "es", 880)
+            ),
+            "tengo" to listOf(
+                next("una", "es", 940),
+                next("tiempo", "es", 900),
+                next("que", "es", 880)
+            ),
+            "te" to listOf(
+                next("envío", "es", 940),
+                next("aviso", "es", 910),
+                next("parece", "es", 880)
+            ),
+            "me" to listOf(
+                next("parece", "es", 940),
+                next("gusta", "es", 910),
+                next("avisas", "es", 880)
+            ),
+            "tambien" to listOf(
+                next("puedo", "es", 930),
+                next("está", "es", 900),
+                next("gracias", "es", 870)
+            ),
+            "ahora" to listOf(
+                next("mismo", "es", 950),
+                next("sí", "es", 910),
+                next("puedo", "es", 880)
+            ),
+            "despues" to listOf(
+                next("te", "es", 940),
+                next("hablamos", "es", 910),
+                next("vemos", "es", 880)
+            ),
+            "hoy" to listOf(
+                next("puedo", "es", 930),
+                next("es", "es", 900),
+                next("tengo", "es", 880)
+            ),
+            "manana" to listOf(
+                next("hablamos", "es", 940),
+                next("te", "es", 910),
+                next("vemos", "es", 880)
+            ),
+            "aqui" to listOf(
+                next("todo", "es", 940),
+                next("está", "es", 910),
+                next("tienes", "es", 880)
+            ),
+            "claro" to listOf(
+                next("que", "es", 950),
+                next("sin", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "perfecto" to listOf(
+                next("muchas", "es", 950),
+                next("entonces", "es", 910),
+                next("listo", "es", 880)
+            ),
+            "listo" to listOf(
+                next("ya", "es", 940),
+                next("gracias", "es", 910),
+                next("ahora", "es", 880)
+            ),
+            "espero" to listOf(
+                next("que", "es", 960),
+                next("tu", "es", 910),
+                next("poder", "es", 880)
+            ),
+            "creo" to listOf(
+                next("que", "es", 960),
+                next("sí", "es", 900),
+                next("no", "es", 870)
+            ),
+            "parece" to listOf(
+                next("bien", "es", 950),
+                next("perfecto", "es", 920),
+                next("genial", "es", 890)
+            ),
+            "funciona" to listOf(
+                next("muy", "es", 950),
+                next("perfecto", "es", 920),
+                next("ahora", "es", 880)
+            ),
+            "ayuda" to listOf(
+                next("por", "es", 950),
+                next("con", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "problema" to listOf(
+                next("ya", "es", 930),
+                next("gracias", "es", 900),
+                next("ahora", "es", 870)
+            ),
+            "a" to listOf(
+                next("todos", "es", 940),
+                next("ti", "es", 910),
+                next("ver", "es", 880)
+            ),
+            "ti" to listOf(
+                next("por", "es", 940),
+                next("también", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "tu" to listOf(
+                next("ayuda", "es", 940),
+                next("mensaje", "es", 910),
+                next("respuesta", "es", 880)
+            ),
+            "nada" to listOf(
+                next("con", "es", 940),
+                next("cuando", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "saludos" to listOf(
+                next("a", "es", 950),
+                next("hasta", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "disculpa" to listOf(
+                next("por", "es", 940),
+                next("la", "es", 910),
+                next("un", "es", 880)
+            ),
+            "perdon" to listOf(
+                next("por", "es", 940),
+                next("un", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "luego" to listOf(
+                next("te", "es", 940),
+                next("hablamos", "es", 910),
+                next("nos", "es", 880)
+            ),
+            "pronto" to listOf(
+                next("te", "es", 940),
+                next("hablamos", "es", 910),
+                next("saludos", "es", 880)
+            ),
+            "para" to listOf(
+                next("ver", "es", 930),
+                next("ti", "es", 900),
+                next("eso", "es", 870)
+            ),
+            "pero" to listOf(
+                next("bueno", "es", 930),
+                next("ahora", "es", 900),
+                next("creo", "es", 870)
+            ),
+            "porque" to listOf(
+                next("no", "es", 930),
+                next("ahora", "es", 900),
+                next("necesito", "es", 870)
+            ),
+            "cuando" to listOf(
+                next("puedas", "es", 950),
+                next("quieras", "es", 920),
+                next("estés", "es", 880)
+            ),
+            "donde" to listOf(
+                next("está", "es", 940),
+                next("estás", "es", 910),
+                next("puedo", "es", 880)
+            ),
+            "hacer" to listOf(
+                next("una", "es", 940),
+                next("esto", "es", 910),
+                next("el", "es", 880)
+            ),
+            "enviar" to listOf(
+                next("el", "es", 940),
+                next("un", "es", 910),
+                next("ahora", "es", 880)
+            ),
+            "envio" to listOf(
+                next("el", "es", 940),
+                next("un", "es", 910),
+                next("ahora", "es", 880)
+            ),
+            "aviso" to listOf(
+                next("cuando", "es", 940),
+                next("luego", "es", 910),
+                next("pronto", "es", 880)
+            ),
+            "el" to listOf(
+                next("archivo", "es", 940),
+                next("mensaje", "es", 910),
+                next("correo", "es", 880)
+            ),
+            "la" to listOf(
+                next("pantalla", "es", 940),
+                next("ventana", "es", 910),
+                next("espera", "es", 880)
+            ),
+            "senor" to listOf(
+                next("cómo", "es", 940),
+                next("buenos", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "senora" to listOf(
+                next("cómo", "es", 940),
+                next("buenos", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "senorita" to listOf(
+                next("cómo", "es", 940),
+                next("buenos", "es", 910),
+                next("gracias", "es", 880)
+            )
+        )
+
+        // Word-only Spanish trigram boosts for accurate multi-step chaining
+        private val SPANISH_TRIGRAMS: Map<String, List<NextWordCandidate>> = mapOf(
+            "hola como" to listOf(
+                next("estás", "es", 980),
+                next("te", "es", 930),
+                next("va", "es", 900)
+            ),
+            "buenos dias" to listOf(
+                next("cómo", "es", 960),
+                next("a", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "buenas tardes" to listOf(
+                next("cómo", "es", 960),
+                next("a", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "buenas noches" to listOf(
+                next("a", "es", 940),
+                next("hasta", "es", 920),
+                next("descansa", "es", 880)
+            ),
+            "muchas gracias" to listOf(
+                next("por", "es", 970),
+                next("a", "es", 920),
+                next("de", "es", 880)
+            ),
+            "gracias por" to listOf(
+                next("todo", "es", 960),
+                next("tu", "es", 930),
+                next("avisar", "es", 890)
+            ),
+            "por favor" to listOf(
+                next("revisa", "es", 950),
+                next("espera", "es", 920),
+                next("avísame", "es", 890)
+            ),
+            "todo bien" to listOf(
+                next("gracias", "es", 960),
+                next("por", "es", 920),
+                next("hoy", "es", 890)
+            ),
+            "no hay" to listOf(
+                next("problema", "es", 970),
+                next("de", "es", 920),
+                next("nada", "es", 890)
+            ),
+            "espero que" to listOf(
+                next("estés", "es", 970),
+                next("todo", "es", 930),
+                next("puedas", "es", 890)
+            ),
+            "por aqui" to listOf(
+                next("todo", "es", 960),
+                next("gracias", "es", 910),
+                next("bien", "es", 880)
+            ),
+            "a ti" to listOf(
+                next("por", "es", 950),
+                next("también", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "de nada" to listOf(
+                next("con", "es", 950),
+                next("cuando", "es", 910),
+                next("gracias", "es", 880)
+            ),
+            "te envio" to listOf(
+                next("el", "es", 960),
+                next("un", "es", 920),
+                next("ahora", "es", 880)
+            ),
+            "me parece" to listOf(
+                next("muy", "es", 950),
+                next("perfecto", "es", 920),
+                next("genial", "es", 890)
+            ),
+            "necesito ayuda" to listOf(
+                next("por", "es", 950),
+                next("con", "es", 920),
+                next("gracias", "es", 880)
+            )
+        )
+
+        // Word-only English bigram graph
+        private val ENGLISH_BIGRAMS: Map<String, List<NextWordCandidate>> = mapOf(
+            "hello" to listOf(
+                next("how", "en", 950),
+                next("there", "en", 920),
+                next("everyone", "en", 890)
+            ),
+            "hi" to listOf(
+                next("there", "en", 950),
+                next("how", "en", 920),
+                next("everyone", "en", 880)
+            ),
+            "good" to listOf(
+                next("morning", "en", 960),
+                next("afternoon", "en", 930),
+                next("evening", "en", 900)
+            ),
+            "morning" to listOf(
+                next("everyone", "en", 940),
+                next("how", "en", 910),
+                next("all", "en", 870)
+            ),
+            "thank" to listOf(
+                next("you", "en", 980)
+            ),
+            "thanks" to listOf(
+                next("for", "en", 950),
+                next("so", "en", 920),
+                next("again", "en", 880)
+            ),
+            "you" to listOf(
+                next("very", "en", 940),
+                next("can", "en", 900),
+                next("later", "en", 870)
+            ),
+            "very" to listOf(
+                next("much", "en", 970),
+                next("good", "en", 910),
+                next("well", "en", 880)
+            ),
+            "how" to listOf(
+                next("are", "en", 970),
+                next("is", "en", 920),
+                next("about", "en", 880)
+            ),
+            "are" to listOf(
+                next("you", "en", 970),
+                next("we", "en", 900),
+                next("they", "en", 870)
+            ),
+            "see" to listOf(
+                next("you", "en", 960),
+                next("the", "en", 900),
+                next("this", "en", 870)
+            ),
+            "please" to listOf(
+                next("let", "en", 950),
+                next("check", "en", 920),
+                next("wait", "en", 880)
+            ),
+            "no" to listOf(
+                next("problem", "en", 960),
+                next("worries", "en", 920),
+                next("thanks", "en", 880)
             ),
             "let" to listOf(
-                next("me know", "en", 960, phrase = true),
-                next("me check", "en", 920, phrase = true),
-                next("us", "en", 870, phrase = false)
+                next("me", "en", 970),
+                next("us", "en", 910)
+            ),
+            "me" to listOf(
+                next("know", "en", 960),
+                next("check", "en", 920),
+                next("see", "en", 880)
             ),
             "sounds" to listOf(
-                next("good", "en", 960, phrase = false),
-                next("great", "en", 920, phrase = false),
-                next("perfect", "en", 880, phrase = false)
+                next("good", "en", 960),
+                next("great", "en", 920),
+                next("perfect", "en", 880)
             ),
             "there" to listOf(
-                next("how are you?", "en", 940, phrase = true),
-                next("is", "en", 900, phrase = false),
-                next("are", "en", 870, phrase = false)
+                next("how", "en", 940),
+                next("is", "en", 900),
+                next("are", "en", 870)
             ),
             "everyone" to listOf(
-                next("how are you?", "en", 940, phrase = true),
-                next("thanks", "en", 900, phrase = false),
-                next("please", "en", 870, phrase = false)
+                next("how", "en", 940),
+                next("thanks", "en", 900),
+                next("please", "en", 870)
             ),
             "great" to listOf(
-                next("thanks", "en", 940, phrase = false),
-                next("work", "en", 910, phrase = false),
-                next("see you later", "en", 880, phrase = true)
+                next("thanks", "en", 940),
+                next("work", "en", 910),
+                next("news", "en", 880)
             ),
             "ready" to listOf(
-                next("to go", "en", 940, phrase = true),
-                next("now", "en", 910, phrase = false),
-                next("thanks", "en", 880, phrase = false)
+                next("to", "en", 950),
+                next("now", "en", 910),
+                next("thanks", "en", 880)
             ),
             "sorry" to listOf(
-                next("about that", "en", 940, phrase = true),
-                next("for the delay", "en", 910, phrase = true),
-                next("please wait", "en", 880, phrase = true)
+                next("about", "en", 950),
+                next("for", "en", 920),
+                next("please", "en", 880)
             )
         )
 
         private val ENGLISH_TRIGRAMS: Map<String, List<NextWordCandidate>> = mapOf(
+            "hello how" to listOf(
+                next("are", "en", 980),
+                next("is", "en", 920)
+            ),
+            "how are" to listOf(
+                next("you", "en", 980),
+                next("we", "en", 900)
+            ),
             "thank you" to listOf(
-                next("very much", "en", 960, phrase = true),
-                next("so much", "en", 930, phrase = true),
-                next("for", "en", 900, phrase = false)
+                next("very", "en", 960),
+                next("so", "en", 930),
+                next("for", "en", 900)
             ),
             "good morning" to listOf(
-                next("everyone", "en", 950, phrase = false),
-                next("how are you?", "en", 920, phrase = true),
-                next("all", "en", 860, phrase = false)
+                next("everyone", "en", 950),
+                next("how", "en", 920),
+                next("all", "en", 860)
             ),
             "see you" to listOf(
-                next("later", "en", 960, phrase = false),
-                next("soon", "en", 930, phrase = false),
-                next("tomorrow", "en", 900, phrase = false)
+                next("later", "en", 960),
+                next("soon", "en", 930),
+                next("tomorrow", "en", 900)
             ),
             "let me" to listOf(
-                next("know", "en", 970, phrase = false),
-                next("check", "en", 930, phrase = false),
-                next("see", "en", 890, phrase = false)
+                next("know", "en", 970),
+                next("check", "en", 930),
+                next("see", "en", 890)
             ),
             "all good" to listOf(
-                next("here", "en", 950, phrase = false),
-                next("thanks", "en", 920, phrase = false),
-                next("now", "en", 880, phrase = false)
+                next("here", "en", 950),
+                next("thanks", "en", 920),
+                next("now", "en", 880)
             )
         )
 
-        // High-frequency Spanish lexicon ordered by everyday & remote-PC productivity priority
+        // High-frequency Spanish lexicon (focused everyday + remote-PC + requested señorita/holgado/holandés expansion)
         private val SPANISH_LEXICON: List<String> = listOf(
             "hola", "gracias", "buenos", "buenas", "días", "tardes", "noches", "por", "favor",
-            "también", "está", "estás", "están", "estoy", "estamos", "estar", "estado", "esto", "esta", "este",
+            "también", "está", "estás", "estés", "están", "estoy", "estamos", "estar", "estado", "esto", "esta", "este",
             "más", "muy", "mucho", "muchas", "muchos", "bien", "todo", "todos", "todas", "nada",
             "qué", "cómo", "cuándo", "dónde", "quién", "cuál", "cuáles", "porque", "para", "pero",
-            "puede", "puedo", "puedes", "podemos", "pueden", "posible", "necesito", "necesita", "necesitas", "necesitamos", "quiero", "quiere",
-            "hacer", "haciendo", "hecho", "tengo", "tiene", "tienen", "tenemos", "tener", "tiempo", "ahora",
+            "señor", "señora", "señorita",
+            "holgado", "holandés", "holandesa",
+            "puede", "puedo", "puedes", "puedas", "podemos", "pueden", "posible", "poder",
+            "necesito", "necesita", "necesitas", "necesitamos", "quiero", "quiere", "quieres", "quieras",
+            "hacer", "haciendo", "hecho", "hago", "tengo", "tiene", "tienes", "tienen", "tenemos", "tener", "tiempo", "tiempos", "ahora",
             "después", "antes", "siempre", "nunca", "aquí", "allí", "ahí", "hoy", "ayer", "mañana",
             "año", "años", "español", "inglés", "niño", "pequeño", "grande", "mejor", "peor", "nuevo", "nueva",
             "información", "configuración", "conexión", "comunicación", "aplicación", "solución", "opción", "opciones",
@@ -1239,11 +1353,11 @@ class OfflineBilingualPredictionEngine :
             "página", "páginas", "número", "números", "código", "búsqueda", "buscar", "encontrar", "abrir", "cerrar",
             "guardar", "copiar", "pegar", "cortar", "borrar", "eliminar", "enviar", "recibir", "escribir", "leer",
             "mensaje", "mensajes", "correo", "teléfono", "dirección", "usuario", "contraseña", "cuenta", "sesión",
-            "trabajo", "trabajar", "proyecto", "prueba", "pruebas", "resultado", "resultados", "problema", "problemas",
+            "trabajo", "trabajar", "trabajando", "proyecto", "prueba", "pruebas", "probar", "resultado", "resultados", "problema", "problemas",
             "rápido", "rápida", "lento", "lenta", "fácil", "difícil", "cómodo", "cómoda", "suave", "continuo",
             "próximo", "próxima", "último", "última", "primero", "primera", "segundo", "segunda", "siguiente", "anterior",
             "arriba", "abajo", "izquierda", "derecha", "centro", "adelante", "atrás", "inicio", "final", "fin",
-            "sí", "no", "claro", "perfecto", "correcto", "listo", "lista", "vale", "seguro", "segura",
+            "sí", "no", "claro", "perfecto", "correcto", "listo", "listos", "lista", "vale", "seguro", "segura",
             "solo", "sólo", "sobre", "entre", "desde", "hasta", "hacia", "contra", "durante", "según",
             "sin", "con", "como", "cuando", "donde", "mientras", "aunque", "entonces", "además", "así",
             "tampoco", "todavía", "aún", "ya", "casi", "apenas", "demasiado", "bastante", "poco",
@@ -1252,13 +1366,15 @@ class OfflineBilingualPredictionEngine :
             "parte", "lugar", "caso", "forma", "manera", "ejemplo", "cambio", "cambios", "nivel", "tipo",
             "ayuda", "ayudar", "pregunta", "respuesta", "comentario", "nota", "notas", "texto",
             "palabra", "palabras", "frase", "idioma", "audio", "video", "imagen", "foto", "captura", "internet",
-            "red", "señal", "batería", "volumen", "brillo", "modo", "tema", "oscuro", "tamaño",
+            "red", "señal", "señalar", "señoría", "señores", "señoras", "señoritas", "batería", "volumen", "brillo", "modo", "tema", "oscuro", "tamaño",
             "espera", "esperar", "continuar", "detener", "reiniciar", "actualizar", "instalar", "descargar", "subir", "bajar",
             "mover", "seleccionar", "arrastrar", "soltar", "pulsar", "tocar", "activar", "desactivar", "habilitar", "deshabilitar",
             "ver", "mirar", "escuchar", "hablar", "decir", "pensar", "saber", "conocer", "entender", "recordar",
-            "creo", "parece", "funciona", "funcionando", "excelente", "genial", "importante", "diferente", "disponible", "necesario",
-            "gusto", "acuerdo", "luego", "pronto", "vemos", "hablamos", "siento", "reviso", "revisar", "aviso", "avisar", "saludo", "saludos",
-            "tal", "bueno", "cima", "hoja", "ola", "espero", "disculpa", "perdón", "tú", "ti", "envío", "revisa", "descansa", "cuento", "noticias"
+            "creo", "parece", "funciona", "funcionar", "funcionando", "excelente", "genial", "importante", "diferente", "disponible", "necesario",
+            "gusto", "gusta", "acuerdo", "luego", "pronto", "vemos", "hablamos", "siento", "reviso", "revisar", "aviso", "avisar", "avisas", "avísame",
+            "saludo", "saludos", "tal", "bueno", "cima", "hoja", "ola", "espero", "disculpa", "perdón",
+            "tú", "tu", "ti", "envío", "revisa", "descansa", "cuento", "noticias", "mismo", "misma", "ser", "hay", "va", "es", "son",
+            "el", "la", "los", "las", "un", "una", "de", "en", "a", "te", "me", "lo", "nos", "duda", "embargo", "cosas"
         ).distinct()
 
         // High-frequency English lexicon for bilingual remote PC typing
@@ -1279,7 +1395,8 @@ class OfflineBilingualPredictionEngine :
             "make", "take", "give", "know", "think", "want", "need", "help", "check", "verify",
             "important", "different", "available", "following", "information", "configuration", "application", "version",
             "fast", "slow", "smooth", "easy", "ready", "done", "confirm", "continue", "wait",
-            "everyone", "today", "tomorrow", "later", "soon", "great", "perfect", "receive", "weird", "sorry", "worries"
+            "everyone", "today", "tomorrow", "later", "soon", "great", "perfect", "receive", "weird", "sorry", "worries",
+            "you", "are", "is", "am", "we", "me", "us", "all", "here", "very", "much", "so", "for", "to", "now", "well", "hope", "again", "news"
         ).distinct()
     }
 }

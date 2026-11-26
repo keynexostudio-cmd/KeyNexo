@@ -99,6 +99,8 @@ object KeyboardTopRowLayoutSpec {
         suggestions: List<WordSuggestion>
     ): List<WordSuggestion> {
         if (symbolsMode || fnState != FnLayerState.OFF) return emptyList()
-        return suggestions.take(MAX_VISIBLE_SUGGESTIONS)
+        return suggestions
+            .filter { SingleWordValidator.isSingleWord(it.text) }
+            .take(MAX_VISIBLE_SUGGESTIONS)
     }
 }

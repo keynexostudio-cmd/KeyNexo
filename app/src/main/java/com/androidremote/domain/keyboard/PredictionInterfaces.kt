@@ -1,7 +1,7 @@
 package com.androidremote.domain.keyboard
 
 /**
- * Language priority modes for the offline bilingual prediction engine (Phases D.4.0 / D.4.1 / D.4.1.1).
+ * Language priority modes for the offline bilingual prediction engine (Phases D.4.0 – D.4.1.2).
  */
 enum class PredictionLanguage(val prefValue: String) {
     SPANISH_FIRST("ES_EN"),
@@ -18,17 +18,18 @@ enum class PredictionLanguage(val prefValue: String) {
 }
 
 /**
- * Distinguishes the semantic role of each suggestion so UI and apply logic behave safely.
+ * Distinguishes the semantic role of each single-word suggestion so UI and apply logic behave safely.
  */
 enum class SuggestionKind {
     COMPLETION,
     SPELLING_CORRECTION,
     NEXT_WORD,
+    /** Retained for enum compatibility; Phase D.4.1.2 enforces single-word-only user-facing output. */
     PHRASE
 }
 
 /**
- * Explicit local typing-context state machine tracked by [RemoteTypingContextTracker] (Phase D.4.1.1).
+ * Explicit local typing-context state machine tracked by [RemoteTypingContextTracker] (Phases D.4.1.1 / D.4.1.2).
  */
 enum class PredictionContextState {
     IDLE,
@@ -37,6 +38,22 @@ enum class PredictionContextState {
     NEXT_WORD_PREDICTION,
     PHRASE_CONTINUATION,
     CONTEXT_INVALIDATED
+}
+
+/**
+ * Strict single-word validator enforced across the entire prediction pipeline (Phase D.4.1.2).
+ * Guarantees that no multiword expression or phrase can ever be displayed or inserted.
+ */
+object SingleWordValidator {
+    fun isSingleWord(text: String): Boolean {
+        if (text.isBlank()) return false
+        var hasLetter = false
+        for (ch in text) {
+            if (ch.isWhitespace()) return false
+            if (ch.isLetter()) hasLetter = true
+        }
+        return hasLetter
+    }
 }
 
 /**
@@ -66,7 +83,7 @@ data class KeyboardPredictionConfig(
         const val DEFAULT_ENABLED = true
         const val DEFAULT_NEXT_WORD_ENABLED = true
         const val DEFAULT_SPELLING_CORRECTION_ENABLED = true
-        const val DEFAULT_PHRASE_SUGGESTIONS_ENABLED = true
+        const val DEFAULT_PHRASE_SUGGESTIONS_ENABLED = false
     }
 }
 
@@ -99,7 +116,7 @@ interface WordPredictionEngine {
     ): List<WordSuggestion> = suggest(currentWord, config.language, maxSuggestions)
 
     /**
-     * Config-aware contextual next-word and short-phrase prediction using locally committed words.
+     * Config-aware contextual next-word prediction using locally committed words (single words only).
      */
     fun suggestNext(
         recentWords: List<String>,
@@ -108,8 +125,7 @@ interface WordPredictionEngine {
     ): List<WordSuggestion> = emptyList()
 
     /**
-     * Config-aware sentence-continuation suggestions after a completed phrase ending in
-     * terminal punctuation (e.g. "¿cómo estás?"). Returns empty if no meaningful continuation exists.
+     * Config-aware single-word sentence-starter suggestions after terminal punctuation ('.', '?', '!').
      */
     fun suggestAfterTerminalPhrase(
         lastPhrase: String,
@@ -118,7 +134,7 @@ interface WordPredictionEngine {
     ): List<WordSuggestion> = emptyList()
 }
 
-/** Offline spelling correction provider (implemented in Phases D.4.1 / D.4.1.1). */
+/** Offline spelling correction provider (implemented in Phases D.4.1 – D.4.1.2). */
 interface SpellingCorrectionProvider {
     fun suggestCorrections(word: String, language: PredictionLanguage, maxResults: Int = 3): List<WordSuggestion>
 }
@@ -128,7 +144,7 @@ interface PersonalizedDictionaryProvider {
     fun lookupPrefix(prefix: String, maxResults: Int = 3): List<WordSuggestion>
 }
 
-/** Offline contextual next-word and short-phrase predictor (implemented in Phases D.4.1 / D.4.1.1). */
+/** Offline contextual next-word predictor (single words only). */
 interface NextWordPredictor {
     fun predictNext(previousWord: String, language: PredictionLanguage, maxResults: Int = 3): List<WordSuggestion>
 }

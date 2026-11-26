@@ -676,3 +676,70 @@ private fun HidDiagLine(label: String, row: HidDiagnosticRow) {
         )
     }
 }
+
+/**
+ * Tarjeta experimental compartida (Wi-Fi y Bluetooth HID) para ejecutar una prueba reproducible
+ * de velocidad constante (3.2 s, ±400 px, 125 Hz, desplazamiento neto 0 px) con inicio y parada
+ * explícitos del usuario (Fase D.3.4.9).
+ */
+@Composable
+fun ConstantSpeedDiagnosticCard(viewModel: ConnectionViewModel) {
+    val connectionState by viewModel.connectionState.collectAsState()
+    val isRunning by viewModel.constantSpeedRunning.collectAsState()
+    val lastSummary by viewModel.constantSpeedSummary.collectAsState()
+    val isConnected = connectionState is ConnectionState.Connected
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.const_speed_title),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.const_speed_desc),
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { viewModel.startConstantSpeedMotionTest() },
+                    enabled = isConnected && !isRunning,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(stringResource(R.string.const_speed_btn_start), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.stopConstantSpeedMotionTest() },
+                    enabled = isRunning,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(stringResource(R.string.const_speed_btn_stop), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (lastSummary.isNotBlank()) {
+                Text(
+                    text = lastSummary,
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

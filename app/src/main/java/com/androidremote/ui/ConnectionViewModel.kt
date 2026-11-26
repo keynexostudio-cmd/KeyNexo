@@ -49,6 +49,8 @@ import com.androidremote.domain.hid.SpeedBreakdownSnapshot
 import com.androidremote.domain.hid.SpeedBucketSnapshot
 import com.androidremote.domain.hid.SpeedBucketedTelemetry
 import com.androidremote.domain.hid.TouchAndProcessorTelemetry
+import com.androidremote.domain.input.ConstantSpeedMotionGenerator
+import com.androidremote.domain.input.ConstantSpeedTestConfig
 import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.MovementSuppressionReason
 import com.androidremote.domain.input.PointerMovementProcessor
@@ -213,6 +215,13 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val hapticDiagTestMode: StateFlow<HapticDiagTestMode> = _hapticDiagTestMode.asStateFlow()
 
     private var inertiaJob: Job? = null
+    private var constantSpeedJob: Job? = null
+
+    private val _constantSpeedRunning = MutableStateFlow(false)
+    val constantSpeedRunning: StateFlow<Boolean> = _constantSpeedRunning.asStateFlow()
+
+    private val _constantSpeedSummary = MutableStateFlow("")
+    val constantSpeedSummary: StateFlow<String> = _constantSpeedSummary.asStateFlow()
 
     private val _selectedChannel = MutableStateFlow(loadSelectedChannelFromPrefs())
     val selectedChannel: StateFlow<ConnectionChannel> = _selectedChannel.asStateFlow()
@@ -435,6 +444,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (_selectedChannel.value == channel) return
 
         cancelActiveInertia()
+        stopConstantSpeedMotionTest()
         cancelPendingAutoConnect()
         scrollResidualWheelUnits = 0f
         arrowScrollResidualWheelUnits = 0f
@@ -516,11 +526,72 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun startNewDiagnosticSession() {
+        stopConstantSpeedMotionTest()
+        _constantSpeedSummary.value = ""
         touchProcTelemetry.resetSession()
         scrollGestureTelemetry.reset()
         speedStageABTelemetry.reset()
         bluetoothTransportRef.value?.startNewMeasurementSession()
         wifiTransportRef.value?.resetTelemetrySession()
+    }
+
+    /**
+     * Runs a short, bounded, reproducible constant-speed relative movement sequence (3.2 s, ±400 px,
+     * 125 Hz monotonic cadence, 0.50 px/ms, net displacement 0 px) for diagnostic comparison across
+     * Wi-Fi and Bluetooth QoS modes. Strictly opt-in, immediately cancellable, and never runs on startup.
+     */
+    fun startConstantSpeedMotionTest(config: ConstantSpeedTestConfig = ConstantSpeedTestConfig()) {
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+
+        cancelActiveInertia()
+        stopConstantSpeedMotionTest()
+
+        val channel = _selectedChannel.value
+        val label = if (channel == ConnectionChannel.BLUETOOTH) {
+            "BT_${bluetoothTransportRef.value?.getQosMode()?.name ?: _hidQosMode.value.name}"
+        } else {
+            "WIFI"
+        }
+
+        val generator = ConstantSpeedMotionGenerator(config)
+        _constantSpeedRunning.value = true
+        constantSpeedJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            var cancelled = false
+            try {
+                val startNs = System.nanoTime()
+                val intervalNs = config.tickIntervalMs * 1_000_000L
+                var tickIndex = 0L
+                while (isActive && !generator.isFinished) {
+                    if (_connectionState.value !is ConnectionState.Connected || _selectedChannel.value != channel) {
+                        cancelled = true
+                        break
+                    }
+                    val nowNs = System.nanoTime()
+                    val step = generator.nextTick(nowNs) ?: break
+                    if (step.first != 0 || step.second != 0) {
+                        transport.sendPointerDelta(step.first, step.second)
+                    }
+                    tickIndex++
+                    val nextDeadlineNs = startNs + (tickIndex * intervalNs)
+                    val remainingNs = nextDeadlineNs - System.nanoTime()
+                    if (remainingNs > 500_000L) {
+                        delay((remainingNs + 500_000L) / 1_000_000L)
+                    }
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+            } finally {
+                _constantSpeedSummary.value = generator.buildSummary(label, cancelled).formatCompact()
+                _constantSpeedRunning.value = false
+            }
+        }
+    }
+
+    fun stopConstantSpeedMotionTest() {
+        constantSpeedJob?.cancel()
+        constantSpeedJob = null
+        _constantSpeedRunning.value = false
     }
 
     fun connectBluetoothHid() {
@@ -581,7 +652,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             stageAB = touchProcTelemetry.snapshot(),
             wifiStageCD = wifiTransportRef.value?.getStageCDSnapshot(),
             scrollOverride = combinedScroll,
-            speedOverride = combinedSpeed
+            speedOverride = combinedSpeed,
+            constantSpeedLine = _constantSpeedSummary.value
         )
     }
 
@@ -2451,6 +2523,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onTrackpadTouchStart() {
         cancelActiveInertia()
+        stopConstantSpeedMotionTest()
         pointerProcessor.onTouchStart()
         touchProcTelemetry.onGestureStart()
         speedStageABTelemetry.onGestureStart()
@@ -2646,6 +2719,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         cancelActiveInertia()
+        stopConstantSpeedMotionTest()
         cancelPendingAutoConnect()
         networkCallback?.let { cb ->
             try {

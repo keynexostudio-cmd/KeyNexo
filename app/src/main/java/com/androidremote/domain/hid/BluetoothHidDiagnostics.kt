@@ -159,9 +159,10 @@ data class BluetoothHidDiagnosticsState(
         stageAB: StageABSnapshot? = null,
         wifiStageCD: StageCDSnapshot? = null,
         scrollOverride: ScrollDiagnosticsSnapshot? = null,
-        speedOverride: SpeedBreakdownSnapshot? = null
+        speedOverride: SpeedBreakdownSnapshot? = null,
+        constantSpeedLine: String = ""
     ): String = buildString {
-        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.8) ===")
+        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.9) ===")
         appendLine("Device: $deviceSummary")
         appendLine("1. API: [${apiSupport.status}] ${apiSupport.detail}")
         appendLine("2. Adapter: [${adapterAvailable.status}] ${adapterAvailable.detail}")
@@ -216,6 +217,9 @@ data class BluetoothHidDiagnosticsState(
             if (effectiveSpeed.fast.sampleCount > 0L || effectiveSpeed.fast.hidReportsAccepted > 0L) {
                 appendLine(effectiveSpeed.fast.formatCompact())
             }
+        }
+        if (constantSpeedLine.isNotBlank()) {
+            appendLine(constantSpeedLine)
         }
         if (lastCleanupNote.isNotBlank()) {
             appendLine("Last cleanup: $lastCleanupNote")

@@ -423,4 +423,8 @@
     <string name="bt_qos_desc">Optional L2CAP QoS hint applied during HID registration. Changing it re-registers HID and reverts automatically if rejected.</string>
     <string name="bt_qos_default">System default (recommended — null QoS)</string>
     <string name="bt_qos_low_latency">Experimental low-latency hint (7.5 ms Best-Effort)</string>
+    <string name="const_speed_title">Constant-speed motion test (experimental)</string>
+    <string name="const_speed_desc">Generates a safe, bounded 3.2 s horizontal sweep (±400 px at 125 Hz, net 0 px) without finger input to compare Wi-Fi vs Bluetooth timing.</string>
+    <string name="const_speed_btn_start">Start test (3.2 s)</string>
+    <string name="const_speed_btn_stop">Stop now</string>
 </resources>

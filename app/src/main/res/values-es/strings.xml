@@ -423,4 +423,8 @@
     <string name="bt_qos_desc">Sugerencia opcional de QoS L2CAP al registrar HID. Cambiarla re-registra el perfil HID y revierte automáticamente si es rechazada.</string>
     <string name="bt_qos_default">Predeterminado del sistema (recomendado — QoS nulo)</string>
     <string name="bt_qos_low_latency">Baja latencia experimental (7.5 ms Best-Effort)</string>
+    <string name="const_speed_title">Prueba de velocidad constante (experimental)</string>
+    <string name="const_speed_desc">Genera un barrido horizontal acotado de 3.2 s (±400 px a 125 Hz, desplazamiento neto 0 px) sin entrada táctil para comparar Wi-Fi y Bluetooth.</string>
+    <string name="const_speed_btn_start">Iniciar prueba (3.2 s)</string>
+    <string name="const_speed_btn_stop">Detener ahora</string>
 </resources>

@@ -109,6 +109,7 @@ import com.androidremote.ui.AppearanceSettingsSection
 import com.androidremote.ui.BackgroundExecutionCard
 import com.androidremote.ui.BluetoothConnectionSettingsSection
 import com.androidremote.ui.ConnectionTransportSelectorCard
+import com.androidremote.ui.ConstantSpeedDiagnosticCard
 import com.androidremote.ui.ConnectionViewModel
 import com.androidremote.ui.KeyboardSettingsSection
 import com.androidremote.ui.LocalSettingsSliderInteraction
@@ -918,6 +919,7 @@ private fun WifiConnectionScreen(
                 onRequestBluetoothPermissions = onRequestBluetoothPermissions,
                 onRequestBluetoothDiscoverable = onRequestBluetoothDiscoverable
             )
+            ConstantSpeedDiagnosticCard(viewModel = viewModel)
             BackgroundExecutionCard()
         } else {
         // Sección de descubrimiento automático en la red local ("BUSCAR PC")
@@ -1000,6 +1002,8 @@ private fun WifiConnectionScreen(
                 }
             }
         }
+
+        ConstantSpeedDiagnosticCard(viewModel = viewModel)
 
         BackgroundExecutionCard()
 

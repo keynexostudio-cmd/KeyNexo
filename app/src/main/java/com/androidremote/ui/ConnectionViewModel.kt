@@ -39,6 +39,7 @@ import com.androidremote.domain.connection.ReconnectUiState
 import com.androidremote.domain.hid.BluetoothHidDiagnosticsState
 import com.androidremote.domain.hid.BondedBluetoothHost
 import com.androidremote.domain.hid.HidKeyboardLayout
+import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.SavedBluetoothProfile
 import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.PointerMovementProcessor
@@ -74,6 +75,8 @@ import com.androidremote.domain.model.SavedComputerProfile
 import com.androidremote.domain.model.SettingsTabId
 import com.androidremote.domain.model.SpecialKeysPosition
 import com.androidremote.domain.model.ToolbarPosition
+import com.androidremote.domain.model.TransportPointerCalibration
+import com.androidremote.domain.model.IndependentTransportCalibrationManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -206,6 +209,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _hidKeyboardLayout = MutableStateFlow(btTrustStore.getKeyboardLayout())
     val hidKeyboardLayout: StateFlow<HidKeyboardLayout> = _hidKeyboardLayout.asStateFlow()
+
+    private val _hidReportFrequency = MutableStateFlow(btTrustStore.getReportFrequency())
+    val hidReportFrequency: StateFlow<HidReportFrequency> = _hidReportFrequency.asStateFlow()
+
+    private val calibrationManager: IndependentTransportCalibrationManager = run {
+        val wifiCal = TransportPointerCalibration.fromConfig(initialPointerConfig)
+        val btCal = loadBluetoothCalibrationWithMigration(wifiCal)
+        IndependentTransportCalibrationManager(initialWifi = wifiCal, initialBluetooth = btCal)
+    }.also { mgr ->
+        val activeConfig = mgr.applyToConfig(_selectedChannel.value, initialPointerConfig)
+        _pointerConfig.value = activeConfig
+        pointerProcessor.config = activeConfig
+    }
 
     private val _ipAddress = MutableStateFlow(prefs.getString(KEY_IP, DEFAULT_IP) ?: DEFAULT_IP)
     val ipAddress: StateFlow<String> = _ipAddress.asStateFlow()
@@ -410,6 +426,11 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         _selectedChannel.value = channel
         prefs.edit().putString(KEY_SELECTED_CHANNEL, channel.name).apply()
 
+        // Aplicar inmediatamente la calibración independiente del transporte seleccionado
+        val calibratedConfig = calibrationManager.applyToConfig(channel, _pointerConfig.value)
+        _pointerConfig.value = calibratedConfig
+        pointerProcessor.config = calibratedConfig
+
         if (channel == ConnectionChannel.BLUETOOTH) {
             bluetoothTransportRef.value?.refreshDiagnostics()
             _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
@@ -451,6 +472,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         btTrustStore.setKeyboardLayout(layout)
         bluetoothTransportRef.value?.setKeyboardLayout(layout)
         _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
+    }
+
+    fun updateHidReportFrequency(frequency: HidReportFrequency) {
+        _hidReportFrequency.value = frequency
+        btTrustStore.setReportFrequency(frequency)
+        bluetoothTransportRef.value?.setReportFrequency(frequency)
     }
 
     fun connectBluetoothHid() {
@@ -2127,32 +2154,86 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun resetPointerSettingsToDefault() {
         cancelActiveInertia()
-        val defaults = PointerMovementConfig()
-        applyAndSavePointerConfig(defaults)
+        val channel = _selectedChannel.value
+        calibrationManager.resetCalibrationFor(channel)
+        val updated = calibrationManager.applyToConfig(channel, _pointerConfig.value)
+        applyAndSavePointerConfig(updated)
     }
 
     private fun applyAndSavePointerConfig(newConfig: PointerMovementConfig) {
+        val channel = _selectedChannel.value
+        val activeCal = TransportPointerCalibration.fromConfig(newConfig)
+        calibrationManager.updateCalibration(channel, activeCal)
+
         _pointerConfig.value = newConfig
         pointerProcessor.config = newConfig
-        prefs.edit()
-            .putFloat(KEY_POINTER_SENSITIVITY, newConfig.sensitivity)
-            .putFloat(KEY_POINTER_ACCELERATION, newConfig.accelerationFactor)
-            .putFloat(KEY_POINTER_SMOOTHING, newConfig.smoothingFactor)
+
+        val editor = prefs.edit()
             .putLong(KEY_BUTTON_LOCK_HOLD_DURATION_MS, newConfig.buttonLockHoldDurationMs)
             .putString(KEY_DRAG_RELEASE_METHOD, newConfig.dragReleaseMethod.prefValue)
             .putLong(KEY_DOUBLE_TAP_RELEASE_INTERVAL_MS, newConfig.doubleTapReleaseIntervalMs)
-            .putFloat(KEY_SCROLL_SPEED, newConfig.scrollSpeed)
             .putBoolean(KEY_TAP_TO_CLICK_ENABLED, newConfig.tapToClickEnabled)
             .putBoolean(KEY_TRACKPAD_TAP_RELEASES_BUTTONS_ENABLED, newConfig.trackpadTapReleasesButtonsEnabled)
             .putString(KEY_DRAG_ACTIVATION_MODE, newConfig.dragActivationMode.prefValue)
             .putLong(KEY_DOUBLE_TAP_PROTECTION_INTERVAL_MS, newConfig.doubleTapProtectionIntervalMs)
             .putLong(KEY_SINGLE_TOUCH_HOLD_ACTIVATION_MS, newConfig.singleTouchHoldActivationMs)
             .putString(KEY_NAVIGATION_BUTTONS_POSITION, newConfig.navigationButtonsPosition.prefValue)
-            .putBoolean(KEY_INERTIA_ENABLED, newConfig.inertia.isEnabled)
-            .putFloat(KEY_INERTIA_INTENSITY, newConfig.inertia.impulseIntensity)
-            .putLong(KEY_INERTIA_DURATION_MS, newConfig.inertia.durationMs)
-            .putFloat(KEY_INERTIA_DECELERATION, newConfig.inertia.decelerationRate)
-            .apply()
+
+        if (channel == ConnectionChannel.BLUETOOTH) {
+            editor
+                .putBoolean(KEY_BT_CALIBRATION_MIGRATED, true)
+                .putFloat(KEY_BT_POINTER_SENSITIVITY, activeCal.sensitivity)
+                .putFloat(KEY_BT_POINTER_ACCELERATION, activeCal.accelerationFactor)
+                .putFloat(KEY_BT_POINTER_SMOOTHING, activeCal.smoothingFactor)
+                .putFloat(KEY_BT_SCROLL_SPEED, activeCal.scrollSpeed)
+                .putBoolean(KEY_BT_INERTIA_ENABLED, activeCal.inertia.isEnabled)
+                .putFloat(KEY_BT_INERTIA_INTENSITY, activeCal.inertia.impulseIntensity)
+                .putLong(KEY_BT_INERTIA_DURATION_MS, activeCal.inertia.durationMs)
+                .putFloat(KEY_BT_INERTIA_DECELERATION, activeCal.inertia.decelerationRate)
+        } else {
+            editor
+                .putFloat(KEY_POINTER_SENSITIVITY, activeCal.sensitivity)
+                .putFloat(KEY_POINTER_ACCELERATION, activeCal.accelerationFactor)
+                .putFloat(KEY_POINTER_SMOOTHING, activeCal.smoothingFactor)
+                .putFloat(KEY_SCROLL_SPEED, activeCal.scrollSpeed)
+                .putBoolean(KEY_INERTIA_ENABLED, activeCal.inertia.isEnabled)
+                .putFloat(KEY_INERTIA_INTENSITY, activeCal.inertia.impulseIntensity)
+                .putLong(KEY_INERTIA_DURATION_MS, activeCal.inertia.durationMs)
+                .putFloat(KEY_INERTIA_DECELERATION, activeCal.inertia.decelerationRate)
+        }
+        editor.apply()
+    }
+
+    private fun loadBluetoothCalibrationWithMigration(wifiCal: TransportPointerCalibration): TransportPointerCalibration {
+        val migrated = prefs.getBoolean(KEY_BT_CALIBRATION_MIGRATED, false)
+        if (!migrated) {
+            // Safe first-run migration: copy effective Wi-Fi calibration to Bluetooth so established
+            // Bluetooth pointer displacement does not unexpectedly change.
+            prefs.edit()
+                .putBoolean(KEY_BT_CALIBRATION_MIGRATED, true)
+                .putFloat(KEY_BT_POINTER_SENSITIVITY, wifiCal.sensitivity)
+                .putFloat(KEY_BT_POINTER_ACCELERATION, wifiCal.accelerationFactor)
+                .putFloat(KEY_BT_POINTER_SMOOTHING, wifiCal.smoothingFactor)
+                .putFloat(KEY_BT_SCROLL_SPEED, wifiCal.scrollSpeed)
+                .putBoolean(KEY_BT_INERTIA_ENABLED, wifiCal.inertia.isEnabled)
+                .putFloat(KEY_BT_INERTIA_INTENSITY, wifiCal.inertia.impulseIntensity)
+                .putLong(KEY_BT_INERTIA_DURATION_MS, wifiCal.inertia.durationMs)
+                .putFloat(KEY_BT_INERTIA_DECELERATION, wifiCal.inertia.decelerationRate)
+                .apply()
+            return wifiCal
+        }
+        return TransportPointerCalibration(
+            sensitivity = prefs.getFloat(KEY_BT_POINTER_SENSITIVITY, wifiCal.sensitivity),
+            accelerationFactor = prefs.getFloat(KEY_BT_POINTER_ACCELERATION, wifiCal.accelerationFactor),
+            smoothingFactor = prefs.getFloat(KEY_BT_POINTER_SMOOTHING, wifiCal.smoothingFactor),
+            scrollSpeed = prefs.getFloat(KEY_BT_SCROLL_SPEED, wifiCal.scrollSpeed),
+            inertia = PointerInertiaConfig(
+                isEnabled = prefs.getBoolean(KEY_BT_INERTIA_ENABLED, wifiCal.inertia.isEnabled),
+                impulseIntensity = prefs.getFloat(KEY_BT_INERTIA_INTENSITY, wifiCal.inertia.impulseIntensity),
+                durationMs = prefs.getLong(KEY_BT_INERTIA_DURATION_MS, wifiCal.inertia.durationMs),
+                decelerationRate = prefs.getFloat(KEY_BT_INERTIA_DECELERATION, wifiCal.inertia.decelerationRate)
+            )
+        ).clamped()
     }
 
     private fun loadPointerConfigFromPrefs(): PointerMovementConfig {
@@ -2370,7 +2451,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             MIN_SCROLL_WHEEL_STEP
         val magnitude = quantized.coerceAtLeast(MIN_ARROW_TAP_WHEEL_UNITS)
         val delta = if (scrollUp) magnitude else -magnitude
-        transport.sendVerticalScroll(delta)
+        transport.sendVerticalScroll(delta, isIntentionalTap = true)
     }
 
     fun onTrackpadScrollArrowRepeatStart() {
@@ -2529,6 +2610,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_INERTIA_INTENSITY = "pointer_inertia_intensity"
         private const val KEY_INERTIA_DURATION_MS = "pointer_inertia_duration_ms"
         private const val KEY_INERTIA_DECELERATION = "pointer_inertia_deceleration"
+        private const val KEY_BT_CALIBRATION_MIGRATED = "bt_pointer_calibration_migrated_v1"
+        private const val KEY_BT_POINTER_SENSITIVITY = "bt_pointer_sensitivity"
+        private const val KEY_BT_POINTER_ACCELERATION = "bt_pointer_acceleration"
+        private const val KEY_BT_POINTER_SMOOTHING = "bt_pointer_smoothing"
+        private const val KEY_BT_SCROLL_SPEED = "bt_pointer_scroll_speed"
+        private const val KEY_BT_INERTIA_ENABLED = "bt_pointer_inertia_enabled"
+        private const val KEY_BT_INERTIA_INTENSITY = "bt_pointer_inertia_intensity"
+        private const val KEY_BT_INERTIA_DURATION_MS = "bt_pointer_inertia_duration_ms"
+        private const val KEY_BT_INERTIA_DECELERATION = "bt_pointer_inertia_deceleration"
         private const val KEY_ACCENT_THEME = "app_accent_theme"
         private const val KEY_APPEARANCE_MODE = "app_appearance_mode"
         private const val KEY_APP_LANGUAGE = "app_language"

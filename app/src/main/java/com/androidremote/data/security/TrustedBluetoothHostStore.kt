@@ -2,6 +2,7 @@ package com.androidremote.data.security
 
 import android.content.Context
 import com.androidremote.domain.hid.HidKeyboardLayout
+import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.SavedBluetoothProfile
 
 interface BluetoothHostTrustRepository {
@@ -10,6 +11,8 @@ interface BluetoothHostTrustRepository {
     fun clearAuthorizedProfile()
     fun getKeyboardLayout(): HidKeyboardLayout
     fun setKeyboardLayout(layout: HidKeyboardLayout)
+    fun getReportFrequency(): HidReportFrequency = HidReportFrequency.DEFAULT
+    fun setReportFrequency(frequency: HidReportFrequency) {}
 }
 
 /**
@@ -51,10 +54,18 @@ class TrustedBluetoothHostStore(context: Context) : BluetoothHostTrustRepository
         prefs.edit().putString(KEY_KEYBOARD_LAYOUT, layout.prefValue).apply()
     }
 
+    override fun getReportFrequency(): HidReportFrequency =
+        HidReportFrequency.fromHz(prefs.getInt(KEY_REPORT_FREQUENCY_HZ, HidReportFrequency.DEFAULT.hz))
+
+    override fun setReportFrequency(frequency: HidReportFrequency) {
+        prefs.edit().putInt(KEY_REPORT_FREQUENCY_HZ, frequency.hz).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "android_remote_bt_trust_prefs"
         private const val KEY_HOST_ADDRESS = "bt_authorized_host_address"
         private const val KEY_HOST_NAME = "bt_authorized_host_name"
         private const val KEY_KEYBOARD_LAYOUT = "bt_hid_keyboard_layout"
+        private const val KEY_REPORT_FREQUENCY_HZ = "bt_hid_report_frequency_hz"
     }
 }

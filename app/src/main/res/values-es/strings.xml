@@ -397,4 +397,17 @@
     <string name="bt_diag_copy">Copiar</string>
     <string name="bt_diag_copied">Diagnóstico Bluetooth HID copiado</string>
     <string name="bt_btn_connect">Conectar Bluetooth HID</string>
+
+    <!-- Fase D.3.4.2: Calibración independiente por transporte y frecuencia Bluetooth HID -->
+    <string name="mouse_calibration_active_wifi">Calibración activa: Wi-Fi</string>
+    <string name="mouse_calibration_active_bt">Calibración activa: Bluetooth HID</string>
+    <string name="mouse_calibration_independent_desc">Sensibilidad, aceleración, suavizado, velocidad de scroll e inercia se guardan de forma independiente para Wi-Fi y Bluetooth HID.</string>
+    <string name="mouse_btn_reset_wifi">Restaurar calibración de Wi-Fi</string>
+    <string name="mouse_btn_reset_bt">Restaurar calibración de Bluetooth HID</string>
+    <string name="bt_freq_title">Frecuencia de reportes Bluetooth HID (experimental)</string>
+    <string name="bt_freq_desc">Frecuencia objetivo del planificador híbrido para el puntero Bluetooth HID. 120 Hz es el valor recomendado.</string>
+    <string name="bt_freq_60">60 Hz (~16.7 ms)</string>
+    <string name="bt_freq_90">90 Hz (~11.1 ms)</string>
+    <string name="bt_freq_120">120 Hz (~8.3 ms — Recomendado)</string>
+    <string name="bt_freq_125">125 Hz (8.0 ms)</string>
 </resources>

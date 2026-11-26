@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidremote.R
+import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.domain.model.AppAccentTheme
 import com.androidremote.domain.model.AppAppearanceMode
 import com.androidremote.domain.model.AppLanguage
@@ -150,13 +151,44 @@ fun MouseTrackpadSettingsSection(
     modifier: Modifier = Modifier
 ) {
     val config by viewModel.pointerConfig.collectAsState()
+    val selectedChannel by viewModel.selectedChannel.collectAsState()
     val inertia = config.inertia
     val scrollState = rememberPersistentSettingsScrollState(SettingsTabId.MOUSE, viewModel)
+    val isBluetooth = selectedChannel == ConnectionChannel.BLUETOOTH
 
     Column(
         modifier = modifier.verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Indicador claro del perfil de calibración independiente activo (Fase D.3.4.2)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stringResource(
+                        if (isBluetooth) R.string.mouse_calibration_active_bt else R.string.mouse_calibration_active_wifi
+                    ),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.mouse_calibration_independent_desc),
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         SettingsGroupCard(title = stringResource(R.string.mouse_group_movement)) {
             SettingSlider(
                 label = stringResource(R.string.mouse_sensitivity_label),
@@ -396,8 +428,10 @@ fun MouseTrackpadSettingsSection(
             )
         ) {
             Text(
-                text = stringResource(R.string.mouse_btn_reset),
-                fontSize = 18.sp,
+                text = stringResource(
+                    if (isBluetooth) R.string.mouse_btn_reset_bt else R.string.mouse_btn_reset_wifi
+                ),
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
         }

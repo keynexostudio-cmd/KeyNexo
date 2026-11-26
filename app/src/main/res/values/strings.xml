@@ -397,4 +397,17 @@
     <string name="bt_diag_copy">Copy</string>
     <string name="bt_diag_copied">Bluetooth HID diagnostics copied</string>
     <string name="bt_btn_connect">Connect Bluetooth HID</string>
+
+    <!-- Phase D.3.4.2: Independent Transport Calibration & Bluetooth Report Frequency -->
+    <string name="mouse_calibration_active_wifi">Active calibration: Wi-Fi</string>
+    <string name="mouse_calibration_active_bt">Active calibration: Bluetooth HID</string>
+    <string name="mouse_calibration_independent_desc">Sensitivity, acceleration, smoothing, scroll speed and inertia are saved independently for Wi-Fi and Bluetooth HID.</string>
+    <string name="mouse_btn_reset_wifi">Reset Wi-Fi calibration</string>
+    <string name="mouse_btn_reset_bt">Reset Bluetooth HID calibration</string>
+    <string name="bt_freq_title">Bluetooth pointer report rate (experimental)</string>
+    <string name="bt_freq_desc">Target event-driven pacing frequency for Bluetooth HID pointer reports. 120 Hz is recommended for 120 Hz screens.</string>
+    <string name="bt_freq_60">60 Hz (~16.7 ms)</string>
+    <string name="bt_freq_90">90 Hz (~11.1 ms)</string>
+    <string name="bt_freq_120">120 Hz (~8.3 ms — Recommended)</string>
+    <string name="bt_freq_125">125 Hz (8.0 ms)</string>
 </resources>

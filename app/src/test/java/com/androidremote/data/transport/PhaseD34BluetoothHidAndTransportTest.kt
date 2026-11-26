@@ -58,7 +58,7 @@ class PhaseD34BluetoothHidAndTransportTest {
         override fun sendPing() {}
         override fun sendPointerDelta(dx: Int, dy: Int) { events.add("MOVE:$dx,$dy") }
         override fun sendMouseButton(button: MouseButton, action: MouseButtonAction) { events.add("BTN:${button.code}:${action.code}") }
-        override fun sendVerticalScroll(wheelDelta: Int) { events.add("SCROLL:$wheelDelta") }
+        override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean) { events.add("SCROLL:$wheelDelta") }
         override fun discardPendingScrollBatch() { events.add("DISCARD_SCROLL") }
         override fun sendProductivityAction(action: ProductivityAction) { events.add("ACT:${action.code}") }
         override fun sendUnicodeText(text: String) { events.add("TXT:$text") }

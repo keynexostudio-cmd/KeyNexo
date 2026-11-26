@@ -9,6 +9,24 @@ enum class HidCapabilityStatus {
     UNAVAILABLE
 }
 
+/**
+ * Target scheduling frequencies for Bluetooth HID pointer movement reports (Phase D.3.4.2).
+ * Uses hybrid event-driven + monotonic-clock pacing on a dedicated dispatcher.
+ */
+enum class HidReportFrequency(val hz: Int, val minIntervalNs: Long) {
+    HZ_60(60, 16_666_667L),
+    HZ_90(90, 11_111_111L),
+    HZ_120(120, 8_333_333L),
+    HZ_125(125, 8_000_000L);
+
+    companion object {
+        val DEFAULT: HidReportFrequency = HZ_120
+
+        fun fromHz(hz: Int): HidReportFrequency =
+            entries.firstOrNull { it.hz == hz } ?: DEFAULT
+    }
+}
+
 data class BondedBluetoothHost(
     val address: String,
     val name: String,
@@ -46,8 +64,10 @@ data class BluetoothHidDiagnosticsState(
     val isAppRegistered: Boolean = false,
     val proxyRetryCount: Int = 0,
     val protocolMode: String = "REPORT (1)",
+    val targetFrequency: HidReportFrequency = HidReportFrequency.DEFAULT,
     val reportsAccepted: Long = 0L,
     val reportsFailed: Long = 0L,
+    val perfSnapshot: BluetoothHidPerfSnapshot = BluetoothHidPerfSnapshot(),
     val lastCleanupNote: String = ""
 ) {
     fun toCopyableSummary(deviceSummary: String): String = buildString {
@@ -64,7 +84,8 @@ data class BluetoothHidDiagnosticsState(
         appendLine("9. Connection: [${hidConnection.status}] ${hidConnection.detail}")
         appendLine("10. Reports: [${reportSubmission.status}] ${reportSubmission.detail}")
         appendLine("Authorized host: ${authorizedHostName ?: "-"} (${maskAddress(authorizedHostAddress)})")
-        appendLine("Protocol: $protocolMode | Accepted=$reportsAccepted | Failed=$reportsFailed")
+        appendLine("Protocol: $protocolMode | Target Hz: ${targetFrequency.hz} Hz | Accepted=$reportsAccepted | Failed=$reportsFailed")
+        appendLine("Timing (Android internal): ${perfSnapshot.formatSummary()}")
         if (lastCleanupNote.isNotBlank()) {
             appendLine("Last cleanup: $lastCleanupNote")
         }

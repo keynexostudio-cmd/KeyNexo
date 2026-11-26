@@ -48,6 +48,7 @@ import com.androidremote.domain.hid.BluetoothHidDiagnosticsState
 import com.androidremote.domain.hid.HidCapabilityStatus
 import com.androidremote.domain.hid.HidDiagnosticRow
 import com.androidremote.domain.hid.HidKeyboardLayout
+import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 
 /**
@@ -177,6 +178,7 @@ fun BluetoothConnectionSettingsSection(
     val diag by viewModel.bluetoothDiagnostics.collectAsState()
     val savedBtProfile by viewModel.savedBluetoothProfile.collectAsState()
     val hidLayout by viewModel.hidKeyboardLayout.collectAsState()
+    val hidFrequency by viewModel.hidReportFrequency.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
     var showDiagnostics by remember { mutableStateOf(false) }
 
@@ -370,6 +372,52 @@ fun BluetoothConnectionSettingsSection(
         }
     }
 
+    // 2.5 Frecuencia experimental de reportes del puntero (Bluetooth HID)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.bt_freq_title),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.bt_freq_desc),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HidLayoutOptionRow(
+                label = stringResource(R.string.bt_freq_60),
+                selected = hidFrequency == HidReportFrequency.HZ_60,
+                onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_60) }
+            )
+            HidLayoutOptionRow(
+                label = stringResource(R.string.bt_freq_90),
+                selected = hidFrequency == HidReportFrequency.HZ_90,
+                onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_90) }
+            )
+            HidLayoutOptionRow(
+                label = stringResource(R.string.bt_freq_120),
+                selected = hidFrequency == HidReportFrequency.HZ_120,
+                onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_120) }
+            )
+            HidLayoutOptionRow(
+                label = stringResource(R.string.bt_freq_125),
+                selected = hidFrequency == HidReportFrequency.HZ_125,
+                onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_125) }
+            )
+        }
+    }
+
     // 3. Diagnóstico de registro HID (plegable + copiable)
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -432,6 +480,13 @@ fun BluetoothConnectionSettingsSection(
                     for ((label, row) in rows) {
                         HidDiagLine(label = label, row = row)
                     }
+                    Text(
+                        text = "Timing: ${diag.perfSnapshot.formatSummary()}",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
             }
         }

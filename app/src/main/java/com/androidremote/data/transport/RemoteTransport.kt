@@ -151,8 +151,10 @@ interface RemoteTransport {
     /**
      * Envía desplazamiento vertical de rueda (SCROLL|<wheelDelta>).
      * Valores positivos desplazan hacia arriba; negativos hacia abajo (120 = 1 muesca estándar).
+     * [isIntentionalTap] indica un toque discreto intencional en las flechas de scroll para que
+     * transportes HID discretos garanticen al menos 1 muesca perceptible sin alterar Wi-Fi.
      */
-    fun sendVerticalScroll(wheelDelta: Int)
+    fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean = false)
 
     /**
      * Descarta únicamente el lote de desplazamiento vertical aún no transmitido al soltar un botón de flecha,

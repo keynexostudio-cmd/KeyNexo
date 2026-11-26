@@ -444,4 +444,12 @@
     <string name="kb_pred_personal_add">Add</string>
     <string name="kb_pred_personal_remove">Remove</string>
     <string name="kb_pred_personal_clear_all">Clear saved words</string>
+    <string name="kb_edu_unavailable">Educational definition is not available locally for this word.</string>
+    <string name="kb_edu_examples_title">Examples:</string>
+    <string name="kb_edu_tip_prefix">Writing tip:</string>
+    <string name="kb_edu_contrast_prefix">Contrast:</string>
+    <string name="kb_edu_synonyms_prefix">Synonyms:</string>
+    <string name="kb_edu_close">Close</string>
+    <string name="kb_edu_add_unknown_title">Add to personal dictionary</string>
+    <string name="kb_edu_add_unknown_body">Save \"%1$s\" locally in your private personal dictionary?</string>
 </resources>

@@ -30,6 +30,18 @@ class OfflineLexiconIndex private constructor(
         val languageCode: String
     )
 
+    fun containsExact(foldedWord: String): Boolean {
+        if (foldedWord.isEmpty() || sortedByFolded.isEmpty()) return false
+        var i = lowerBound(foldedWord)
+        while (i < sortedByFolded.size) {
+            val e = sortedByFolded[i]
+            if (e.folded == foldedWord) return true
+            if (!e.folded.startsWith(foldedWord)) return false
+            i++
+        }
+        return false
+    }
+
     /**
      * Fast prefix lookup: O(1) for 1- and 2-char prefixes via precomputed top slices;
      * O(log N + K) binary search for prefixes >= 3 chars.

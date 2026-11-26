@@ -444,4 +444,12 @@
     <string name="kb_pred_personal_add">Añadir</string>
     <string name="kb_pred_personal_remove">Eliminar</string>
     <string name="kb_pred_personal_clear_all">Borrar todas las palabras</string>
+    <string name="kb_edu_unavailable">La definición educativa no está disponible localmente para esta palabra.</string>
+    <string name="kb_edu_examples_title">Ejemplos:</string>
+    <string name="kb_edu_tip_prefix">Consejo:</string>
+    <string name="kb_edu_contrast_prefix">Contraste:</string>
+    <string name="kb_edu_synonyms_prefix">Sinónimos:</string>
+    <string name="kb_edu_close">Cerrar</string>
+    <string name="kb_edu_add_unknown_title">Añadir al diccionario personal</string>
+    <string name="kb_edu_add_unknown_body">¿Guardar \"%1$s\" localmente en tu diccionario personal privado?</string>
 </resources>

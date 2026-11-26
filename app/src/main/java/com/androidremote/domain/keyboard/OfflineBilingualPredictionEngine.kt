@@ -222,17 +222,88 @@ class OfflineBilingualPredictionEngine(
             candidates.addAll(corrections)
         }
 
-        if (candidates.isEmpty()) return emptyList()
-
         val seen = HashSet<String>(maxSuggestions * 2)
-        return candidates
-            .sortedByDescending { it.score }
-            .filter { suggestion ->
-                SingleWordValidator.isSingleWord(suggestion.text) &&
-                    suggestion.text != trimmed &&
-                    seen.add(suggestion.text.lowercase(ES_LOCALE))
+        val ranked = if (candidates.isEmpty()) {
+            mutableListOf()
+        } else {
+            candidates
+                .sortedByDescending { it.score }
+                .filter { suggestion ->
+                    SingleWordValidator.isSingleWord(suggestion.text) &&
+                        suggestion.text != trimmed &&
+                        seen.add(suggestion.text.lowercase(ES_LOCALE))
+                }
+                .take(maxSuggestions)
+                .toMutableList()
+        }
+
+        // Phase D.4.3 Checkpoint B: Unknown typed word eligibility.
+        // Surface the user's exact typed word as an explicit unknown-word candidate ONLY when:
+        // - No prefix completions or spelling corrections exist (never overwriting valid completions/corrections),
+        // - It is a plausible custom word (>= 5 letters, or capitalized proper noun >= 4 letters, with a vowel),
+        // - Not already known in active lexicon / personal dictionary, and not a prefix in an excluded language.
+        val isCapitalizedProper = trimmed.isNotEmpty() && trimmed[0].isUpperCase()
+        val meetsUnknownLength = trimmed.length >= 5 || (isCapitalizedProper && trimmed.length >= 4)
+        if (ranked.isEmpty() &&
+            meetsUnknownLength &&
+            SingleWordValidator.isSingleWord(trimmed) &&
+            looksLikePlausibleLexicalWord(foldedPrefix) &&
+            !isKnownWord(foldedPrefix, trimmed, config.language) &&
+            !isInExcludedLanguageOnly(foldedPrefix, config.language)
+        ) {
+            val primaryLang = when (config.language) {
+                PredictionLanguage.ENGLISH_FIRST, PredictionLanguage.ENGLISH_ONLY -> "en"
+                else -> "es"
             }
-            .take(maxSuggestions)
+            ranked.add(
+                WordSuggestion(
+                    text = trimmed,
+                    languageCode = primaryLang,
+                    score = 1,
+                    replacesCurrentWord = true,
+                    kind = SuggestionKind.COMPLETION,
+                    isUnknownTypedWord = true
+                )
+            )
+        }
+
+        return ranked
+    }
+
+    private fun isInExcludedLanguageOnly(folded: String, language: PredictionLanguage): Boolean = when (language) {
+        PredictionLanguage.SPANISH_ONLY -> englishIndex.lookupPrefix(folded, 1).isNotEmpty()
+        PredictionLanguage.ENGLISH_ONLY -> spanishIndex.lookupPrefix(folded, 1).isNotEmpty()
+        else -> false
+    }
+
+    private fun looksLikePlausibleLexicalWord(folded: String): Boolean {
+        if (folded.length < 3) return false
+        var hasVowel = false
+        for (ch in folded) {
+            if (ch == 'a' || ch == 'e' || ch == 'i' || ch == 'o' || ch == 'u' || ch == 'y') {
+                hasVowel = true
+                break
+            }
+        }
+        return hasVowel
+    }
+
+    fun isKnownWord(word: String, language: PredictionLanguage = PredictionLanguage.SPANISH_FIRST): Boolean {
+        val trimmed = word.trim()
+        if (trimmed.isEmpty() || !SingleWordValidator.isSingleWord(trimmed)) return false
+        return isKnownWord(foldForMatch(trimmed), trimmed, language)
+    }
+
+    private fun isKnownWord(folded: String, raw: String, language: PredictionLanguage): Boolean {
+        val personalHit = personalizedProvider?.lookupPrefix(raw, 5)
+            ?.any { foldForMatch(it.text) == folded } == true
+        if (personalHit) return true
+        return when (language) {
+            PredictionLanguage.SPANISH_ONLY -> spanishIndex.containsExact(folded)
+            PredictionLanguage.ENGLISH_ONLY -> englishIndex.containsExact(folded)
+            PredictionLanguage.SPANISH_FIRST,
+            PredictionLanguage.ENGLISH_FIRST -> spanishIndex.containsExact(folded) || englishIndex.containsExact(folded)
+        }
     }
 
     override fun suggestCorrections(

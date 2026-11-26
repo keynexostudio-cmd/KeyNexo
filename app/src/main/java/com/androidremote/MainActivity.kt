@@ -112,6 +112,7 @@ import com.androidremote.ui.BluetoothConnectionSettingsSection
 import com.androidremote.ui.ConnectionTransportSelectorCard
 import com.androidremote.ui.ConstantSpeedDiagnosticCard
 import com.androidremote.ui.ConnectionViewModel
+import com.androidremote.ui.WordInspectionDialogState
 import com.androidremote.ui.KeyboardSettingsSection
 import com.androidremote.ui.LocalSettingsSliderInteraction
 import com.androidremote.ui.MouseTrackpadSettingsSection
@@ -281,6 +282,7 @@ private fun AndroidRemoteRootScreen(
     val backspaceRepeatConfig by viewModel.backspaceRepeatConfig.collectAsState()
     val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
     val wordSuggestions by viewModel.wordSuggestions.collectAsState()
+    val wordInspectionDialog by viewModel.wordInspectionDialog.collectAsState()
     val isConnected = connectionState is ConnectionState.Connected
 
     val activeSettingsSection = SettingsSection.fromTabId(lastSettingsTab)
@@ -320,6 +322,7 @@ private fun AndroidRemoteRootScreen(
                 functionKeysConfig = functionKeysConfig,
                 wordSuggestions = wordSuggestions,
                 onSelectWordSuggestion = viewModel::onSelectWordSuggestion,
+                onLongPressWordSuggestion = viewModel::onLongPressWordSuggestion,
                 onKeyboardBackgrounded = viewModel::invalidateTypingPredictionContext,
                 isWorkspaceSwapped = isWorkspaceSwapped,
                 onToggleWorkspaceSwap = viewModel::toggleWorkspaceSwap,
@@ -379,6 +382,127 @@ private fun AndroidRemoteRootScreen(
                 modifier = Modifier.fillMaxSize()
             )
         }
+    }
+
+    // Fase D.4.3 Checkpoint B: superposición educativa / guardar palabra desconocida (jamás redimensiona el trackpad)
+    when (val dialog = wordInspectionDialog) {
+        is WordInspectionDialogState.EducationalExplanation -> {
+            val entry = dialog.entry
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = viewModel::dismissWordInspectionDialog,
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = entry?.headword ?: dialog.word,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (entry != null && entry.partOfSpeech.isNotBlank()) {
+                            Text(
+                                text = entry.partOfSpeech,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (entry == null) {
+                            Text(
+                                text = stringResource(R.string.kb_edu_unavailable),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            Text(
+                                text = entry.shortMeaning,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (entry.usageExplanation.isNotBlank()) {
+                                Text(
+                                    text = entry.usageExplanation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (entry.examples.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.kb_edu_examples_title),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    entry.examples.take(2).forEach { ex ->
+                                        Text(
+                                            text = "• $ex",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                            entry.writingTip?.let { tip ->
+                                Text(
+                                    text = "${stringResource(R.string.kb_edu_tip_prefix)} $tip",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            entry.confusedWith?.let { conf ->
+                                Text(
+                                    text = "${stringResource(R.string.kb_edu_contrast_prefix)} $conf",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (entry.synonyms.isNotEmpty()) {
+                                Text(
+                                    text = "${stringResource(R.string.kb_edu_synonyms_prefix)} ${entry.synonyms.joinToString(", ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = viewModel::dismissWordInspectionDialog) {
+                        Text(stringResource(R.string.kb_edu_close))
+                    }
+                }
+            )
+        }
+        is WordInspectionDialogState.ConfirmAddUnknownWord -> {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = viewModel::dismissWordInspectionDialog,
+                title = {
+                    Text(
+                        text = stringResource(R.string.kb_edu_add_unknown_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(R.string.kb_edu_add_unknown_body, dialog.word),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.Button(
+                        onClick = { viewModel.confirmAddInspectedWordToPersonal(dialog.word) }
+                    ) {
+                        Text(stringResource(R.string.kb_pred_personal_add))
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = viewModel::dismissWordInspectionDialog) {
+                        Text(stringResource(R.string.kb_edu_close))
+                    }
+                }
+            )
+        }
+        null -> Unit
     }
 }
 
@@ -598,6 +722,7 @@ private fun TrackpadWorkspaceView(
     functionKeysConfig: FunctionKeysConfig,
     wordSuggestions: List<WordSuggestion>,
     onSelectWordSuggestion: (WordSuggestion) -> Unit,
+    onLongPressWordSuggestion: (WordSuggestion) -> Unit,
     onKeyboardBackgrounded: () -> Unit,
     isWorkspaceSwapped: Boolean,
     onToggleWorkspaceSwap: () -> Unit,
@@ -688,6 +813,7 @@ private fun TrackpadWorkspaceView(
                 functionKeysConfig = functionKeysConfig,
                 wordSuggestions = wordSuggestions,
                 onSelectSuggestion = onSelectWordSuggestion,
+                onLongPressSuggestion = onLongPressWordSuggestion,
                 onKeyboardBackgrounded = onKeyboardBackgrounded,
                 onTextInput = onKeyboardTextInput,
                 onVirtualKey = onKeyboardVirtualKey,

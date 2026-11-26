@@ -55,6 +55,8 @@ import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.MovementSuppressionReason
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
+import com.androidremote.domain.keyboard.EducationalDictionaryEntry
+import com.androidremote.domain.keyboard.EducationalDictionaryRepository
 import com.androidremote.domain.keyboard.KeyboardPredictionConfig
 import com.androidremote.domain.keyboard.KeyboardPredictionCoordinator
 import com.androidremote.domain.keyboard.LocalPersonalDictionary
@@ -111,6 +113,21 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Dialog state for long-pressed suggestion inspection (Phase D.4.3 Checkpoint B).
+ * Always rendered as an overlay dialog so the trackpad and keyboard geometry never change.
+ */
+sealed class WordInspectionDialogState {
+    data class EducationalExplanation(
+        val word: String,
+        val entry: EducationalDictionaryEntry?
+    ) : WordInspectionDialogState()
+
+    data class ConfirmAddUnknownWord(
+        val word: String
+    ) : WordInspectionDialogState()
+}
 
 class ConnectionViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -234,6 +251,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val personalDictionaryWords: StateFlow<List<PersonalWordEntry>> = _personalDictionaryWords.asStateFlow()
 
     private val predictionEngine = OfflineBilingualPredictionEngine(personalizedProvider = personalDictionary)
+    private val educationalDictionary = EducationalDictionaryRepository()
     private val predictionCoordinator = KeyboardPredictionCoordinator(
         RemoteTypingContextTracker(predictionEngine)
     ).apply {
@@ -243,12 +261,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val wordSuggestions: StateFlow<List<WordSuggestion>> = _wordSuggestions.asStateFlow()
     private val _lastPredictionDiagnostic = MutableStateFlow<SuggestionLifecycleDiagnostic?>(null)
     val lastPredictionDiagnostic: StateFlow<SuggestionLifecycleDiagnostic?> = _lastPredictionDiagnostic.asStateFlow()
+    private val _wordInspectionDialog = MutableStateFlow<WordInspectionDialogState?>(null)
+    val wordInspectionDialog: StateFlow<WordInspectionDialogState?> = _wordInspectionDialog.asStateFlow()
 
     init {
-        // Fase D.4.2 Checkpoint C: carga asíncrona en hilo IO de diccionarios offline expandidos (48k palabras)
-        // sin bloquear el hilo principal de Compose; mientras termina, opera el léxico base inmediato.
+        // Fases D.4.2 / D.4.3: carga asíncrona en hilo IO de diccionarios offline (48k palabras + educativo)
+        // sin bloquear el hilo principal de Compose; mientras termina, operan los léxicos base inmediatos.
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             predictionEngine.loadExpandedDictionariesFromAssets(appContext.assets)
+            educationalDictionary.loadFromAssets(appContext.assets)
         }
     }
 
@@ -1029,6 +1050,37 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         personalDictionary.clearAll()
         _personalDictionaryWords.value = emptyList()
         publishPredictionState(predictionCoordinator.refreshSuggestions())
+    }
+
+    /**
+     * Long-press on a suggestion chip (Phase D.4.3 Checkpoint B):
+     * - Unknown typed word -> opens explicit "Add to personal dictionary" confirmation dialog.
+     * - Known word -> opens compact educational dictionary explanation popup (never inserts text).
+     */
+    fun onLongPressWordSuggestion(suggestion: WordSuggestion) {
+        val word = suggestion.text.trim()
+        if (!com.androidremote.domain.keyboard.SingleWordValidator.isSingleWord(word)) return
+        if (suggestion.isUnknownTypedWord) {
+            _wordInspectionDialog.value = WordInspectionDialogState.ConfirmAddUnknownWord(word = word)
+        } else {
+            val entry = educationalDictionary.lookup(word, _keyboardPredictionConfig.value.language)
+            _wordInspectionDialog.value = WordInspectionDialogState.EducationalExplanation(
+                word = word,
+                entry = entry
+            )
+        }
+    }
+
+    fun dismissWordInspectionDialog() {
+        _wordInspectionDialog.value = null
+    }
+
+    fun confirmAddInspectedWordToPersonal(word: String) {
+        if (!_personalDictionaryEnabled.value) {
+            updatePersonalDictionaryEnabled(true)
+        }
+        addPersonalDictionaryWord(word)
+        _wordInspectionDialog.value = null
     }
 
     fun invalidateTypingPredictionContext() {

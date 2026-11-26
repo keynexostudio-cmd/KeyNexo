@@ -196,6 +196,7 @@ fun RemoteKeyboardPanel(
     functionKeysConfig: FunctionKeysConfig = FunctionKeysConfig(),
     wordSuggestions: List<WordSuggestion> = emptyList(),
     onSelectSuggestion: (WordSuggestion) -> Unit = {},
+    onLongPressSuggestion: (WordSuggestion) -> Unit = {},
     onKeyboardBackgrounded: () -> Unit = {},
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
@@ -691,6 +692,18 @@ fun RemoteKeyboardPanel(
                                 triggerReleaseHaptic(keyTag = "SUGGESTION", testLocation = "INSIDE")
                                 onSelectSuggestion(suggestion)
                             },
+                            onLongPressSuggestion = { suggestion ->
+                                HapticFeedbackHelper.performKeyboardConfirmation(
+                                    context = context,
+                                    view = view,
+                                    config = currentHapticConfig,
+                                    keyTag = "SUGGESTION_LONG_PRESS",
+                                    kbPos = currentKbPosTag,
+                                    testLocation = "INSIDE",
+                                    pointerEvent = "LONG_PRESS"
+                                )
+                                onLongPressSuggestion(suggestion)
+                            },
                             keyBoundsRegistry = keyBoundsRegistry,
                             showDiagTestInside = showDiagTestInside,
                             onDiagTestInside = triggerDiagTestInside,
@@ -983,6 +996,7 @@ private fun SpanishAlphanumericGrid(
     pendingAccent: PendingAccent,
     wordSuggestions: List<WordSuggestion>,
     onSelectSuggestion: (WordSuggestion) -> Unit,
+    onLongPressSuggestion: (WordSuggestion) -> Unit,
     keyBoundsRegistry: KeyboardKeyBoundsRegistry,
     showDiagTestInside: Boolean = false,
     onDiagTestInside: () -> Unit = {},
@@ -1107,7 +1121,8 @@ private fun SpanishAlphanumericGrid(
                                 enabled = enabled,
                                 height = upperStripH,
                                 fontSize = suggestionFontSp,
-                                onSelect = onSelectSuggestion
+                                onSelect = onSelectSuggestion,
+                                onLongPress = onLongPressSuggestion
                             )
                         }
                         TopRowBandMode.FUNCTION_LABELS -> {
@@ -2581,13 +2596,16 @@ private fun DiagPointerKeyButton(
  * (hasta 3 opciones, contraste alto, truncado legible con elipsis, sin desplazamiento horizontal,
  * sin animaciones de altura y con objetivos táctiles independientes de los dígitos 1..0) — Fase D.4.1.
  */
+private const val SUGGESTION_LONG_PRESS_MS = 500L
+
 @Composable
 private fun IntegratedWordSuggestionStrip(
     suggestions: List<WordSuggestion>,
     enabled: Boolean,
     height: Dp,
     fontSize: TextUnit,
-    onSelect: (WordSuggestion) -> Unit
+    onSelect: (WordSuggestion) -> Unit,
+    onLongPress: (WordSuggestion) -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -2598,20 +2616,68 @@ private fun IntegratedWordSuggestionStrip(
     ) {
         suggestions.take(KeyboardTopRowLayoutSpec.MAX_VISIBLE_SUGGESTIONS).forEachIndexed { index, suggestion ->
             val isPrimary = index == 0
+            val scope = rememberCoroutineScope()
+            val currentEnabled by rememberUpdatedState(enabled)
+            val currentSuggestion by rememberUpdatedState(suggestion)
+            val currentOnSelect by rememberUpdatedState(onSelect)
+            val currentOnLongPress by rememberUpdatedState(onLongPress)
+            var isPressed by remember(suggestion.text, index) { mutableStateOf(false) }
+
             Surface(
-                onClick = { if (enabled) onSelect(suggestion) },
-                enabled = enabled,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .semantics {
                         contentDescription = suggestion.text
+                    }
+                    .pointerInput(suggestion.text, index) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (!currentEnabled) return@awaitEachGesture
+                            isPressed = true
+                            var longPressFired = false
+                            var exitedBounds = false
+                            val holdJob = scope.launch {
+                                delay(SUGGESTION_LONG_PRESS_MS)
+                                if (!exitedBounds && currentEnabled) {
+                                    longPressFired = true
+                                    isPressed = false
+                                    currentOnLongPress(currentSuggestion)
+                                }
+                            }
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    val pos = change.position
+                                    if (pos.x < 0f || pos.y < 0f || pos.x > size.width || pos.y > size.height) {
+                                        exitedBounds = true
+                                        holdJob.cancel()
+                                        isPressed = false
+                                        break
+                                    }
+                                    if (longPressFired) {
+                                        change.consume()
+                                    }
+                                }
+                            } finally {
+                                holdJob.cancel()
+                                isPressed = false
+                            }
+                            if (!longPressFired && !exitedBounds && currentEnabled) {
+                                currentOnSelect(currentSuggestion)
+                            }
+                        }
                     },
                 shape = RoundedCornerShape(7.dp),
-                color = if (isPrimary) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
+                color = when {
+                    isPressed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                    isPrimary -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
                 },
                 contentColor = if (isPrimary) {
                     MaterialTheme.colorScheme.onPrimaryContainer
@@ -2619,8 +2685,8 @@ private fun IntegratedWordSuggestionStrip(
                     MaterialTheme.colorScheme.onSurface
                 },
                 border = BorderStroke(
-                    width = if (isPrimary) 1.25.dp else 0.9.dp,
-                    color = if (isPrimary) {
+                    width = if (isPrimary || isPressed) 1.25.dp else 0.9.dp,
+                    color = if (isPrimary || isPressed) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)

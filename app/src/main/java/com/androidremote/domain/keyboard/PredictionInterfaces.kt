@@ -92,7 +92,8 @@ data class WordSuggestion(
     val languageCode: String,
     val score: Int,
     val replacesCurrentWord: Boolean = true,
-    val kind: SuggestionKind = SuggestionKind.COMPLETION
+    val kind: SuggestionKind = SuggestionKind.COMPLETION,
+    val isUnknownTypedWord: Boolean = false
 )
 
 /**

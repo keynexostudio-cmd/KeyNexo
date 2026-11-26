@@ -1,5 +1,7 @@
 package com.androidremote.domain.keyboard
 
+import android.content.res.AssetManager
+import java.io.InputStream
 import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.abs
@@ -25,17 +27,12 @@ import kotlin.math.abs
  * - Zero external dependencies, zero network access, zero logging of user input.
  * - Precomputed length buckets for bounded, sub-millisecond evaluation on-device.
  */
-class OfflineBilingualPredictionEngine :
+class OfflineBilingualPredictionEngine(
+    @Volatile private var personalizedProvider: PersonalizedDictionaryProvider? = null
+) :
     WordPredictionEngine,
     SpellingCorrectionProvider,
     NextWordPredictor {
-
-    private data class LexiconEntry(
-        val word: String,
-        val folded: String,
-        val rankScore: Int,
-        val languageCode: String
-    )
 
     private data class NextWordCandidate(
         val word: String,
@@ -43,20 +40,77 @@ class OfflineBilingualPredictionEngine :
         val baseScore: Int
     )
 
-    private val spanishEntries: List<LexiconEntry> = SPANISH_LEXICON
+    private val coreSpanishEntries: List<OfflineLexiconIndex.Entry> = SPANISH_LEXICON
         .filter { SingleWordValidator.isSingleWord(it) }
         .mapIndexed { idx, w ->
-            LexiconEntry(word = w, folded = foldForMatch(w), rankScore = 1000 - idx, languageCode = "es")
+            OfflineLexiconIndex.Entry(
+                word = w,
+                folded = foldForMatch(w),
+                rankScore = 1000 - idx,
+                languageCode = "es"
+            )
         }
 
-    private val englishEntries: List<LexiconEntry> = ENGLISH_LEXICON
+    private val coreEnglishEntries: List<OfflineLexiconIndex.Entry> = ENGLISH_LEXICON
         .filter { SingleWordValidator.isSingleWord(it) }
         .mapIndexed { idx, w ->
-            LexiconEntry(word = w, folded = foldForMatch(w), rankScore = 1000 - idx, languageCode = "en")
+            OfflineLexiconIndex.Entry(
+                word = w,
+                folded = foldForMatch(w),
+                rankScore = 1000 - idx,
+                languageCode = "en"
+            )
         }
 
-    private val spanishByLength: Map<Int, List<LexiconEntry>> = spanishEntries.groupBy { it.folded.length }
-    private val englishByLength: Map<Int, List<LexiconEntry>> = englishEntries.groupBy { it.folded.length }
+    @Volatile
+    private var spanishIndex: OfflineLexiconIndex = OfflineLexiconIndex.build("es", coreSpanishEntries)
+
+    @Volatile
+    private var englishIndex: OfflineLexiconIndex = OfflineLexiconIndex.build("en", coreEnglishEntries)
+
+    @Volatile
+    private var expandedLoaded: Boolean = false
+
+    val spanishVocabularySize: Int get() = spanishIndex.entryCount
+    val englishVocabularySize: Int get() = englishIndex.entryCount
+    val isExpandedDictionaryLoaded: Boolean get() = expandedLoaded
+
+    fun setPersonalizedProvider(provider: PersonalizedDictionaryProvider?) {
+        personalizedProvider = provider
+    }
+
+    /**
+     * Loads the expanded offline gzipped frequency dictionaries from streams (safe to call on Dispatchers.IO).
+     * Merges with core fallback entries and swaps indexes atomically without blocking UI.
+     */
+    fun loadExpandedDictionaries(spanishGzipStream: InputStream?, englishGzipStream: InputStream?) {
+        val nextEs = if (spanishGzipStream != null) {
+            OfflineLexiconIndex.loadFromGzipTsv(spanishGzipStream, "es", coreSpanishEntries)
+        } else {
+            spanishIndex
+        }
+        val nextEn = if (englishGzipStream != null) {
+            OfflineLexiconIndex.loadFromGzipTsv(englishGzipStream, "en", coreEnglishEntries)
+        } else {
+            englishIndex
+        }
+        spanishIndex = nextEs
+        englishIndex = nextEn
+        expandedLoaded = true
+    }
+
+    /**
+     * Convenience loader for Android [AssetManager] (`assets/dict/es_words.tsv.gz` & `en_words.tsv.gz`).
+     * Call exclusively from a background IO dispatcher.
+     */
+    fun loadExpandedDictionariesFromAssets(assets: AssetManager): Boolean = try {
+        val esStream = assets.open(ASSET_ES_DICT)
+        val enStream = assets.open(ASSET_EN_DICT)
+        loadExpandedDictionaries(esStream, enStream)
+        true
+    } catch (_: Exception) {
+        false
+    }
 
     override fun suggest(
         currentWord: String,
@@ -89,8 +143,19 @@ class OfflineBilingualPredictionEngine :
         val casing = detectCasing(trimmed)
         val candidates = ArrayList<WordSuggestion>(maxSuggestions * 6)
 
-        // 1. Prefix & exact-folded (accent/ñ upgrade) completions
-        fun collectPrefixFrom(entries: List<LexiconEntry>, langBonus: Int) {
+        // 0. Optional user-authorized local personalized dictionary (highest priority when enabled)
+        personalizedProvider?.lookupPrefix(trimmed, maxSuggestions)?.forEach { p ->
+            if (SingleWordValidator.isSingleWord(p.text)) {
+                val formatted = applyCasing(p.text, casing)
+                if (formatted != trimmed) {
+                    candidates.add(p.copy(text = formatted, replacesCurrentWord = true))
+                }
+            }
+        }
+
+        // 1. Indexed O(log N) / O(1) prefix & exact-folded (accent/ñ upgrade) completions
+        fun collectPrefixFrom(index: OfflineLexiconIndex, langBonus: Int) {
+            val entries = index.lookupPrefix(foldedPrefix, maxCandidates = maxSuggestions * 8)
             for (entry in entries) {
                 if (entry.folded.startsWith(foldedPrefix)) {
                     val formatted = applyCasing(entry.word, casing)
@@ -113,20 +178,22 @@ class OfflineBilingualPredictionEngine :
             }
         }
 
+        val esIdx = spanishIndex
+        val enIdx = englishIndex
         when (config.language) {
             PredictionLanguage.SPANISH_FIRST -> {
-                collectPrefixFrom(spanishEntries, langBonus = 400)
-                collectPrefixFrom(englishEntries, langBonus = 0)
+                collectPrefixFrom(esIdx, langBonus = 400)
+                collectPrefixFrom(enIdx, langBonus = 0)
             }
             PredictionLanguage.ENGLISH_FIRST -> {
-                collectPrefixFrom(englishEntries, langBonus = 400)
-                collectPrefixFrom(spanishEntries, langBonus = 0)
+                collectPrefixFrom(enIdx, langBonus = 400)
+                collectPrefixFrom(esIdx, langBonus = 0)
             }
             PredictionLanguage.SPANISH_ONLY -> {
-                collectPrefixFrom(spanishEntries, langBonus = 400)
+                collectPrefixFrom(esIdx, langBonus = 400)
             }
             PredictionLanguage.ENGLISH_ONLY -> {
-                collectPrefixFrom(englishEntries, langBonus = 400)
+                collectPrefixFrom(enIdx, langBonus = 400)
             }
         }
 
@@ -236,52 +303,51 @@ class OfflineBilingualPredictionEngine :
         }
         if (maxDist == 0) return results
 
-        fun collectFuzzy(byLength: Map<Int, List<LexiconEntry>>, langBonus: Int) {
-            val minLen = maxOf(2, folded.length - maxDist)
-            val maxLen = folded.length + maxDist
-            for (len in minLen..maxLen) {
-                val bucket = byLength[len] ?: continue
-                for (entry in bucket) {
-                    if (entry.folded == folded) continue
-                    if (entry.folded.startsWith(folded)) continue
+        fun collectFuzzy(index: OfflineLexiconIndex, langBonus: Int) {
+            val neighborFirstChars = KEY_PROXIMITY_AND_PHONETIC[folded[0]].orEmpty()
+            val candidates = index.fuzzyCandidatesFor(folded, maxDist, neighborFirstChars)
+            for (entry in candidates) {
+                if (entry.folded == folded) continue
+                if (entry.folded.startsWith(folded)) continue
 
-                    val dist = boundedDamerauLevenshtein(folded, entry.folded, maxDist)
-                    if (dist in 1..maxDist) {
-                        if (dist >= 2 && folded[0] != entry.folded[0]) continue
-                        val formatted = applyCasing(entry.word, casing)
-                        if (formatted == trimmed) continue
-                        val distancePenalty = if (dist == 1) 180 else 460
-                        val sameFirstCharBonus = if (folded[0] == entry.folded[0]) 95 else 0
-                        val proximityBonus = if (dist == 1) singleEditProximityBonus(folded, entry.folded) else 0
-                        val score = entry.rankScore + langBonus + sameFirstCharBonus + proximityBonus - distancePenalty
-                        results.add(
-                            WordSuggestion(
-                                text = formatted,
-                                languageCode = entry.languageCode,
-                                score = score,
-                                replacesCurrentWord = true,
-                                kind = SuggestionKind.SPELLING_CORRECTION
-                            )
+                val dist = boundedDamerauLevenshtein(folded, entry.folded, maxDist)
+                if (dist in 1..maxDist) {
+                    if (dist >= 2 && folded[0] != entry.folded[0]) continue
+                    val formatted = applyCasing(entry.word, casing)
+                    if (formatted == trimmed) continue
+                    val distancePenalty = if (dist == 1) 180 else 460
+                    val sameFirstCharBonus = if (folded[0] == entry.folded[0]) 95 else 0
+                    val proximityBonus = if (dist == 1) singleEditProximityBonus(folded, entry.folded) else 0
+                    val score = entry.rankScore + langBonus + sameFirstCharBonus + proximityBonus - distancePenalty
+                    results.add(
+                        WordSuggestion(
+                            text = formatted,
+                            languageCode = entry.languageCode,
+                            score = score,
+                            replacesCurrentWord = true,
+                            kind = SuggestionKind.SPELLING_CORRECTION
                         )
-                    }
+                    )
                 }
             }
         }
 
+        val esIdx = spanishIndex
+        val enIdx = englishIndex
         when (language) {
             PredictionLanguage.SPANISH_FIRST -> {
-                collectFuzzy(spanishByLength, langBonus = 400)
-                collectFuzzy(englishByLength, langBonus = 0)
+                collectFuzzy(esIdx, langBonus = 400)
+                collectFuzzy(enIdx, langBonus = 0)
             }
             PredictionLanguage.ENGLISH_FIRST -> {
-                collectFuzzy(englishByLength, langBonus = 400)
-                collectFuzzy(spanishByLength, langBonus = 0)
+                collectFuzzy(enIdx, langBonus = 400)
+                collectFuzzy(esIdx, langBonus = 0)
             }
             PredictionLanguage.SPANISH_ONLY -> {
-                collectFuzzy(spanishByLength, langBonus = 400)
+                collectFuzzy(esIdx, langBonus = 400)
             }
             PredictionLanguage.ENGLISH_ONLY -> {
-                collectFuzzy(englishByLength, langBonus = 400)
+                collectFuzzy(enIdx, langBonus = 400)
             }
         }
 
@@ -456,6 +522,8 @@ class OfflineBilingualPredictionEngine :
     }
 
     companion object {
+        const val ASSET_ES_DICT = "dict/es_words.tsv.gz"
+        const val ASSET_EN_DICT = "dict/en_words.tsv.gz"
         private const val MAX_PREFIX_LEN = 32
         private val ES_LOCALE = Locale("es", "ES")
 

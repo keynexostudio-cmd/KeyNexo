@@ -57,7 +57,9 @@ import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.keyboard.KeyboardPredictionConfig
 import com.androidremote.domain.keyboard.KeyboardPredictionCoordinator
+import com.androidremote.domain.keyboard.OfflineBilingualPredictionEngine
 import com.androidremote.domain.keyboard.PredictionLanguage
+import com.androidremote.domain.keyboard.RemoteTypingContextTracker
 import com.androidremote.domain.keyboard.SuggestionLifecycleDiagnostic
 import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.model.FunctionKeysConfig
@@ -217,13 +219,24 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _keyboardPredictionConfig = MutableStateFlow(loadKeyboardPredictionConfigFromPrefs())
     val keyboardPredictionConfig: StateFlow<KeyboardPredictionConfig> = _keyboardPredictionConfig.asStateFlow()
-    private val predictionCoordinator = KeyboardPredictionCoordinator().apply {
+    private val predictionEngine = OfflineBilingualPredictionEngine()
+    private val predictionCoordinator = KeyboardPredictionCoordinator(
+        RemoteTypingContextTracker(predictionEngine)
+    ).apply {
         updateConfig(_keyboardPredictionConfig.value)
     }
     private val _wordSuggestions = MutableStateFlow<List<WordSuggestion>>(emptyList())
     val wordSuggestions: StateFlow<List<WordSuggestion>> = _wordSuggestions.asStateFlow()
     private val _lastPredictionDiagnostic = MutableStateFlow<SuggestionLifecycleDiagnostic?>(null)
     val lastPredictionDiagnostic: StateFlow<SuggestionLifecycleDiagnostic?> = _lastPredictionDiagnostic.asStateFlow()
+
+    init {
+        // Fase D.4.2 Checkpoint C: carga asíncrona en hilo IO de diccionarios offline expandidos (48k palabras)
+        // sin bloquear el hilo principal de Compose; mientras termina, opera el léxico base inmediato.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            predictionEngine.loadExpandedDictionariesFromAssets(appContext.assets)
+        }
+    }
 
     // Modo temporal de diagnóstico háptico en memoria (Etapa C5.2-C7, siempre inicia desactivado)
     private val _hapticDiagTestMode = MutableStateFlow(HapticDiagTestMode.OFF)

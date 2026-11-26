@@ -63,6 +63,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.androidremote.R
 import com.androidremote.domain.input.FnLayerState
 import com.androidremote.domain.input.FunctionKeysController
+import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.model.BackspaceRepeatConfig
 import com.androidremote.domain.model.FunctionKeysConfig
 import com.androidremote.domain.model.HapticDiagTestMode
@@ -190,6 +191,9 @@ fun RemoteKeyboardPanel(
     hapticDiagTestMode: HapticDiagTestMode = HapticDiagTestMode.OFF,
     backspaceRepeatConfig: BackspaceRepeatConfig = BackspaceRepeatConfig(),
     functionKeysConfig: FunctionKeysConfig = FunctionKeysConfig(),
+    wordSuggestions: List<WordSuggestion> = emptyList(),
+    onSelectSuggestion: (WordSuggestion) -> Unit = {},
+    onKeyboardBackgrounded: () -> Unit = {},
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
     onActiveTouchChanged: (Boolean) -> Unit = {},
@@ -240,6 +244,7 @@ fun RemoteKeyboardPanel(
                 pendingAccent = PendingAccent.NONE
                 fnController.onLifecycleOrSessionReset()
                 syncFnControllerState()
+                onKeyboardBackgrounded()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -484,6 +489,21 @@ fun RemoteKeyboardPanel(
                     pendingAccent = PendingAccent.NONE
                     onVirtualKey("DELETE", KeyboardModifierMask.NONE)
                 }
+            }
+
+            if (keyboardMode == KeyboardMode.ALPHANUMERIC && wordSuggestions.isNotEmpty()) {
+                WordSuggestionBar(
+                    suggestions = wordSuggestions,
+                    enabled = isConnected,
+                    onSelect = { suggestion ->
+                        pendingAccent = PendingAccent.NONE
+                        if (shiftState == ShiftState.ONE_SHOT) {
+                            shiftState = ShiftState.OFF
+                        }
+                        triggerReleaseHaptic(keyTag = "SUGGESTION", testLocation = "OUTSIDE")
+                        onSelectSuggestion(suggestion)
+                    }
+                )
             }
 
             ModifierControlBar(
@@ -2445,6 +2465,68 @@ private fun DiagPointerKeyButton(
                 textAlign = TextAlign.Center,
                 maxLines = 1
             )
+        }
+    }
+}
+
+/**
+ * Barra accesible de sugerencias de palabras (hasta 3 opciones, contraste alto, toque directo
+ * sin gestos obligatorios ni animaciones que retrasen la escritura) — Fase D.4.0 Checkpoint B.
+ */
+@Composable
+private fun WordSuggestionBar(
+    suggestions: List<WordSuggestion>,
+    enabled: Boolean,
+    onSelect: (WordSuggestion) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        suggestions.take(3).forEachIndexed { index, suggestion ->
+            val isPrimary = index == 0
+            Surface(
+                onClick = { if (enabled) onSelect(suggestion) },
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(10.dp),
+                color = if (isPrimary) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                contentColor = if (isPrimary) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                border = BorderStroke(
+                    width = if (isPrimary) 1.4.dp else 1.dp,
+                    color = if (isPrimary) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.70f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+                    }
+                )
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                ) {
+                    Text(
+                        text = suggestion.text,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

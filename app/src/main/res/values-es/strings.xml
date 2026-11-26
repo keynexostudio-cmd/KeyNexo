@@ -427,4 +427,11 @@
     <string name="const_speed_desc">Genera un barrido horizontal acotado de 3.2 s (±400 px a 125 Hz, desplazamiento neto 0 px) sin entrada táctil para comparar Wi-Fi y Bluetooth.</string>
     <string name="const_speed_btn_start">Iniciar prueba (3.2 s)</string>
     <string name="const_speed_btn_stop">Detener ahora</string>
+    <string name="kb_group_prediction">Sugerencias de palabras (sin conexión)</string>
+    <string name="kb_pred_toggle_label">Mostrar sugerencias de palabras</string>
+    <string name="kb_pred_toggle_desc">Barra bilingüe local (hasta 3 palabras) sobre el teclado. Nunca envía texto escrito a servicios externos.</string>
+    <string name="kb_pred_lang_es_en">Español primero</string>
+    <string name="kb_pred_lang_en_es">Inglés primero</string>
+    <string name="kb_pred_lang_es_only">Solo español</string>
+    <string name="kb_pred_lang_en_only">Solo inglés</string>
 </resources>

@@ -84,6 +84,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.RemoteInputStatus
+import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.data.transport.DiscoveredPc
 import com.androidremote.data.transport.PcDiscoveryState
 import com.androidremote.data.transport.PingState
@@ -279,6 +280,7 @@ private fun AndroidRemoteRootScreen(
     val hapticDiagTestMode by viewModel.hapticDiagTestMode.collectAsState()
     val backspaceRepeatConfig by viewModel.backspaceRepeatConfig.collectAsState()
     val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
+    val wordSuggestions by viewModel.wordSuggestions.collectAsState()
     val isConnected = connectionState is ConnectionState.Connected
 
     val activeSettingsSection = SettingsSection.fromTabId(lastSettingsTab)
@@ -316,6 +318,9 @@ private fun AndroidRemoteRootScreen(
                 hapticDiagTestMode = hapticDiagTestMode,
                 backspaceRepeatConfig = backspaceRepeatConfig,
                 functionKeysConfig = functionKeysConfig,
+                wordSuggestions = wordSuggestions,
+                onSelectWordSuggestion = viewModel::onSelectWordSuggestion,
+                onKeyboardBackgrounded = viewModel::invalidateTypingPredictionContext,
                 isWorkspaceSwapped = isWorkspaceSwapped,
                 onToggleWorkspaceSwap = viewModel::toggleWorkspaceSwap,
                 onToggleKeyboardMode = viewModel::toggleKeyboardMode,
@@ -591,6 +596,9 @@ private fun TrackpadWorkspaceView(
     hapticDiagTestMode: HapticDiagTestMode,
     backspaceRepeatConfig: BackspaceRepeatConfig,
     functionKeysConfig: FunctionKeysConfig,
+    wordSuggestions: List<WordSuggestion>,
+    onSelectWordSuggestion: (WordSuggestion) -> Unit,
+    onKeyboardBackgrounded: () -> Unit,
     isWorkspaceSwapped: Boolean,
     onToggleWorkspaceSwap: () -> Unit,
     onToggleKeyboardMode: () -> Unit,
@@ -678,6 +686,9 @@ private fun TrackpadWorkspaceView(
                 hapticDiagTestMode = hapticDiagTestMode,
                 backspaceRepeatConfig = backspaceRepeatConfig,
                 functionKeysConfig = functionKeysConfig,
+                wordSuggestions = wordSuggestions,
+                onSelectSuggestion = onSelectWordSuggestion,
+                onKeyboardBackgrounded = onKeyboardBackgrounded,
                 onTextInput = onKeyboardTextInput,
                 onVirtualKey = onKeyboardVirtualKey,
                 onActiveTouchChanged = { isKeyboardTouching = it }

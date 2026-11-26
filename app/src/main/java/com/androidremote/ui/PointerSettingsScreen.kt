@@ -1,6 +1,7 @@
 package com.androidremote.ui
 
 import androidx.compose.foundation.BorderStroke
+import com.androidremote.domain.keyboard.PredictionLanguage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -453,6 +454,7 @@ fun KeyboardSettingsSection(
     val hapticDiagTestMode by viewModel.hapticDiagTestMode.collectAsState()
     val backspaceRepeatConfig by viewModel.backspaceRepeatConfig.collectAsState()
     val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
+    val predictionConfig by viewModel.keyboardPredictionConfig.collectAsState()
     val isWorkspaceSwapped by viewModel.isWorkspaceSwapped.collectAsState()
     val context = LocalContext.current
     val view = LocalView.current
@@ -680,6 +682,51 @@ fun KeyboardSettingsSection(
                 checked = functionKeysConfig.allowFnLock,
                 onCheckedChange = viewModel::updateFunctionKeysAllowFnLock
             )
+        }
+
+        SettingsGroupCard(title = stringResource(R.string.kb_group_prediction)) {
+            SettingToggleRow(
+                label = stringResource(R.string.kb_pred_toggle_label),
+                description = stringResource(R.string.kb_pred_toggle_desc),
+                checked = predictionConfig.enabled,
+                onCheckedChange = viewModel::updateKeyboardPredictionEnabled
+            )
+            if (predictionConfig.enabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PredictionLangChip(
+                        label = stringResource(R.string.kb_pred_lang_es_en),
+                        selected = predictionConfig.language == PredictionLanguage.SPANISH_FIRST,
+                        onClick = { viewModel.updateKeyboardPredictionLanguage(PredictionLanguage.SPANISH_FIRST) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    PredictionLangChip(
+                        label = stringResource(R.string.kb_pred_lang_en_es),
+                        selected = predictionConfig.language == PredictionLanguage.ENGLISH_FIRST,
+                        onClick = { viewModel.updateKeyboardPredictionLanguage(PredictionLanguage.ENGLISH_FIRST) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PredictionLangChip(
+                        label = stringResource(R.string.kb_pred_lang_es_only),
+                        selected = predictionConfig.language == PredictionLanguage.SPANISH_ONLY,
+                        onClick = { viewModel.updateKeyboardPredictionLanguage(PredictionLanguage.SPANISH_ONLY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    PredictionLangChip(
+                        label = stringResource(R.string.kb_pred_lang_en_only),
+                        selected = predictionConfig.language == PredictionLanguage.ENGLISH_ONLY,
+                        onClick = { viewModel.updateKeyboardPredictionLanguage(PredictionLanguage.ENGLISH_ONLY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
 
         SettingsGroupCard(title = stringResource(R.string.kb_group_haptics)) {
@@ -1853,6 +1900,35 @@ private fun SettingSlider(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PredictionLangChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(40.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+        )
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(
+                text = label,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
             )
         }
     }

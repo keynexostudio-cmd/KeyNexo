@@ -55,6 +55,10 @@ import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.MovementSuppressionReason
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
+import com.androidremote.domain.keyboard.KeyboardPredictionConfig
+import com.androidremote.domain.keyboard.PredictionLanguage
+import com.androidremote.domain.keyboard.RemoteTypingContextTracker
+import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.model.FunctionKeysConfig
 import kotlin.random.Random
 import com.androidremote.domain.model.AppAccentTheme
@@ -209,6 +213,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _functionKeysConfig = MutableStateFlow(loadFunctionKeysConfigFromPrefs())
     val functionKeysConfig: StateFlow<FunctionKeysConfig> = _functionKeysConfig.asStateFlow()
+
+    private val typingContextTracker = RemoteTypingContextTracker()
+    private val _keyboardPredictionConfig = MutableStateFlow(loadKeyboardPredictionConfigFromPrefs())
+    val keyboardPredictionConfig: StateFlow<KeyboardPredictionConfig> = _keyboardPredictionConfig.asStateFlow()
+    private val _wordSuggestions = MutableStateFlow<List<WordSuggestion>>(emptyList())
+    val wordSuggestions: StateFlow<List<WordSuggestion>> = _wordSuggestions.asStateFlow()
 
     // Modo temporal de diagnóstico háptico en memoria (Etapa C5.2-C7, siempre inicia desactivado)
     private val _hapticDiagTestMode = MutableStateFlow(HapticDiagTestMode.OFF)
@@ -445,6 +455,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
         cancelActiveInertia()
         stopConstantSpeedMotionTest()
+        invalidateTypingPredictionContext()
         cancelPendingAutoConnect()
         scrollResidualWheelUnits = 0f
         arrowScrollResidualWheelUnits = 0f
@@ -910,6 +921,40 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val updated = _functionKeysConfig.value.copy(allowFnLock = allow)
         _functionKeysConfig.value = updated
         prefs.edit().putBoolean(KEY_FN_ALLOW_LOCK, allow).apply()
+    }
+
+    private fun loadKeyboardPredictionConfigFromPrefs(): KeyboardPredictionConfig = KeyboardPredictionConfig(
+        enabled = prefs.getBoolean(KEY_KEYBOARD_PREDICTION_ENABLED, KeyboardPredictionConfig.DEFAULT_ENABLED),
+        language = PredictionLanguage.fromPrefValue(
+            prefs.getString(KEY_KEYBOARD_PREDICTION_LANGUAGE, PredictionLanguage.DEFAULT.prefValue)
+        )
+    )
+
+    fun updateKeyboardPredictionEnabled(enabled: Boolean) {
+        val updated = _keyboardPredictionConfig.value.copy(enabled = enabled)
+        _keyboardPredictionConfig.value = updated
+        prefs.edit().putBoolean(KEY_KEYBOARD_PREDICTION_ENABLED, enabled).apply()
+        if (!enabled) {
+            _wordSuggestions.value = emptyList()
+        } else {
+            refreshWordSuggestions()
+        }
+    }
+
+    fun updateKeyboardPredictionLanguage(language: PredictionLanguage) {
+        val updated = _keyboardPredictionConfig.value.copy(language = language)
+        _keyboardPredictionConfig.value = updated
+        prefs.edit().putString(KEY_KEYBOARD_PREDICTION_LANGUAGE, language.prefValue).apply()
+        refreshWordSuggestions()
+    }
+
+    fun invalidateTypingPredictionContext() {
+        typingContextTracker.invalidateContext()
+        _wordSuggestions.value = emptyList()
+    }
+
+    private fun refreshWordSuggestions() {
+        _wordSuggestions.value = typingContextTracker.currentSuggestions(_keyboardPredictionConfig.value, maxSuggestions = 3)
     }
 
     /**
@@ -1837,6 +1882,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      * - Si ningún botón está bloqueado, realiza un clic normal (CLICK = presionar y soltar).
      */
     fun onMouseButtonQuickTap(targetButton: MouseButton) {
+        invalidateTypingPredictionContext()
         val current = _mouseHoldState.value
         val isTargetLocked = when (targetButton) {
             MouseButton.LEFT -> current.isLeftButtonLocked
@@ -1961,6 +2007,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      * reconozca el doble clic con su intervalo nativo.
      */
     fun onTrackpadNormalSingleTap() {
+        invalidateTypingPredictionContext()
         if (!_pointerConfig.value.tapToClickEnabled) {
             return
         }
@@ -2151,6 +2198,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      * y sin alterar ningún estado de arrastre persistente del mouse.
      */
     fun onProductivityAction(action: ProductivityAction) {
+        invalidateTypingPredictionContext()
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) {
             Log.d(TAG, "[ACTION_SKIP_DISCONNECTED] Ignored $action while not connected")
@@ -2179,6 +2227,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         transport.sendUnicodeText(text)
+        typingContextTracker.onTextCommitted(text)
+        refreshWordSuggestions()
     }
 
     fun onKeyboardVirtualKey(keyCode: String, modifierMask: Int = 0) {
@@ -2186,6 +2236,28 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         transport.sendVirtualKey(keyCode, modifierMask)
+        typingContextTracker.onVirtualKeySent(keyCode, modifierMask)
+        refreshWordSuggestions()
+    }
+
+    /**
+     * Applies a selected offline word suggestion safely using the unified transport pipeline
+     * (minimal backspaces + remaining text + trailing space). Does nothing if context is uncertain.
+     */
+    fun onSelectWordSuggestion(suggestion: WordSuggestion) {
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+        val plan = typingContextTracker.computeApplyPlan(suggestion, appendTrailingSpace = true) ?: run {
+            _wordSuggestions.value = emptyList()
+            return
+        }
+        repeat(plan.backspacesToSend) {
+            transport.sendVirtualKey("BACKSPACE", KeyboardModifierMask.NONE)
+        }
+        if (plan.textToInsert.isNotEmpty()) {
+            transport.sendUnicodeText(plan.textToInsert)
+        }
+        _wordSuggestions.value = emptyList()
     }
 
     // --- Controles de configuración del puntero e inercia (aplicación y persistencia inmediata) ---
@@ -2720,6 +2792,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     override fun onCleared() {
         cancelActiveInertia()
         stopConstantSpeedMotionTest()
+        invalidateTypingPredictionContext()
         cancelPendingAutoConnect()
         networkCallback?.let { cb ->
             try {
@@ -2823,6 +2896,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_FN_ACTIVATION_DURATION_MS = "keyboard_fn_activation_duration_ms"
         private const val KEY_FN_SHOW_SECONDARY_LABELS = "keyboard_fn_show_secondary_labels"
         private const val KEY_FN_ALLOW_LOCK = "keyboard_fn_allow_lock"
+        private const val KEY_KEYBOARD_PREDICTION_ENABLED = "keyboard_prediction_enabled"
+        private const val KEY_KEYBOARD_PREDICTION_LANGUAGE = "keyboard_prediction_language"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 16L
         private const val CLICK_DEBOUNCE_MS = 100L

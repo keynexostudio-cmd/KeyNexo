@@ -427,4 +427,11 @@
     <string name="const_speed_desc">Generates a safe, bounded 3.2 s horizontal sweep (±400 px at 125 Hz, net 0 px) without finger input to compare Wi-Fi vs Bluetooth timing.</string>
     <string name="const_speed_btn_start">Start test (3.2 s)</string>
     <string name="const_speed_btn_stop">Stop now</string>
+    <string name="kb_group_prediction">Word suggestions (offline)</string>
+    <string name="kb_pred_toggle_label">Show word suggestions</string>
+    <string name="kb_pred_toggle_desc">Offline bilingual prefix bar (up to 3 words) above the keyboard. Never sends typed text externally.</string>
+    <string name="kb_pred_lang_es_en">Spanish first</string>
+    <string name="kb_pred_lang_en_es">English first</string>
+    <string name="kb_pred_lang_es_only">Spanish only</string>
+    <string name="kb_pred_lang_en_only">English only</string>
 </resources>

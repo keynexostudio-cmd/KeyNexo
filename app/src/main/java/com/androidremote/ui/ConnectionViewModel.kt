@@ -32,6 +32,7 @@ import com.androidremote.data.transport.PcDiscoveryState
 import com.androidremote.data.transport.PingState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.data.transport.RemoteTransport
+import com.androidremote.data.transport.WifiTcpTransport
 import com.androidremote.domain.connection.AutoReconnectCoordinator
 import com.androidremote.domain.connection.ReconnectDecision
 import com.androidremote.domain.connection.ReconnectFailureKind
@@ -40,7 +41,9 @@ import com.androidremote.domain.hid.BluetoothHidDiagnosticsState
 import com.androidremote.domain.hid.BondedBluetoothHost
 import com.androidremote.domain.hid.HidKeyboardLayout
 import com.androidremote.domain.hid.HidReportFrequency
+import com.androidremote.domain.hid.HidSchedulingMode
 import com.androidremote.domain.hid.SavedBluetoothProfile
+import com.androidremote.domain.hid.TouchAndProcessorTelemetry
 import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
@@ -99,7 +102,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val appContext: Application = application
     private val transportRef = MutableStateFlow<RemoteTransport?>(null)
     private val routerRef = MutableStateFlow<ActiveTransportRouter?>(null)
+    private val wifiTransportRef = MutableStateFlow<WifiTcpTransport?>(null)
     private val bluetoothTransportRef = MutableStateFlow<BluetoothHidTransport?>(null)
+    private val touchProcTelemetry = TouchAndProcessorTelemetry()
     private val _bluetoothDiagnostics = MutableStateFlow(BluetoothHidDiagnosticsState())
     val bluetoothDiagnostics: StateFlow<BluetoothHidDiagnosticsState> = _bluetoothDiagnostics.asStateFlow()
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
@@ -130,6 +135,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             val router = binder?.router
             val bt = binder?.bluetoothTransport
             routerRef.value = router
+            wifiTransportRef.value = binder?.wifiTransport
             bluetoothTransportRef.value = bt
             router?.switchChannelSafely(_selectedChannel.value)
             bt?.refreshDiagnostics()
@@ -212,6 +218,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _hidReportFrequency = MutableStateFlow(btTrustStore.getReportFrequency())
     val hidReportFrequency: StateFlow<HidReportFrequency> = _hidReportFrequency.asStateFlow()
+
+    private val _hidSchedulingMode = MutableStateFlow(btTrustStore.getSchedulingMode())
+    val hidSchedulingMode: StateFlow<HidSchedulingMode> = _hidSchedulingMode.asStateFlow()
 
     private val calibrationManager: IndependentTransportCalibrationManager = run {
         val wifiCal = TransportPointerCalibration.fromConfig(initialPointerConfig)
@@ -480,6 +489,18 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         bluetoothTransportRef.value?.setReportFrequency(frequency)
     }
 
+    fun updateHidSchedulingMode(mode: HidSchedulingMode) {
+        _hidSchedulingMode.value = mode
+        btTrustStore.setSchedulingMode(mode)
+        bluetoothTransportRef.value?.setSchedulingMode(mode)
+    }
+
+    fun startNewDiagnosticSession() {
+        touchProcTelemetry.resetSession()
+        bluetoothTransportRef.value?.startNewMeasurementSession()
+        wifiTransportRef.value?.resetTelemetrySession()
+    }
+
     fun connectBluetoothHid() {
         val profile = btTrustStore.getAuthorizedProfile() ?: return
         AutoConnectSessionGate.manualDisconnectInCurrentSession.set(false)
@@ -508,7 +529,11 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun buildBluetoothDiagnosticsSummary(): String {
         val deviceInfo = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})"
-        return _bluetoothDiagnostics.value.toCopyableSummary(deviceInfo)
+        return _bluetoothDiagnostics.value.toCopyableSummary(
+            deviceSummary = deviceInfo,
+            stageAB = touchProcTelemetry.snapshot(),
+            wifiStageCD = wifiTransportRef.value?.getStageCDSnapshot()
+        )
     }
 
     fun updateIpAddress(value: String) {
@@ -2378,6 +2403,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun onTrackpadTouchStart() {
         cancelActiveInertia()
         pointerProcessor.onTouchStart()
+        touchProcTelemetry.onGestureStart()
     }
 
     fun onTrackpadScrollStart() {
@@ -2493,7 +2519,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onTrackpadFingerMove(rawDx: Float, rawDy: Float) {
-        val delta = pointerProcessor.processDelta(rawDx, rawDy) ?: return
+        val procStartNs = System.nanoTime()
+        val delta = pointerProcessor.processDelta(rawDx, rawDy)
+        val procDurationNs = (System.nanoTime() - procStartNs).coerceAtLeast(0L)
+        touchProcTelemetry.recordTouchSample(
+            procDurationNs = procDurationNs,
+            outDx = delta?.first,
+            outDy = delta?.second
+        )
+        if (delta == null) return
         val transport = transportRef.value ?: return
 
         // Si había un primer toque de liberación pendiente para LEFT o RIGHT y el usuario reanuda el arrastre,

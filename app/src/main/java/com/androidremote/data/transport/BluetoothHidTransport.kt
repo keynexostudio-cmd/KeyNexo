@@ -12,6 +12,9 @@ import com.androidremote.domain.hid.HidKeyboardLayout
 import com.androidremote.domain.hid.HidKeyboardLayoutMapper
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidReportPacket
+import com.androidremote.domain.hid.HidSchedulingMode
+import com.androidremote.domain.hid.StageCDSnapshot
+import com.androidremote.domain.hid.TransportSubmissionTelemetry
 import com.androidremote.domain.model.MouseButton
 import com.androidremote.domain.model.MouseButtonAction
 import com.androidremote.domain.model.ProductivityAction
@@ -20,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,12 +33,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Production native Bluetooth HID transport implementing RemoteTransport (Phase D.3.4.2).
+ * Production native Bluetooth HID transport implementing RemoteTransport (Phase D.3.4.3).
  *
- * Uses a hybrid event-driven + monotonic-clock bounded pacing scheduler on a dedicated
- * single-threaded IO dispatcher so pointer movement dispatches immediately without artificial
- * 16 ms polling waits, avoids cumulative coroutine delay drift, and never blocks Jetpack Compose
- * rendering on the Main thread.
+ * Uses a persistent serialized single-consumer submission worker (Channel.CONFLATED signal) on
+ * a dedicated single-threaded IO dispatcher, eliminating per-burst coroutine launches, busy-waits,
+ * and concurrent sendReport() calls. Supports two reversible scheduling modes:
+ * - HYBRID (default): monotonic deadline-based pacing (nextDeadlineNs = startNs + minIntervalNs)
+ *   eliminating cumulative drift from sendReport() Binder IPC duration.
+ * - DIRECT_EVENT_DRIVEN: dispatches processed movement immediately whenever the serialized
+ *   submission pipeline is free, with zero artificial periodic delay.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BluetoothHidTransport(
@@ -61,19 +68,32 @@ class BluetoothHidTransport(
     override val lastDisconnectWasManual: StateFlow<Boolean> = _lastDisconnectWasManual.asStateFlow()
 
     private val perfTracker = BluetoothHidPerfTracker()
+    private val stageCDTelemetry = TransportSubmissionTelemetry(clockNs = clockNs)
+
+    @Volatile
+    private var schedulingMode: HidSchedulingMode = trustRepo.getSchedulingMode()
+
+    @Volatile
+    private var targetFrequency: HidReportFrequency = trustRepo.getReportFrequency()
 
     private val _diagnostics = MutableStateFlow(
-        BluetoothHidDiagnosticsState(targetFrequency = trustRepo.getReportFrequency())
+        BluetoothHidDiagnosticsState(
+            schedulingMode = schedulingMode,
+            targetFrequency = targetFrequency
+        )
     )
     val diagnostics: StateFlow<BluetoothHidDiagnosticsState> = _diagnostics.asStateFlow()
 
     private val jobLock = Any()
     private var proxyWaitJob: Job? = null
-    private var scheduledFlushJob: Job? = null
-    private var lastMoveDispatchNs: Long = 0L
+    private var workerJob: Job? = null
+    private val moveSignal = Channel<Unit>(Channel.CONFLATED)
 
-    @Volatile
-    private var targetFrequency: HidReportFrequency = trustRepo.getReportFrequency()
+    // Tracks pending-movement metadata for Stage C instrumentation
+    private val pendingMetaLock = Any()
+    private var firstPendingMoveNs: Long = 0L
+    private var pendingMoveSampleCount: Int = 0
+    private var lastHybridDispatchStartNs: Long = 0L
 
     @Volatile
     private var isProxyConnected: Boolean = false
@@ -96,6 +116,39 @@ class BluetoothHidTransport(
         trustRepo.setReportFrequency(frequency)
         _diagnostics.update { it.copy(targetFrequency = frequency) }
     }
+
+    fun getSchedulingMode(): HidSchedulingMode = schedulingMode
+
+    /**
+     * Safely switches scheduling mode without disconnecting, duplicating input, or dropping
+     * held mouse buttons; clears any un-emitted stale pending movement cleanly.
+     */
+    fun setSchedulingMode(mode: HidSchedulingMode) {
+        if (schedulingMode == mode) return
+        schedulingMode = mode
+        trustRepo.setSchedulingMode(mode)
+        synchronized(pendingMetaLock) {
+            firstPendingMoveNs = 0L
+            pendingMoveSampleCount = 0
+            lastHybridDispatchStartNs = 0L
+        }
+        // Drain any un-emitted movement cleanly so mode change does not replay stale bursts
+        inputState.flushPendingMovementAndScroll()
+        _diagnostics.update { it.copy(schedulingMode = mode) }
+    }
+
+    fun startNewMeasurementSession() {
+        perfTracker.reset()
+        stageCDTelemetry.resetSession()
+        _diagnostics.update {
+            it.copy(
+                perfSnapshot = perfTracker.snapshot(),
+                stageCDSnapshot = stageCDTelemetry.snapshot()
+            )
+        }
+    }
+
+    fun getStageCDSnapshot(): StageCDSnapshot = stageCDTelemetry.snapshot()
 
     fun refreshDiagnostics() {
         val sdk = gateway.getSdkInt()
@@ -150,8 +203,10 @@ class BluetoothHidTransport(
                 },
                 isProfileReady = isProxyConnected,
                 isAppRegistered = isAppRegistered,
+                schedulingMode = schedulingMode,
                 targetFrequency = targetFrequency,
-                perfSnapshot = perfTracker.snapshot()
+                perfSnapshot = perfTracker.snapshot(),
+                stageCDSnapshot = stageCDTelemetry.snapshot()
             )
         }
     }
@@ -296,9 +351,10 @@ class BluetoothHidTransport(
 
     override fun disconnect(isUserInitiated: Boolean) {
         pendingAutoConnectAddress = null
-        cancelScheduledFlush()
+        stopPersistentWorker()
         val host = _diagnostics.value.connectedHostAddress ?: trustRepo.getAuthorizedProfile()?.address
         val (_, neutralReports) = inputState.prepareControlledCleanupAndInvalidate()
+        resetPendingMoveMeta()
 
         var failed = 0
         if (host != null && _connectionState.value is ConnectionState.Connected) {
@@ -325,6 +381,7 @@ class BluetoothHidTransport(
                 connectedHostAddress = null,
                 lastCleanupNote = cleanupNote,
                 perfSnapshot = perfTracker.snapshot(),
+                stageCDSnapshot = stageCDTelemetry.snapshot(),
                 hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected")
             )
         }
@@ -332,10 +389,11 @@ class BluetoothHidTransport(
 
     fun onBluetoothTurnedOff() {
         pendingAutoConnectAddress = null
-        cancelScheduledFlush()
+        stopPersistentWorker()
         isProxyConnected = false
         isAppRegistered = false
         inputState.invalidateSessionImmediately()
+        resetPendingMoveMeta()
         _connectionState.value = ConnectionState.Disconnected
         refreshDiagnostics()
         _diagnostics.update {
@@ -380,22 +438,30 @@ class BluetoothHidTransport(
     }
 
     /**
-     * Hybrid event-driven + monotonic-clock bounded pacing for relative pointer movement:
-     * - If at least [targetFrequency.minIntervalNs] elapsed since the last report, dispatches
-     *   immediately on [reportDispatcher] (eliminating artificial waiting on touch start / slow moves).
-     * - Otherwise schedules a single exact-remaining-delay flush (no cumulative drift, no idle polling).
+     * Accumulates movement and wakes the persistent serialized worker via CONFLATED signal.
+     * Zero per-event coroutine allocation, zero busy-wait.
      */
     override fun sendPointerDelta(dx: Int, dy: Int) {
+        if (dx == 0 && dy == 0) return
         if (_connectionState.value !is ConnectionState.Connected) return
         val host = _diagnostics.value.connectedHostAddress ?: return
+
+        val nowNs = clockNs()
+        stageCDTelemetry.recordInputEnqueued(dx, dy)
+        synchronized(pendingMetaLock) {
+            if (firstPendingMoveNs == 0L) firstPendingMoveNs = nowNs
+            pendingMoveSampleCount++
+        }
         inputState.accumulatePointerDelta(dx, dy)
-        scheduleHybridMovementFlush(host)
+        ensurePersistentWorkerRunning(host)
+        moveSignal.trySend(Unit)
     }
 
     override fun sendMouseButton(button: MouseButton, action: MouseButtonAction) {
         val host = _diagnostics.value.connectedHostAddress ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         val packets = inputState.enqueueMouseButtonAction(button, action)
+        resetPendingMoveMeta()
         submitPacketsAsync(host, packets, isMovementBatch = false)
     }
 
@@ -475,8 +541,9 @@ class BluetoothHidTransport(
     override fun onProfileProxyDisconnected() {
         isProxyConnected = false
         isAppRegistered = false
-        cancelScheduledFlush()
+        stopPersistentWorker()
         inputState.invalidateSessionImmediately()
+        resetPendingMoveMeta()
         _connectionState.value = ConnectionState.Disconnected
         _diagnostics.update {
             it.copy(
@@ -505,8 +572,9 @@ class BluetoothHidTransport(
                 connectAuthorizedBluetoothHost(target)
             }
         } else {
-            cancelScheduledFlush()
+            stopPersistentWorker()
             inputState.invalidateSessionImmediately()
+            resetPendingMoveMeta()
             _connectionState.value = ConnectionState.Disconnected
             _diagnostics.update {
                 it.copy(
@@ -555,8 +623,9 @@ class BluetoothHidTransport(
             }
             BluetoothHidLinkStage.CONNECTED -> {
                 inputState.onAuthorizedHostConnected(hostAddress)
+                resetPendingMoveMeta()
                 perfTracker.reset()
-                synchronized(jobLock) { lastMoveDispatchNs = 0L }
+                stageCDTelemetry.resetSession()
                 _connectionState.value = ConnectionState.Connected(
                     channel = ConnectionChannel.BLUETOOTH,
                     target = authorized.displayName,
@@ -570,9 +639,11 @@ class BluetoothHidTransport(
                     it.copy(
                         connectedHostAddress = hostAddress,
                         perfSnapshot = perfTracker.snapshot(),
+                        stageCDSnapshot = stageCDTelemetry.snapshot(),
                         hidConnection = HidDiagnosticRow(HidCapabilityStatus.OK, "Connected (${authorized.displayName})")
                     )
                 }
+                ensurePersistentWorkerRunning(hostAddress)
             }
             BluetoothHidLinkStage.DISCONNECTING -> {
                 _diagnostics.update {
@@ -580,13 +651,15 @@ class BluetoothHidTransport(
                 }
             }
             BluetoothHidLinkStage.DISCONNECTED -> {
-                cancelScheduledFlush()
+                stopPersistentWorker()
                 inputState.invalidateSessionImmediately()
+                resetPendingMoveMeta()
                 _connectionState.value = ConnectionState.Disconnected
                 _diagnostics.update {
                     it.copy(
                         connectedHostAddress = null,
                         perfSnapshot = perfTracker.snapshot(),
+                        stageCDSnapshot = stageCDTelemetry.snapshot(),
                         hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected")
                     )
                 }
@@ -618,8 +691,9 @@ class BluetoothHidTransport(
     }
 
     override fun onVirtualCableUnplug(hostAddress: String) {
-        cancelScheduledFlush()
+        stopPersistentWorker()
         inputState.invalidateSessionImmediately()
+        resetPendingMoveMeta()
         _connectionState.value = ConnectionState.Disconnected
         _diagnostics.update {
             it.copy(
@@ -629,49 +703,79 @@ class BluetoothHidTransport(
         }
     }
 
-    private fun scheduleHybridMovementFlush(host: String) {
-        val minIntervalNs = targetFrequency.minIntervalNs
+    private fun ensurePersistentWorkerRunning(host: String) {
         synchronized(jobLock) {
-            if (scheduledFlushJob?.isActive == true) return
-            val nowNs = clockNs()
-            val elapsedNs = if (lastMoveDispatchNs > 0L) (nowNs - lastMoveDispatchNs) else minIntervalNs
-            val remainingNs = (minIntervalNs - elapsedNs).coerceAtLeast(0L)
+            if (workerJob?.isActive == true) return
+            workerJob = scope.launch(reportDispatcher) {
+                for (signal in moveSignal) {
+                    if (!isActive || _connectionState.value !is ConnectionState.Connected) break
+                    while (isActive && _connectionState.value is ConnectionState.Connected && inputState.hasPendingMovementOrScroll()) {
+                        if (schedulingMode == HidSchedulingMode.HYBRID) {
+                            // Deadline-based monotonic pacing: wait ONLY remaining time from last dispatch START,
+                            // eliminating cumulative drift from sendReport() Binder IPC duration.
+                            val minIntervalNs = targetFrequency.minIntervalNs
+                            val lastStart = synchronized(pendingMetaLock) { lastHybridDispatchStartNs }
+                            if (lastStart > 0L) {
+                                val remainingNs = (lastStart + minIntervalNs) - clockNs()
+                                if (remainingNs > 500_000L) {
+                                    delay((remainingNs + 500_000L) / 1_000_000L)
+                                }
+                            }
+                        }
 
-            scheduledFlushJob = scope.launch(reportDispatcher) {
-                if (remainingNs > 0L) {
-                    val waitMs = (remainingNs + 999_999L) / 1_000_000L
-                    delay(waitMs)
-                }
-                while (isActive && _connectionState.value is ConnectionState.Connected) {
-                    val packets = inputState.flushPendingMovementAndScroll()
-                    if (packets.isEmpty()) break
-                    synchronized(jobLock) { lastMoveDispatchNs = clockNs() }
-                    submitPacketsSync(host, packets, isMovementBatch = true)
+                        val (firstPendingNs, mergedCount) = synchronized(pendingMetaLock) {
+                            val fp = firstPendingMoveNs
+                            val mc = pendingMoveSampleCount
+                            firstPendingMoveNs = 0L
+                            pendingMoveSampleCount = 0
+                            fp to mc
+                        }
+                        val packets = inputState.flushPendingMovementAndScroll()
+                        if (packets.isEmpty()) break
 
-                    if (!inputState.hasPendingMovementOrScroll()) break
-                    val nextWaitMs = ((targetFrequency.minIntervalNs + 999_999L) / 1_000_000L).coerceAtLeast(1L)
-                    delay(nextWaitMs)
+                        synchronized(pendingMetaLock) { lastHybridDispatchStartNs = clockNs() }
+                        submitPacketsSync(
+                            host = host,
+                            packets = packets,
+                            isMovementBatch = true,
+                            firstPendingNs = firstPendingNs,
+                            mergedSamples = mergedCount
+                        )
+                    }
                 }
             }
         }
     }
 
-    private fun cancelScheduledFlush() {
+    private fun stopPersistentWorker() {
         synchronized(jobLock) {
-            scheduledFlushJob?.cancel()
-            scheduledFlushJob = null
-            lastMoveDispatchNs = 0L
+            workerJob?.cancel()
+            workerJob = null
+        }
+    }
+
+    private fun resetPendingMoveMeta() {
+        synchronized(pendingMetaLock) {
+            firstPendingMoveNs = 0L
+            pendingMoveSampleCount = 0
+            lastHybridDispatchStartNs = 0L
         }
     }
 
     private fun submitPacketsAsync(host: String, packets: List<HidReportPacket>, isMovementBatch: Boolean) {
         if (packets.isEmpty()) return
         scope.launch(reportDispatcher) {
-            submitPacketsSync(host, packets, isMovementBatch)
+            submitPacketsSync(host, packets, isMovementBatch, firstPendingNs = 0L, mergedSamples = 1)
         }
     }
 
-    private fun submitPacketsSync(host: String, packets: List<HidReportPacket>, isMovementBatch: Boolean) {
+    private fun submitPacketsSync(
+        host: String,
+        packets: List<HidReportPacket>,
+        isMovementBatch: Boolean,
+        firstPendingNs: Long,
+        mergedSamples: Int
+    ) {
         if (packets.isEmpty()) return
         var accepted = 0L
         var failed = 0L
@@ -688,15 +792,39 @@ class BluetoothHidTransport(
             val endNs = clockNs()
             if (ok) {
                 accepted++
-                if (isMovementBatch) {
+                if (isMovementBatch && pkt.reportId == HidDescriptor.REPORT_ID_MOUSE && !pkt.isCriticalTransition) {
+                    val dx = pkt.payload[1].toInt()
+                    val dy = pkt.payload[2].toInt()
                     perfTracker.recordMovementReportTiming(
                         nowNs = endNs,
                         submitDurationNs = endNs - startNs,
                         queueDepth = batchSize
                     )
+                    stageCDTelemetry.recordMoveSubmission(
+                        submitStartNs = startNs,
+                        submitEndNs = endNs,
+                        firstPendingEventNs = firstPendingNs,
+                        mergedSamples = mergedSamples,
+                        dx = dx,
+                        dy = dy,
+                        accepted = true
+                    )
+                } else {
+                    stageCDTelemetry.recordNonMoveSubmission(accepted = true)
                 }
             } else {
                 failed++
+                if (isMovementBatch) {
+                    stageCDTelemetry.recordMoveSubmission(
+                        submitStartNs = startNs,
+                        submitEndNs = endNs,
+                        firstPendingEventNs = firstPendingNs,
+                        mergedSamples = mergedSamples,
+                        dx = 0,
+                        dy = 0,
+                        accepted = false
+                    )
+                }
             }
         }
 
@@ -715,6 +843,7 @@ class BluetoothHidTransport(
                     reportsAccepted = ok,
                     reportsFailed = err,
                     perfSnapshot = perfTracker.snapshot(),
+                    stageCDSnapshot = stageCDTelemetry.snapshot(),
                     reportSubmission = HidDiagnosticRow(
                         if (err == 0L) HidCapabilityStatus.OK else HidCapabilityStatus.WARNING,
                         "OK=$ok, Failed=$err"

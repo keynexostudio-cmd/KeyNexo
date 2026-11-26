@@ -410,4 +410,13 @@
     <string name="bt_freq_90">90 Hz (~11.1 ms)</string>
     <string name="bt_freq_120">120 Hz (~8.3 ms — Recomendado)</string>
     <string name="bt_freq_125">125 Hz (8.0 ms)</string>
+
+    <!-- Fase D.3.4.3: Modos experimentales de transmisión y sesión de diagnóstico -->
+    <string name="bt_mode_title">Modo de transmisión Bluetooth (experimental)</string>
+    <string name="bt_mode_desc">Compara el planificador híbrido por fecha límite frente al envío directo impulsado por eventos.</string>
+    <string name="bt_mode_hybrid">Híbrido (referencia — ritmo por frecuencia)</string>
+    <string name="bt_mode_direct">Directo impulsado por eventos (sin espera periódica)</string>
+    <string name="bt_freq_disabled_in_direct">El modo directo envía de inmediato sin ritmo de frecuencia fija.</string>
+    <string name="bt_diag_new_session">Nueva sesión de medición / Reiniciar métricas</string>
+    <string name="bt_diag_session_reset_toast">Sesión de medición reiniciada</string>
 </resources>

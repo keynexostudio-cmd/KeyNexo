@@ -50,6 +50,7 @@ class RemoteConnectionService : Service() {
     inner class LocalBinder : Binder() {
         val transport: RemoteTransport get() = this@RemoteConnectionService.router
         val router: ActiveTransportRouter get() = this@RemoteConnectionService.router
+        val wifiTransport: WifiTcpTransport get() = this@RemoteConnectionService.wifiTransport
         val bluetoothTransport: BluetoothHidTransport get() = this@RemoteConnectionService.bluetoothTransport
     }
 

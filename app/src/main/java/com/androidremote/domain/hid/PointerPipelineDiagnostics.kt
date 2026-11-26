@@ -1,0 +1,360 @@
+package com.androidremote.domain.hid
+
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Bounded ring buffer for aggregate percentile calculation (p50, p95, p99, avg, max).
+ * Stores ONLY anonymous numeric durations — never coordinates, text or credentials.
+ */
+class BoundedMetricWindow(private val capacity: Int = 512) {
+    private val values = DoubleArray(capacity)
+    private var cursor = 0
+    private var count = 0
+    private var totalRecorded = 0L
+    private var maxObserved = 0.0
+
+    fun record(value: Double) {
+        if (value.isNaN() || value.isInfinite() || value < 0.0) return
+        values[cursor] = value
+        cursor = (cursor + 1) % capacity
+        if (count < capacity) count++
+        totalRecorded++
+        if (value > maxObserved) maxObserved = value
+    }
+
+    fun reset() {
+        cursor = 0
+        count = 0
+        totalRecorded = 0L
+        maxObserved = 0.0
+    }
+
+    fun snapshot(): MetricStatsSnapshot {
+        if (count == 0) return MetricStatsSnapshot()
+        val sorted = DoubleArray(count)
+        for (i in 0 until count) sorted[i] = values[i]
+        sorted.sort()
+        val avg = sorted.sum() / count.toDouble()
+        fun pct(p: Double): Double = sorted[((sorted.size - 1) * p).toInt().coerceIn(0, sorted.lastIndex)]
+        return MetricStatsSnapshot(
+            sampleCount = totalRecorded,
+            windowCount = count,
+            avg = avg,
+            p50 = pct(0.50),
+            p95 = pct(0.95),
+            p99 = pct(0.99),
+            max = maxObserved
+        )
+    }
+}
+
+data class MetricStatsSnapshot(
+    val sampleCount: Long = 0L,
+    val windowCount: Int = 0,
+    val avg: Double = 0.0,
+    val p50: Double = 0.0,
+    val p95: Double = 0.0,
+    val p99: Double = 0.0,
+    val max: Double = 0.0
+)
+
+data class StageABSnapshot(
+    val sessionDurationSec: Double = 0.0,
+    val touchActiveIntervalsMs: MetricStatsSnapshot = MetricStatsSnapshot(),
+    val touchIdleGaps: Long = 0L,
+    val gestureCount: Long = 0L,
+    val rawSamples: Long = 0L,
+    val suppressedSamples: Long = 0L,
+    val processingDurationMs: MetricStatsSnapshot = MetricStatsSnapshot(),
+    val processedSumDx: Long = 0L,
+    val processedSumDy: Long = 0L
+) {
+    val effectiveTouchHz: Double
+        get() = if (touchActiveIntervalsMs.avg > 0.0) 1000.0 / touchActiveIntervalsMs.avg else 0.0
+
+    fun formatCompact(): String = if (rawSamples == 0L) {
+        "Stage A/B: sin muestras táctiles"
+    } else {
+        String.format(
+            Locale.US,
+            "Touch(active n=%d %.1fHz p50=%.1fms p95=%.1fms p99=%.1fms idle=%d gest=%d) | Proc(p50=%.2fms p95=%.2fms supp=%d/%d)",
+            touchActiveIntervalsMs.sampleCount,
+            effectiveTouchHz,
+            touchActiveIntervalsMs.p50,
+            touchActiveIntervalsMs.p95,
+            touchActiveIntervalsMs.p99,
+            touchIdleGaps,
+            gestureCount,
+            processingDurationMs.p50,
+            processingDurationMs.p95,
+            suppressedSamples,
+            rawSamples
+        )
+    }
+}
+
+data class StageCDSnapshot(
+    val sessionDurationSec: Double = 0.0,
+    val activeMoveIntervalsMs: MetricStatsSnapshot = MetricStatsSnapshot(),
+    val idlePauseCount: Long = 0L,
+    val pendingAgeMs: MetricStatsSnapshot = MetricStatsSnapshot(),
+    val submitDurationMs: MetricStatsSnapshot = MetricStatsSnapshot(),
+    val pendingMovementStalls: Long = 0L,
+    val mergedSamplesPerReportAvg: Double = 0.0,
+    val maxMergedSamplesPerReport: Int = 0,
+    val maxAccumulatedMagnitude: Int = 0,
+    val inputSumDx: Long = 0L,
+    val inputSumDy: Long = 0L,
+    val submittedSumDx: Long = 0L,
+    val submittedSumDy: Long = 0L,
+    val moveReportsAccepted: Long = 0L,
+    val moveReportsFailed: Long = 0L,
+    val nonMoveReportsAccepted: Long = 0L
+) {
+    val effectiveActiveHz: Double
+        get() = if (activeMoveIntervalsMs.avg > 0.0) 1000.0 / activeMoveIntervalsMs.avg else 0.0
+
+    val movementConserved: Boolean
+        get() = inputSumDx == submittedSumDx && inputSumDy == submittedSumDy
+
+    fun formatCompact(transportLabel: String): String = if (moveReportsAccepted == 0L && moveReportsFailed == 0L) {
+        "$transportLabel Stage C/D: sin reportes de movimiento"
+    } else {
+        String.format(
+            Locale.US,
+            "%s(active=%.1fHz n=%d p50=%.1fms p95=%.1fms p99=%.1fms max=%.1fms | idle=%d stalls=%d | age p50=%.1fms p95=%.1fms | submit p50=%.2fms p95=%.2fms | mergeAvg=%.2f max=%d | moveOK=%d nonMoveOK=%d fail=%d | cons=%s)",
+            transportLabel,
+            effectiveActiveHz,
+            activeMoveIntervalsMs.sampleCount,
+            activeMoveIntervalsMs.p50,
+            activeMoveIntervalsMs.p95,
+            activeMoveIntervalsMs.p99,
+            activeMoveIntervalsMs.max,
+            idlePauseCount,
+            pendingMovementStalls,
+            pendingAgeMs.p50,
+            pendingAgeMs.p95,
+            submitDurationMs.p50,
+            submitDurationMs.p95,
+            mergedSamplesPerReportAvg,
+            maxMergedSamplesPerReport,
+            moveReportsAccepted,
+            nonMoveReportsAccepted,
+            moveReportsFailed,
+            if (movementConserved) "OK" else "DIFF(${submittedSumDx - inputSumDx},${submittedSumDy - inputSumDy})"
+        )
+    }
+}
+
+/**
+ * Thread-safe Stage A (Touch) and Stage B (Pointer Processing) aggregate tracker.
+ */
+class TouchAndProcessorTelemetry(
+    private val clockNs: () -> Long = { System.nanoTime() }
+) {
+    private val lock = Any()
+    private var sessionStartNs = clockNs()
+    private var lastTouchNs = 0L
+    private val touchIntervalsMs = BoundedMetricWindow()
+    private val procDurationsMs = BoundedMetricWindow()
+    private var idleGaps = 0L
+    private var gestureCount = 0L
+    private var rawSamples = 0L
+    private var suppressedSamples = 0L
+    private var processedSumDx = 0L
+    private var processedSumDy = 0L
+
+    fun onGestureStart() = synchronized(lock) {
+        gestureCount++
+        lastTouchNs = 0L
+    }
+
+    fun recordTouchSample(procDurationNs: Long, outDx: Int?, outDy: Int?) = synchronized(lock) {
+        val nowNs = clockNs()
+        if (lastTouchNs > 0L) {
+            val deltaMs = (nowNs - lastTouchNs) / 1_000_000.0
+            if (deltaMs <= ACTIVE_MOTION_GAP_MS) {
+                touchIntervalsMs.record(deltaMs)
+            } else {
+                idleGaps++
+            }
+        }
+        lastTouchNs = nowNs
+        rawSamples++
+        procDurationsMs.record(procDurationNs / 1_000_000.0)
+        if (outDx == null || outDy == null || (outDx == 0 && outDy == 0)) {
+            suppressedSamples++
+        } else {
+            processedSumDx += outDx
+            processedSumDy += outDy
+        }
+    }
+
+    fun resetSession() = synchronized(lock) {
+        sessionStartNs = clockNs()
+        lastTouchNs = 0L
+        touchIntervalsMs.reset()
+        procDurationsMs.reset()
+        idleGaps = 0L
+        gestureCount = 0L
+        rawSamples = 0L
+        suppressedSamples = 0L
+        processedSumDx = 0L
+        processedSumDy = 0L
+    }
+
+    fun snapshot(): StageABSnapshot = synchronized(lock) {
+        StageABSnapshot(
+            sessionDurationSec = ((clockNs() - sessionStartNs).coerceAtLeast(0L)) / 1_000_000_000.0,
+            touchActiveIntervalsMs = touchIntervalsMs.snapshot(),
+            touchIdleGaps = idleGaps,
+            gestureCount = gestureCount,
+            rawSamples = rawSamples,
+            suppressedSamples = suppressedSamples,
+            processingDurationMs = procDurationsMs.snapshot(),
+            processedSumDx = processedSumDx,
+            processedSumDy = processedSumDy
+        )
+    }
+
+    companion object {
+        const val ACTIVE_MOTION_GAP_MS = 60.0
+    }
+}
+
+/**
+ * Thread-safe Stage C (Scheduling & Coalescing) and Stage D (Submission) aggregate tracker.
+ * Strictly separates active continuous motion (<= 60 ms) from natural idle pauses (> 60 ms)
+ * and measures pending-movement stalls (> 25 ms while valid movement is waiting).
+ */
+class TransportSubmissionTelemetry(
+    private val clockNs: () -> Long = { System.nanoTime() }
+) {
+    private val lock = Any()
+    private var sessionStartNs = clockNs()
+    private var lastMoveSubmitStartNs = 0L
+
+    private val activeMoveIntervalsMs = BoundedMetricWindow()
+    private val pendingAgeMs = BoundedMetricWindow()
+    private val submitDurationMs = BoundedMetricWindow()
+
+    private var idlePauseCount = 0L
+    private var pendingMovementStalls = 0L
+    private var mergedSamplesTotal = 0L
+    private var mergedBatchCount = 0L
+    private var maxMergedSamples = 0
+    private var maxAccumulatedMagnitude = 0
+
+    private var inputSumDx = 0L
+    private var inputSumDy = 0L
+    private var submittedSumDx = 0L
+    private var submittedSumDy = 0L
+
+    private var moveReportsAccepted = 0L
+    private var moveReportsFailed = 0L
+    private var nonMoveReportsAccepted = 0L
+
+    fun recordInputEnqueued(dx: Int, dy: Int) = synchronized(lock) {
+        inputSumDx += dx
+        inputSumDy += dy
+    }
+
+    fun recordMoveSubmission(
+        submitStartNs: Long,
+        submitEndNs: Long,
+        firstPendingEventNs: Long,
+        mergedSamples: Int,
+        dx: Int,
+        dy: Int,
+        accepted: Boolean
+    ) = synchronized(lock) {
+        val execMs = ((submitEndNs - submitStartNs).coerceAtLeast(0L)) / 1_000_000.0
+        submitDurationMs.record(execMs)
+
+        if (firstPendingEventNs > 0L) {
+            val ageMs = ((submitStartNs - firstPendingEventNs).coerceAtLeast(0L)) / 1_000_000.0
+            pendingAgeMs.record(ageMs)
+            if (ageMs > PENDING_STALL_THRESHOLD_MS) {
+                pendingMovementStalls++
+            }
+        }
+
+        if (lastMoveSubmitStartNs > 0L) {
+            val startToStartMs = ((submitStartNs - lastMoveSubmitStartNs).coerceAtLeast(0L)) / 1_000_000.0
+            if (startToStartMs <= ACTIVE_MOTION_GAP_MS) {
+                activeMoveIntervalsMs.record(startToStartMs)
+            } else {
+                idlePauseCount++
+            }
+        }
+        lastMoveSubmitStartNs = submitStartNs
+
+        val merged = mergedSamples.coerceAtLeast(1)
+        mergedSamplesTotal += merged
+        mergedBatchCount++
+        if (merged > maxMergedSamples) maxMergedSamples = merged
+
+        val mag = maxOf(abs(dx), abs(dy))
+        if (mag > maxAccumulatedMagnitude) maxAccumulatedMagnitude = mag
+
+        if (accepted) {
+            moveReportsAccepted++
+            submittedSumDx += dx
+            submittedSumDy += dy
+        } else {
+            moveReportsFailed++
+        }
+    }
+
+    fun recordNonMoveSubmission(accepted: Boolean) = synchronized(lock) {
+        if (accepted) nonMoveReportsAccepted++
+    }
+
+    fun resetSession() = synchronized(lock) {
+        sessionStartNs = clockNs()
+        lastMoveSubmitStartNs = 0L
+        activeMoveIntervalsMs.reset()
+        pendingAgeMs.reset()
+        submitDurationMs.reset()
+        idlePauseCount = 0L
+        pendingMovementStalls = 0L
+        mergedSamplesTotal = 0L
+        mergedBatchCount = 0L
+        maxMergedSamples = 0
+        maxAccumulatedMagnitude = 0
+        inputSumDx = 0L
+        inputSumDy = 0L
+        submittedSumDx = 0L
+        submittedSumDy = 0L
+        moveReportsAccepted = 0L
+        moveReportsFailed = 0L
+        nonMoveReportsAccepted = 0L
+    }
+
+    fun snapshot(): StageCDSnapshot = synchronized(lock) {
+        StageCDSnapshot(
+            sessionDurationSec = ((clockNs() - sessionStartNs).coerceAtLeast(0L)) / 1_000_000_000.0,
+            activeMoveIntervalsMs = activeMoveIntervalsMs.snapshot(),
+            idlePauseCount = idlePauseCount,
+            pendingAgeMs = pendingAgeMs.snapshot(),
+            submitDurationMs = submitDurationMs.snapshot(),
+            pendingMovementStalls = pendingMovementStalls,
+            mergedSamplesPerReportAvg = if (mergedBatchCount > 0L) mergedSamplesTotal.toDouble() / mergedBatchCount else 0.0,
+            maxMergedSamplesPerReport = maxMergedSamples,
+            maxAccumulatedMagnitude = maxAccumulatedMagnitude,
+            inputSumDx = inputSumDx,
+            inputSumDy = inputSumDy,
+            submittedSumDx = submittedSumDx,
+            submittedSumDy = submittedSumDy,
+            moveReportsAccepted = moveReportsAccepted,
+            moveReportsFailed = moveReportsFailed,
+            nonMoveReportsAccepted = nonMoveReportsAccepted
+        )
+    }
+
+    companion object {
+        const val ACTIVE_MOTION_GAP_MS = 60.0
+        const val PENDING_STALL_THRESHOLD_MS = 25.0
+    }
+}

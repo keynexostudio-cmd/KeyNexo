@@ -49,6 +49,7 @@ import com.androidremote.domain.hid.HidCapabilityStatus
 import com.androidremote.domain.hid.HidDiagnosticRow
 import com.androidremote.domain.hid.HidKeyboardLayout
 import com.androidremote.domain.hid.HidReportFrequency
+import com.androidremote.domain.hid.HidSchedulingMode
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 
 /**
@@ -179,6 +180,7 @@ fun BluetoothConnectionSettingsSection(
     val savedBtProfile by viewModel.savedBluetoothProfile.collectAsState()
     val hidLayout by viewModel.hidKeyboardLayout.collectAsState()
     val hidFrequency by viewModel.hidReportFrequency.collectAsState()
+    val hidSchedulingMode by viewModel.hidSchedulingMode.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
     var showDiagnostics by remember { mutableStateOf(false) }
 
@@ -372,7 +374,7 @@ fun BluetoothConnectionSettingsSection(
         }
     }
 
-    // 2.5 Frecuencia experimental de reportes del puntero (Bluetooth HID)
+    // 2.5 Modo experimental de transmisión y frecuencia (Bluetooth HID)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -385,36 +387,71 @@ fun BluetoothConnectionSettingsSection(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = stringResource(R.string.bt_freq_title),
+                text = stringResource(R.string.bt_mode_title),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = stringResource(R.string.bt_freq_desc),
+                text = stringResource(R.string.bt_mode_desc),
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             HidLayoutOptionRow(
-                label = stringResource(R.string.bt_freq_60),
-                selected = hidFrequency == HidReportFrequency.HZ_60,
-                onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_60) }
+                label = stringResource(R.string.bt_mode_hybrid),
+                selected = hidSchedulingMode == HidSchedulingMode.HYBRID,
+                onClick = { viewModel.updateHidSchedulingMode(HidSchedulingMode.HYBRID) }
             )
             HidLayoutOptionRow(
-                label = stringResource(R.string.bt_freq_90),
-                selected = hidFrequency == HidReportFrequency.HZ_90,
-                onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_90) }
+                label = stringResource(R.string.bt_mode_direct),
+                selected = hidSchedulingMode == HidSchedulingMode.DIRECT_EVENT_DRIVEN,
+                onClick = { viewModel.updateHidSchedulingMode(HidSchedulingMode.DIRECT_EVENT_DRIVEN) }
             )
-            HidLayoutOptionRow(
-                label = stringResource(R.string.bt_freq_120),
-                selected = hidFrequency == HidReportFrequency.HZ_120,
-                onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_120) }
-            )
-            HidLayoutOptionRow(
-                label = stringResource(R.string.bt_freq_125),
-                selected = hidFrequency == HidReportFrequency.HZ_125,
-                onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_125) }
-            )
+
+            val usesFixedPacing = hidSchedulingMode == HidSchedulingMode.HYBRID
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (usesFixedPacing) 1f else 0.45f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.bt_freq_title),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Text(
+                    text = stringResource(
+                        if (usesFixedPacing) R.string.bt_freq_desc else R.string.bt_freq_disabled_in_direct
+                    ),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (usesFixedPacing) {
+                    HidLayoutOptionRow(
+                        label = stringResource(R.string.bt_freq_60),
+                        selected = hidFrequency == HidReportFrequency.HZ_60,
+                        onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_60) }
+                    )
+                    HidLayoutOptionRow(
+                        label = stringResource(R.string.bt_freq_90),
+                        selected = hidFrequency == HidReportFrequency.HZ_90,
+                        onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_90) }
+                    )
+                    HidLayoutOptionRow(
+                        label = stringResource(R.string.bt_freq_120),
+                        selected = hidFrequency == HidReportFrequency.HZ_120,
+                        onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_120) }
+                    )
+                    HidLayoutOptionRow(
+                        label = stringResource(R.string.bt_freq_125),
+                        selected = hidFrequency == HidReportFrequency.HZ_125,
+                        onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_125) }
+                    )
+                }
+            }
         }
     }
 
@@ -463,6 +500,17 @@ fun BluetoothConnectionSettingsSection(
                 }
             }
 
+            OutlinedButton(
+                onClick = {
+                    viewModel.startNewDiagnosticSession()
+                    Toast.makeText(context, context.getString(R.string.bt_diag_session_reset_toast), Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(stringResource(R.string.bt_diag_new_session), fontSize = 12.sp)
+            }
+
             if (showDiagnostics) {
                 val rows = listOf(
                     "1. API" to diag.apiSupport,
@@ -481,7 +529,7 @@ fun BluetoothConnectionSettingsSection(
                         HidDiagLine(label = label, row = row)
                     }
                     Text(
-                        text = "Timing: ${diag.perfSnapshot.formatSummary()}",
+                        text = diag.stageCDSnapshot.formatCompact("BT_HID"),
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

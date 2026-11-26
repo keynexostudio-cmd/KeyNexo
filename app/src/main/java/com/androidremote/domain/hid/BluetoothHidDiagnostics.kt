@@ -27,6 +27,24 @@ enum class HidReportFrequency(val hz: Int, val minIntervalNs: Long) {
     }
 }
 
+/**
+ * Reversible experimental Bluetooth HID movement scheduling modes (Phase D.3.4.3):
+ * - HYBRID: deadline-based monotonic pacing at target frequency (default reference).
+ * - DIRECT_EVENT_DRIVEN: dispatches immediately whenever the serialized BT pipeline is free
+ *   with zero artificial periodic delay (matches Wi-Fi's event-driven architecture).
+ */
+enum class HidSchedulingMode(val prefValue: String) {
+    HYBRID("HYBRID"),
+    DIRECT_EVENT_DRIVEN("DIRECT_EVENT_DRIVEN");
+
+    companion object {
+        val DEFAULT: HidSchedulingMode = HYBRID
+
+        fun fromPrefValue(value: String?): HidSchedulingMode =
+            entries.firstOrNull { it.prefValue == value } ?: DEFAULT
+    }
+}
+
 data class BondedBluetoothHost(
     val address: String,
     val name: String,
@@ -64,14 +82,20 @@ data class BluetoothHidDiagnosticsState(
     val isAppRegistered: Boolean = false,
     val proxyRetryCount: Int = 0,
     val protocolMode: String = "REPORT (1)",
+    val schedulingMode: HidSchedulingMode = HidSchedulingMode.DEFAULT,
     val targetFrequency: HidReportFrequency = HidReportFrequency.DEFAULT,
     val reportsAccepted: Long = 0L,
     val reportsFailed: Long = 0L,
     val perfSnapshot: BluetoothHidPerfSnapshot = BluetoothHidPerfSnapshot(),
+    val stageCDSnapshot: StageCDSnapshot = StageCDSnapshot(),
     val lastCleanupNote: String = ""
 ) {
-    fun toCopyableSummary(deviceSummary: String): String = buildString {
-        appendLine("=== AndroidRemote Bluetooth HID Diagnostics ===")
+    fun toCopyableSummary(
+        deviceSummary: String,
+        stageAB: StageABSnapshot? = null,
+        wifiStageCD: StageCDSnapshot? = null
+    ): String = buildString {
+        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.3) ===")
         appendLine("Device: $deviceSummary")
         appendLine("1. API: [${apiSupport.status}] ${apiSupport.detail}")
         appendLine("2. Adapter: [${adapterAvailable.status}] ${adapterAvailable.detail}")
@@ -84,8 +108,20 @@ data class BluetoothHidDiagnosticsState(
         appendLine("9. Connection: [${hidConnection.status}] ${hidConnection.detail}")
         appendLine("10. Reports: [${reportSubmission.status}] ${reportSubmission.detail}")
         appendLine("Authorized host: ${authorizedHostName ?: "-"} (${maskAddress(authorizedHostAddress)})")
-        appendLine("Protocol: $protocolMode | Target Hz: ${targetFrequency.hz} Hz | Accepted=$reportsAccepted | Failed=$reportsFailed")
-        appendLine("Timing (Android internal): ${perfSnapshot.formatSummary()}")
+        val modeDesc = if (schedulingMode == HidSchedulingMode.DIRECT_EVENT_DRIVEN) {
+            "DIRECT_EVENT_DRIVEN (sin pacing fijo)"
+        } else {
+            "HYBRID (${targetFrequency.hz} Hz)"
+        }
+        appendLine("Protocol: $protocolMode | Mode: $modeDesc | Session: ${String.format(java.util.Locale.US, "%.1fs", stageCDSnapshot.sessionDurationSec)}")
+        appendLine("Total Accepted=$reportsAccepted (Move=${stageCDSnapshot.moveReportsAccepted}, NonMove=${stageCDSnapshot.nonMoveReportsAccepted}) | Failed=$reportsFailed")
+        if (stageAB != null) {
+            appendLine(stageAB.formatCompact())
+        }
+        appendLine(stageCDSnapshot.formatCompact("BT_HID"))
+        if (wifiStageCD != null && wifiStageCD.moveReportsAccepted > 0L) {
+            appendLine(wifiStageCD.formatCompact("WIFI_REF"))
+        }
         if (lastCleanupNote.isNotBlank()) {
             appendLine("Last cleanup: $lastCleanupNote")
         }

@@ -39,6 +39,8 @@ import com.androidremote.data.security.PairingCryptoClient
 import com.androidremote.data.security.TrustedReceiverStore
 import com.androidremote.domain.connection.AutoReconnectPolicy
 import com.androidremote.domain.connection.ReconnectFailureKind
+import com.androidremote.domain.hid.StageCDSnapshot
+import com.androidremote.domain.hid.TransportSubmissionTelemetry
 import com.androidremote.domain.model.MouseButton
 import com.androidremote.domain.model.MouseButtonAction
 import com.androidremote.domain.model.ProductivityAction
@@ -68,7 +70,9 @@ class WifiTcpTransport(
             override val sessionId: Long,
             var dx: Int,
             var dy: Int,
-            var sealed: Boolean = false
+            var sealed: Boolean = false,
+            var firstPendingNs: Long = System.nanoTime(),
+            var mergedSamples: Int = 1
         ) : OutboundEvent
 
         class ScrollBatch(
@@ -128,6 +132,15 @@ class WifiTcpTransport(
     private val diagMaxSendRawLineUs = AtomicLong(0L)
     private val diagAllTimeMaxWriteUs = AtomicLong(0L)
 
+    // Telemetría agregada Stage C/D equivalente a Bluetooth HID para comparación lado a lado (Fase D.3.4.3)
+    private val stageCDTelemetry = TransportSubmissionTelemetry()
+
+    fun getStageCDSnapshot(): StageCDSnapshot = stageCDTelemetry.snapshot()
+
+    fun resetTelemetrySession() {
+        stageCDTelemetry.resetSession()
+    }
+
     @Volatile
     private var pendingPingDeferred: CompletableDeferred<Long>? = null
 
@@ -169,6 +182,8 @@ class WifiTcpTransport(
                             val batchDx: Int
                             val batchDy: Int
                             val wasSealed: Boolean
+                            val batchFirstPendingNs: Long
+                            val batchMergedSamples: Int
 
                             val shouldSend = synchronized(stagingLock) {
                                 if (event.sessionId != activeSessionId || event.sessionId == 0L) {
@@ -181,12 +196,18 @@ class WifiTcpTransport(
                                     batchDx = 0
                                     batchDy = 0
                                     wasSealed = true
+                                    batchFirstPendingNs = 0L
+                                    batchMergedSamples = 0
                                     false
                                 } else {
                                     batchDx = event.dx
                                     batchDy = event.dy
+                                    batchFirstPendingNs = event.firstPendingNs
+                                    batchMergedSamples = event.mergedSamples
                                     event.dx = 0
                                     event.dy = 0
+                                    event.firstPendingNs = 0L
+                                    event.mergedSamples = 0
                                     wasSealed = event.sealed
                                     if ((batchDx == 0 && batchDy == 0) || wasSealed) {
                                         event.sealed = true
@@ -205,7 +226,17 @@ class WifiTcpTransport(
                             try {
                                 val startNs = System.nanoTime()
                                 val sent = sendRawLine("MOVE|$batchDx|$batchDy", expectedSessionId = event.sessionId)
-                                val elapsedUs = (System.nanoTime() - startNs) / 1_000L
+                                val endNs = System.nanoTime()
+                                val elapsedUs = (endNs - startNs) / 1_000L
+                                stageCDTelemetry.recordMoveSubmission(
+                                    submitStartNs = startNs,
+                                    submitEndNs = endNs,
+                                    firstPendingEventNs = batchFirstPendingNs,
+                                    mergedSamples = batchMergedSamples,
+                                    dx = batchDx,
+                                    dy = batchDy,
+                                    accepted = sent
+                                )
                                 if (sent) {
                                     diagMoveBatchesSentCount.incrementAndGet()
                                     updateAtomicMax(diagMaxSendRawLineUs, elapsedUs)
@@ -613,6 +644,7 @@ class WifiTcpTransport(
         }
 
         diagMoveEventsCount.incrementAndGet()
+        stageCDTelemetry.recordInputEnqueued(dx, dy)
 
         synchronized(stagingLock) {
             val sessionId = activeSessionId
@@ -623,15 +655,20 @@ class WifiTcpTransport(
             activeScrollBatch?.sealed = true
             activeScrollBatch = null
 
+            val nowNs = System.nanoTime()
             val currentBatch = activeMoveBatch
             if (currentBatch != null && !currentBatch.sealed && currentBatch.sessionId == sessionId) {
                 currentBatch.dx += dx
                 currentBatch.dy += dy
+                if (currentBatch.firstPendingNs == 0L) currentBatch.firstPendingNs = nowNs
+                currentBatch.mergedSamples++
             } else {
                 val newBatch = OutboundEvent.MoveBatch(
                     sessionId = sessionId,
                     dx = dx,
-                    dy = dy
+                    dy = dy,
+                    firstPendingNs = nowNs,
+                    mergedSamples = 1
                 )
                 activeMoveBatch = newBatch
                 outboundQueue.trySend(newBatch)

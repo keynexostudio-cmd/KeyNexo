@@ -410,4 +410,13 @@
     <string name="bt_freq_90">90 Hz (~11.1 ms)</string>
     <string name="bt_freq_120">120 Hz (~8.3 ms — Recommended)</string>
     <string name="bt_freq_125">125 Hz (8.0 ms)</string>
+
+    <!-- Phase D.3.4.3: Experimental Scheduling Modes & Diagnostic Session Controls -->
+    <string name="bt_mode_title">Bluetooth transmission mode (experimental)</string>
+    <string name="bt_mode_desc">Compare monotonic hybrid pacing against direct event-driven submission.</string>
+    <string name="bt_mode_hybrid">Hybrid (reference — deadline pacing)</string>
+    <string name="bt_mode_direct">Direct event-driven (no artificial periodic delay)</string>
+    <string name="bt_freq_disabled_in_direct">Direct event-driven mode dispatches immediately without fixed-frequency pacing.</string>
+    <string name="bt_diag_new_session">Start new measurement session / Reset stats</string>
+    <string name="bt_diag_session_reset_toast">Measurement session reset</string>
 </resources>

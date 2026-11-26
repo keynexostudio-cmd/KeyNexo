@@ -13,6 +13,8 @@ import com.androidremote.domain.hid.HidKeyboardLayoutMapper
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidReportPacket
 import com.androidremote.domain.hid.HidSchedulingMode
+import com.androidremote.domain.hid.ScrollDiagnosticsSnapshot
+import com.androidremote.domain.hid.ScrollPipelineTelemetry
 import com.androidremote.domain.hid.StageCDSnapshot
 import com.androidremote.domain.hid.TransportSubmissionTelemetry
 import com.androidremote.domain.model.MouseButton
@@ -69,6 +71,7 @@ class BluetoothHidTransport(
 
     private val perfTracker = BluetoothHidPerfTracker()
     private val stageCDTelemetry = TransportSubmissionTelemetry(clockNs = clockNs)
+    private val scrollTelemetry = ScrollPipelineTelemetry()
 
     @Volatile
     private var schedulingMode: HidSchedulingMode = trustRepo.getSchedulingMode()
@@ -140,15 +143,19 @@ class BluetoothHidTransport(
     fun startNewMeasurementSession() {
         perfTracker.reset()
         stageCDTelemetry.resetSession()
+        scrollTelemetry.reset()
         _diagnostics.update {
             it.copy(
                 perfSnapshot = perfTracker.snapshot(),
-                stageCDSnapshot = stageCDTelemetry.snapshot()
+                stageCDSnapshot = stageCDTelemetry.snapshot(),
+                scrollSnapshot = scrollTelemetry.snapshot()
             )
         }
     }
 
     fun getStageCDSnapshot(): StageCDSnapshot = stageCDTelemetry.snapshot()
+
+    fun getScrollDiagnosticsSnapshot(): ScrollDiagnosticsSnapshot = scrollTelemetry.snapshot()
 
     fun refreshDiagnostics() {
         val sdk = gateway.getSdkInt()
@@ -465,19 +472,28 @@ class BluetoothHidTransport(
         submitPacketsAsync(host, packets, isMovementBatch = false)
     }
 
-    override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean) {
+    override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean, isTouchScroll: Boolean) {
         val host = _diagnostics.value.connectedHostAddress ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         if (wheelDelta == 0) return
 
         val packets = if (isIntentionalTap) {
             inputState.enqueueIntentionalScrollTap(wheelDelta)
+        } else if (isTouchScroll) {
+            scrollTelemetry.recordTouchScrollDelta(wheelDelta)
+            inputState.accumulateTouchScrollDelta(wheelDelta)
+            inputState.flushPendingMovementAndScroll()
         } else {
             inputState.accumulateWheelDelta(wheelDelta)
             inputState.flushPendingMovementAndScroll()
         }
         if (packets.isNotEmpty()) {
-            submitPacketsAsync(host, packets, isMovementBatch = false)
+            submitPacketsAsync(
+                host = host,
+                packets = packets,
+                isMovementBatch = false,
+                scrollOrigin = if (isTouchScroll) ScrollReportOrigin.TOUCH_SCROLL else ScrollReportOrigin.SCROLL_ARROW
+            )
         }
     }
 
@@ -626,6 +642,7 @@ class BluetoothHidTransport(
                 resetPendingMoveMeta()
                 perfTracker.reset()
                 stageCDTelemetry.resetSession()
+                scrollTelemetry.reset()
                 _connectionState.value = ConnectionState.Connected(
                     channel = ConnectionChannel.BLUETOOTH,
                     target = authorized.displayName,
@@ -762,10 +779,28 @@ class BluetoothHidTransport(
         }
     }
 
-    private fun submitPacketsAsync(host: String, packets: List<HidReportPacket>, isMovementBatch: Boolean) {
+    private enum class ScrollReportOrigin {
+        NONE,
+        TOUCH_SCROLL,
+        SCROLL_ARROW
+    }
+
+    private fun submitPacketsAsync(
+        host: String,
+        packets: List<HidReportPacket>,
+        isMovementBatch: Boolean,
+        scrollOrigin: ScrollReportOrigin = ScrollReportOrigin.NONE
+    ) {
         if (packets.isEmpty()) return
         scope.launch(reportDispatcher) {
-            submitPacketsSync(host, packets, isMovementBatch, firstPendingNs = 0L, mergedSamples = 1)
+            submitPacketsSync(
+                host = host,
+                packets = packets,
+                isMovementBatch = isMovementBatch,
+                firstPendingNs = 0L,
+                mergedSamples = 1,
+                scrollOrigin = scrollOrigin
+            )
         }
     }
 
@@ -774,7 +809,8 @@ class BluetoothHidTransport(
         packets: List<HidReportPacket>,
         isMovementBatch: Boolean,
         firstPendingNs: Long,
-        mergedSamples: Int
+        mergedSamples: Int,
+        scrollOrigin: ScrollReportOrigin = ScrollReportOrigin.NONE
     ) {
         if (packets.isEmpty()) return
         var accepted = 0L
@@ -811,6 +847,16 @@ class BluetoothHidTransport(
                     )
                 } else {
                     stageCDTelemetry.recordNonMoveSubmission(accepted = true)
+                    if (pkt.reportId == HidDescriptor.REPORT_ID_MOUSE && pkt.payload.size >= 4) {
+                        val wheel = pkt.payload[3].toInt()
+                        if (wheel != 0) {
+                            when (scrollOrigin) {
+                                ScrollReportOrigin.TOUCH_SCROLL -> scrollTelemetry.recordTouchWheelReport(wheel, accepted = true)
+                                ScrollReportOrigin.SCROLL_ARROW -> scrollTelemetry.recordArrowWheelReport(accepted = true)
+                                ScrollReportOrigin.NONE -> Unit
+                            }
+                        }
+                    }
                 }
             } else {
                 failed++
@@ -824,6 +870,15 @@ class BluetoothHidTransport(
                         dy = 0,
                         accepted = false
                     )
+                } else if (pkt.reportId == HidDescriptor.REPORT_ID_MOUSE && pkt.payload.size >= 4) {
+                    val wheel = pkt.payload[3].toInt()
+                    if (wheel != 0) {
+                        when (scrollOrigin) {
+                            ScrollReportOrigin.TOUCH_SCROLL -> scrollTelemetry.recordTouchWheelReport(wheel, accepted = false)
+                            ScrollReportOrigin.SCROLL_ARROW -> scrollTelemetry.recordArrowWheelReport(accepted = false)
+                            ScrollReportOrigin.NONE -> Unit
+                        }
+                    }
                 }
             }
         }
@@ -844,6 +899,7 @@ class BluetoothHidTransport(
                     reportsFailed = err,
                     perfSnapshot = perfTracker.snapshot(),
                     stageCDSnapshot = stageCDTelemetry.snapshot(),
+                    scrollSnapshot = scrollTelemetry.snapshot(),
                     reportSubmission = HidDiagnosticRow(
                         if (err == 0L) HidCapabilityStatus.OK else HidCapabilityStatus.WARNING,
                         "OK=$ok, Failed=$err"

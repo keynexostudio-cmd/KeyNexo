@@ -123,8 +123,8 @@ class ActiveTransportRouter(
         currentTransport().sendMouseButton(button, action)
     }
 
-    override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean) {
-        currentTransport().sendVerticalScroll(wheelDelta, isIntentionalTap)
+    override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean, isTouchScroll: Boolean) {
+        currentTransport().sendVerticalScroll(wheelDelta, isIntentionalTap, isTouchScroll)
     }
 
     override fun discardPendingScrollBatch() {

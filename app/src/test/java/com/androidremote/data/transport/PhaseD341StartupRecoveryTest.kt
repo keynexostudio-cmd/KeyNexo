@@ -47,7 +47,7 @@ class PhaseD341StartupRecoveryTest {
         override fun sendPing() {}
         override fun sendPointerDelta(dx: Int, dy: Int) { events.add("WIFI_MOVE:$dx,$dy") }
         override fun sendMouseButton(button: MouseButton, action: MouseButtonAction) { events.add("WIFI_BTN:${button.code}:${action.code}") }
-        override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean) { events.add("WIFI_SCROLL:$wheelDelta") }
+        override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean, isTouchScroll: Boolean) { events.add("WIFI_SCROLL:$wheelDelta") }
         override fun sendProductivityAction(action: ProductivityAction) { events.add("WIFI_ACT:${action.code}") }
         override fun sendUnicodeText(text: String) { events.add("WIFI_TXT:$text") }
         override fun sendVirtualKey(keyCode: String, modifierMask: Int) { events.add("WIFI_KEY:$keyCode") }

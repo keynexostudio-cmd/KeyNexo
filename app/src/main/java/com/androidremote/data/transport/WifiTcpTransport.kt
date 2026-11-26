@@ -711,7 +711,7 @@ class WifiTcpTransport(
         }
     }
 
-    override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean) {
+    override fun sendVerticalScroll(wheelDelta: Int, isIntentionalTap: Boolean, isTouchScroll: Boolean) {
         if (wheelDelta == 0) {
             return
         }

@@ -36,6 +36,7 @@ data class HidInputSnapshot(
     val pendingMoveX: Int = 0,
     val pendingMoveY: Int = 0,
     val pendingScrollUnits: Int = 0,
+    val pendingTouchScrollUnits: Int = 0,
     val coalescedMoveEvents: Long = 0L,
     val movementSplitCount: Long = 0L,
     val droppedPacketCount: Long = 0L
@@ -66,6 +67,7 @@ class HidInputStateManager(
     private var pendingMoveX: Int = 0
     private var pendingMoveY: Int = 0
     private var scrollWheelAccumulator: Int = 0
+    private var touchScrollAccumulator: Int = 0
 
     private val outboundQueue: ArrayDeque<HidReportPacket> = ArrayDeque()
     private var coalescedMoveEvents: Long = 0L
@@ -89,7 +91,12 @@ class HidInputStateManager(
     fun currentGeneration(): Long = synchronized(lock) { connectionGeneration }
 
     fun hasPendingMovementOrScroll(): Boolean = synchronized(lock) {
-        isConnected && (pendingMoveX != 0 || pendingMoveY != 0 || abs(scrollWheelAccumulator) >= WHEEL_DELTA_PER_NOTCH)
+        isConnected && (
+            pendingMoveX != 0 ||
+                pendingMoveY != 0 ||
+                abs(scrollWheelAccumulator) >= WHEEL_DELTA_PER_NOTCH ||
+                abs(touchScrollAccumulator) >= TOUCH_SCROLL_DELTA_PER_NOTCH
+            )
     }
 
     fun snapshot(): HidInputSnapshot = synchronized(lock) {
@@ -100,6 +107,7 @@ class HidInputStateManager(
             pendingMoveX = pendingMoveX,
             pendingMoveY = pendingMoveY,
             pendingScrollUnits = scrollWheelAccumulator,
+            pendingTouchScrollUnits = touchScrollAccumulator,
             coalescedMoveEvents = coalescedMoveEvents,
             movementSplitCount = movementSplitCount,
             droppedPacketCount = droppedPacketCount
@@ -131,6 +139,22 @@ class HidInputStateManager(
     }
 
     /**
+     * Accumulates continuous touch-scroll WHEEL_DELTA units from the trackpad scroll strip
+     * using a dedicated discrete HID threshold (TOUCH_SCROLL_DELTA_PER_NOTCH = 40) so short and
+     * slow gestures produce responsive discrete HID wheel notches while preserving remainder across
+     * same-direction samples and clearing opposite-sign residual immediately on direction reversal.
+     */
+    fun accumulateTouchScrollDelta(wheelDelta: Int) = synchronized(lock) {
+        if (!isConnected || wheelDelta == 0) return
+        if ((wheelDelta > 0 && touchScrollAccumulator < 0) ||
+            (wheelDelta < 0 && touchScrollAccumulator > 0)
+        ) {
+            touchScrollAccumulator = 0
+        }
+        touchScrollAccumulator += wheelDelta
+    }
+
+    /**
      * Intentional short tap on Up/Down scroll arrow: guarantees at least ±1 discrete HID wheel
      * notch immediately, regardless of sub-detent WHEEL_DELTA magnitudes (e.g. 60..100 units),
      * preserving active mouseButtonMask and never truncated to zero.
@@ -139,6 +163,7 @@ class HidInputStateManager(
         if (!isConnected || wheelDelta == 0) return emptyList()
         sealPendingMovementOnlyLocked()
         scrollWheelAccumulator = 0
+        touchScrollAccumulator = 0
 
         val sign = if (wheelDelta > 0) 1 else -1
         val notches = (abs(wheelDelta).toDouble() / WHEEL_DELTA_PER_NOTCH.toDouble())
@@ -163,6 +188,7 @@ class HidInputStateManager(
      */
     fun discardPendingScrollBatch() = synchronized(lock) {
         scrollWheelAccumulator = 0
+        touchScrollAccumulator = 0
     }
 
     fun flushPendingMovementAndScroll(): List<HidReportPacket> = synchronized(lock) {
@@ -312,8 +338,13 @@ class HidInputStateManager(
         pendingMoveX = 0
         pendingMoveY = 0
 
-        var remWheelSteps = scrollWheelAccumulator / WHEEL_DELTA_PER_NOTCH
+        val arrowWheelSteps = scrollWheelAccumulator / WHEEL_DELTA_PER_NOTCH
         scrollWheelAccumulator %= WHEEL_DELTA_PER_NOTCH
+
+        val touchWheelSteps = touchScrollAccumulator / TOUCH_SCROLL_DELTA_PER_NOTCH
+        touchScrollAccumulator %= TOUCH_SCROLL_DELTA_PER_NOTCH
+
+        var remWheelSteps = arrowWheelSteps + touchWheelSteps
 
         if (abs(remX) > HidDescriptor.MAX_SIGNED_AXIS || abs(remY) > HidDescriptor.MAX_SIGNED_AXIS) {
             movementSplitCount++
@@ -370,11 +401,13 @@ class HidInputStateManager(
         pendingMoveX = 0
         pendingMoveY = 0
         scrollWheelAccumulator = 0
+        touchScrollAccumulator = 0
         outboundQueue.clear()
     }
 
     companion object {
         const val DEFAULT_MAX_QUEUE_SIZE = 64
         const val WHEEL_DELTA_PER_NOTCH = 120
+        const val TOUCH_SCROLL_DELTA_PER_NOTCH = 40
     }
 }

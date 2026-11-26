@@ -43,6 +43,7 @@ import com.androidremote.domain.hid.HidKeyboardLayout
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidSchedulingMode
 import com.androidremote.domain.hid.SavedBluetoothProfile
+import com.androidremote.domain.hid.ScrollPipelineTelemetry
 import com.androidremote.domain.hid.TouchAndProcessorTelemetry
 import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.PointerMovementProcessor
@@ -105,6 +106,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val wifiTransportRef = MutableStateFlow<WifiTcpTransport?>(null)
     private val bluetoothTransportRef = MutableStateFlow<BluetoothHidTransport?>(null)
     private val touchProcTelemetry = TouchAndProcessorTelemetry()
+    private val scrollGestureTelemetry = ScrollPipelineTelemetry()
     private val _bluetoothDiagnostics = MutableStateFlow(BluetoothHidDiagnosticsState())
     val bluetoothDiagnostics: StateFlow<BluetoothHidDiagnosticsState> = _bluetoothDiagnostics.asStateFlow()
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
@@ -497,6 +499,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startNewDiagnosticSession() {
         touchProcTelemetry.resetSession()
+        scrollGestureTelemetry.reset()
         bluetoothTransportRef.value?.startNewMeasurementSession()
         wifiTransportRef.value?.resetTelemetrySession()
     }
@@ -529,10 +532,18 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun buildBluetoothDiagnosticsSummary(): String {
         val deviceInfo = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})"
+        val gestureScroll = scrollGestureTelemetry.snapshot()
+        val transportScroll = bluetoothTransportRef.value?.getScrollDiagnosticsSnapshot()
+            ?: _bluetoothDiagnostics.value.scrollSnapshot
+        val combinedScroll = transportScroll.copy(
+            touchGesturesDetected = gestureScroll.touchGesturesDetected,
+            touchRawDisplacementPx = gestureScroll.touchRawDisplacementPx
+        )
         return _bluetoothDiagnostics.value.toCopyableSummary(
             deviceSummary = deviceInfo,
             stageAB = touchProcTelemetry.snapshot(),
-            wifiStageCD = wifiTransportRef.value?.getStageCDSnapshot()
+            wifiStageCD = wifiTransportRef.value?.getStageCDSnapshot(),
+            scrollOverride = combinedScroll
         )
     }
 
@@ -2407,11 +2418,16 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onTrackpadScrollStart() {
-        scrollResidualWheelUnits = 0f
+        scrollGestureTelemetry.recordTouchGestureStart()
+        if (_selectedChannel.value != ConnectionChannel.BLUETOOTH) {
+            scrollResidualWheelUnits = 0f
+        }
     }
 
     fun onTrackpadScrollEnd() {
-        scrollResidualWheelUnits = 0f
+        if (_selectedChannel.value != ConnectionChannel.BLUETOOTH) {
+            scrollResidualWheelUnits = 0f
+        }
     }
 
     /**
@@ -2450,15 +2466,21 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
 
+        scrollGestureTelemetry.recordTouchRawSample(rawDy)
         val speedFactor = _pointerConfig.value.scrollSpeed.coerceIn(PointerMovementConfig.SCROLL_SPEED_RANGE)
         val wheelUnits = -rawDy * BASE_SCROLL_WHEEL_UNITS_PER_PX * speedFactor
+        if ((wheelUnits > 0f && scrollResidualWheelUnits < 0f) ||
+            (wheelUnits < 0f && scrollResidualWheelUnits > 0f)
+        ) {
+            scrollResidualWheelUnits = 0f
+        }
         scrollResidualWheelUnits += wheelUnits
 
         val steps = (scrollResidualWheelUnits / MIN_SCROLL_WHEEL_STEP).toInt()
         if (steps != 0) {
             val deltaToSend = steps * MIN_SCROLL_WHEEL_STEP
             scrollResidualWheelUnits -= deltaToSend
-            transport.sendVerticalScroll(deltaToSend)
+            transport.sendVerticalScroll(deltaToSend, isIntentionalTap = false, isTouchScroll = true)
         }
     }
 

@@ -358,3 +358,92 @@ class TransportSubmissionTelemetry(
         const val PENDING_STALL_THRESHOLD_MS = 25.0
     }
 }
+
+/**
+ * Lightweight, bounded aggregate diagnostic counters for vertical scroll (Phase D.3.4.5).
+ * Stores ONLY anonymous aggregate counts — never coordinates, text, or credentials.
+ * Distinguishes touch-scroll gestures, raw displacement, accumulated units, generated wheel steps,
+ * submitted/rejected touch-scroll reports, and scroll-arrow wheel reports.
+ */
+data class ScrollDiagnosticsSnapshot(
+    val touchGesturesDetected: Long = 0L,
+    val touchRawDisplacementPx: Double = 0.0,
+    val touchAccumulatedUnits: Long = 0L,
+    val touchWheelStepsGenerated: Long = 0L,
+    val touchReportsSubmitted: Long = 0L,
+    val touchReportsRejected: Long = 0L,
+    val arrowReportsSubmitted: Long = 0L,
+    val arrowReportsRejected: Long = 0L
+) {
+    fun formatCompact(): String = String.format(
+        Locale.US,
+        "ScrollDiag(gest=%d rawPx=%.0f accUnits=%d steps=%d | touchOK=%d touchFail=%d | arrowOK=%d arrowFail=%d)",
+        touchGesturesDetected,
+        touchRawDisplacementPx,
+        touchAccumulatedUnits,
+        touchWheelStepsGenerated,
+        touchReportsSubmitted,
+        touchReportsRejected,
+        arrowReportsSubmitted,
+        arrowReportsRejected
+    )
+}
+
+class ScrollPipelineTelemetry {
+    private val lock = Any()
+    private var touchGesturesDetected = 0L
+    private var touchRawDisplacementPx = 0.0
+    private var touchAccumulatedUnits = 0L
+    private var touchWheelStepsGenerated = 0L
+    private var touchReportsSubmitted = 0L
+    private var touchReportsRejected = 0L
+    private var arrowReportsSubmitted = 0L
+    private var arrowReportsRejected = 0L
+
+    fun recordTouchGestureStart() = synchronized(lock) {
+        touchGesturesDetected++
+    }
+
+    fun recordTouchRawSample(rawDy: Float) = synchronized(lock) {
+        if (!rawDy.isNaN() && !rawDy.isInfinite()) {
+            touchRawDisplacementPx += abs(rawDy.toDouble())
+        }
+    }
+
+    fun recordTouchScrollDelta(wheelDelta: Int) = synchronized(lock) {
+        touchAccumulatedUnits += abs(wheelDelta.toLong())
+    }
+
+    fun recordTouchWheelReport(wheelSteps: Int, accepted: Boolean) = synchronized(lock) {
+        touchWheelStepsGenerated += abs(wheelSteps.toLong())
+        if (accepted) touchReportsSubmitted++ else touchReportsRejected++
+    }
+
+    fun recordArrowWheelReport(accepted: Boolean) = synchronized(lock) {
+        if (accepted) arrowReportsSubmitted++ else arrowReportsRejected++
+    }
+
+    fun reset() = synchronized(lock) {
+        touchGesturesDetected = 0L
+        touchRawDisplacementPx = 0.0
+        touchAccumulatedUnits = 0L
+        touchWheelStepsGenerated = 0L
+        touchReportsSubmitted = 0L
+        touchReportsRejected = 0L
+        arrowReportsSubmitted = 0L
+        arrowReportsRejected = 0L
+    }
+
+    fun snapshot(): ScrollDiagnosticsSnapshot = synchronized(lock) {
+        ScrollDiagnosticsSnapshot(
+            touchGesturesDetected = touchGesturesDetected,
+            touchRawDisplacementPx = touchRawDisplacementPx,
+            touchAccumulatedUnits = touchAccumulatedUnits,
+            touchWheelStepsGenerated = touchWheelStepsGenerated,
+            touchReportsSubmitted = touchReportsSubmitted,
+            touchReportsRejected = touchReportsRejected,
+            arrowReportsSubmitted = arrowReportsSubmitted,
+            arrowReportsRejected = arrowReportsRejected
+        )
+    }
+}

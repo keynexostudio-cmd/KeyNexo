@@ -38,7 +38,7 @@ enum class HidSchedulingMode(val prefValue: String) {
     DIRECT_EVENT_DRIVEN("DIRECT_EVENT_DRIVEN");
 
     companion object {
-        val DEFAULT: HidSchedulingMode = HYBRID
+        val DEFAULT: HidSchedulingMode = DIRECT_EVENT_DRIVEN
 
         fun fromPrefValue(value: String?): HidSchedulingMode =
             entries.firstOrNull { it.prefValue == value } ?: DEFAULT
@@ -88,14 +88,16 @@ data class BluetoothHidDiagnosticsState(
     val reportsFailed: Long = 0L,
     val perfSnapshot: BluetoothHidPerfSnapshot = BluetoothHidPerfSnapshot(),
     val stageCDSnapshot: StageCDSnapshot = StageCDSnapshot(),
+    val scrollSnapshot: ScrollDiagnosticsSnapshot = ScrollDiagnosticsSnapshot(),
     val lastCleanupNote: String = ""
 ) {
     fun toCopyableSummary(
         deviceSummary: String,
         stageAB: StageABSnapshot? = null,
-        wifiStageCD: StageCDSnapshot? = null
+        wifiStageCD: StageCDSnapshot? = null,
+        scrollOverride: ScrollDiagnosticsSnapshot? = null
     ): String = buildString {
-        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.3) ===")
+        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.5) ===")
         appendLine("Device: $deviceSummary")
         appendLine("1. API: [${apiSupport.status}] ${apiSupport.detail}")
         appendLine("2. Adapter: [${adapterAvailable.status}] ${adapterAvailable.detail}")
@@ -121,6 +123,14 @@ data class BluetoothHidDiagnosticsState(
         appendLine(stageCDSnapshot.formatCompact("BT_HID"))
         if (wifiStageCD != null && wifiStageCD.moveReportsAccepted > 0L) {
             appendLine(wifiStageCD.formatCompact("WIFI_REF"))
+        }
+        val effectiveScroll = scrollOverride ?: scrollSnapshot
+        if (effectiveScroll.touchGesturesDetected > 0L ||
+            effectiveScroll.touchAccumulatedUnits > 0L ||
+            effectiveScroll.arrowReportsSubmitted > 0L ||
+            effectiveScroll.arrowReportsRejected > 0L
+        ) {
+            appendLine(effectiveScroll.formatCompact())
         }
         if (lastCleanupNote.isNotBlank()) {
             appendLine("Last cleanup: $lastCleanupNote")

@@ -1,7 +1,7 @@
 package com.androidremote.domain.keyboard
 
 /**
- * Language priority modes for the offline bilingual prediction engine (Phases D.4.0 / D.4.1).
+ * Language priority modes for the offline bilingual prediction engine (Phases D.4.0 / D.4.1 / D.4.1.1).
  */
 enum class PredictionLanguage(val prefValue: String) {
     SPANISH_FIRST("ES_EN"),
@@ -28,14 +28,32 @@ enum class SuggestionKind {
 }
 
 /**
- * Explicit local typing-context state tracked by [RemoteTypingContextTracker] (Phase D.4.1).
+ * Explicit local typing-context state machine tracked by [RemoteTypingContextTracker] (Phase D.4.1.1).
  */
 enum class PredictionContextState {
     IDLE,
-    WORD_COMPLETION,
+    CURRENT_WORD_COMPLETION,
     SPELLING_CORRECTION,
-    NEXT_WORD_PREDICTION
+    NEXT_WORD_PREDICTION,
+    PHRASE_CONTINUATION,
+    CONTEXT_INVALIDATED
 }
+
+/**
+ * Privacy-safe diagnostic snapshot of a suggestion lifecycle transition (Phase D.4.1.1).
+ * Never stores or logs actual typed characters, words, phrases, or passwords.
+ */
+data class SuggestionLifecycleDiagnostic(
+    val selectedKind: SuggestionKind?,
+    val previousState: PredictionContextState,
+    val resultingState: PredictionContextState,
+    val recentWordCount: Int,
+    val isSynchronized: Boolean,
+    val candidatesBefore: Int,
+    val candidatesAfter: Int,
+    val activeStripMode: TopRowBandMode,
+    val clearReason: String?
+)
 
 data class KeyboardPredictionConfig(
     val enabled: Boolean = DEFAULT_ENABLED,
@@ -88,19 +106,29 @@ interface WordPredictionEngine {
         config: KeyboardPredictionConfig,
         maxSuggestions: Int = 3
     ): List<WordSuggestion> = emptyList()
+
+    /**
+     * Config-aware sentence-continuation suggestions after a completed phrase ending in
+     * terminal punctuation (e.g. "¿cómo estás?"). Returns empty if no meaningful continuation exists.
+     */
+    fun suggestAfterTerminalPhrase(
+        lastPhrase: String,
+        config: KeyboardPredictionConfig,
+        maxSuggestions: Int = 3
+    ): List<WordSuggestion> = emptyList()
 }
 
-/** Offline spelling correction provider (implemented in Phase D.4.1). */
+/** Offline spelling correction provider (implemented in Phases D.4.1 / D.4.1.1). */
 interface SpellingCorrectionProvider {
     fun suggestCorrections(word: String, language: PredictionLanguage, maxResults: Int = 3): List<WordSuggestion>
 }
 
-/** Future extension hook for user-approved local personal dictionary. */
+/** Future extension hook for user-approved local personal dictionary (reserved for D.4.2). */
 interface PersonalizedDictionaryProvider {
     fun lookupPrefix(prefix: String, maxResults: Int = 3): List<WordSuggestion>
 }
 
-/** Offline contextual next-word and short-phrase predictor (implemented in Phase D.4.1). */
+/** Offline contextual next-word and short-phrase predictor (implemented in Phases D.4.1 / D.4.1.1). */
 interface NextWordPredictor {
     fun predictNext(previousWord: String, language: PredictionLanguage, maxResults: Int = 3): List<WordSuggestion>
 }

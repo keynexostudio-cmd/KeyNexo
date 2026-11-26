@@ -56,8 +56,9 @@ import com.androidremote.domain.input.MovementSuppressionReason
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.keyboard.KeyboardPredictionConfig
+import com.androidremote.domain.keyboard.KeyboardPredictionCoordinator
 import com.androidremote.domain.keyboard.PredictionLanguage
-import com.androidremote.domain.keyboard.RemoteTypingContextTracker
+import com.androidremote.domain.keyboard.SuggestionLifecycleDiagnostic
 import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.model.FunctionKeysConfig
 import kotlin.random.Random
@@ -214,11 +215,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val _functionKeysConfig = MutableStateFlow(loadFunctionKeysConfigFromPrefs())
     val functionKeysConfig: StateFlow<FunctionKeysConfig> = _functionKeysConfig.asStateFlow()
 
-    private val typingContextTracker = RemoteTypingContextTracker()
     private val _keyboardPredictionConfig = MutableStateFlow(loadKeyboardPredictionConfigFromPrefs())
     val keyboardPredictionConfig: StateFlow<KeyboardPredictionConfig> = _keyboardPredictionConfig.asStateFlow()
+    private val predictionCoordinator = KeyboardPredictionCoordinator().apply {
+        updateConfig(_keyboardPredictionConfig.value)
+    }
     private val _wordSuggestions = MutableStateFlow<List<WordSuggestion>>(emptyList())
     val wordSuggestions: StateFlow<List<WordSuggestion>> = _wordSuggestions.asStateFlow()
+    private val _lastPredictionDiagnostic = MutableStateFlow<SuggestionLifecycleDiagnostic?>(null)
+    val lastPredictionDiagnostic: StateFlow<SuggestionLifecycleDiagnostic?> = _lastPredictionDiagnostic.asStateFlow()
 
     // Modo temporal de diagnóstico háptico en memoria (Etapa C5.2-C7, siempre inicia desactivado)
     private val _hapticDiagTestMode = MutableStateFlow(HapticDiagTestMode.OFF)
@@ -942,41 +947,41 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val updated = _keyboardPredictionConfig.value.copy(enabled = enabled)
         _keyboardPredictionConfig.value = updated
         prefs.edit().putBoolean(KEY_KEYBOARD_PREDICTION_ENABLED, enabled).apply()
-        if (!enabled) {
-            _wordSuggestions.value = emptyList()
-        } else {
-            refreshWordSuggestions()
-        }
+        publishPredictionState(predictionCoordinator.updateConfig(updated))
     }
 
     fun updateKeyboardPredictionLanguage(language: PredictionLanguage) {
         val updated = _keyboardPredictionConfig.value.copy(language = language)
         _keyboardPredictionConfig.value = updated
         prefs.edit().putString(KEY_KEYBOARD_PREDICTION_LANGUAGE, language.prefValue).apply()
-        refreshWordSuggestions()
+        publishPredictionState(predictionCoordinator.updateConfig(updated))
     }
 
     fun updateKeyboardPredictionNextWordEnabled(enabled: Boolean) {
         val updated = _keyboardPredictionConfig.value.copy(nextWordEnabled = enabled)
         _keyboardPredictionConfig.value = updated
         prefs.edit().putBoolean(KEY_KEYBOARD_PREDICTION_NEXT_WORD, enabled).apply()
-        refreshWordSuggestions()
+        publishPredictionState(predictionCoordinator.updateConfig(updated))
     }
 
     fun updateKeyboardPredictionSpellingEnabled(enabled: Boolean) {
         val updated = _keyboardPredictionConfig.value.copy(spellingCorrectionEnabled = enabled)
         _keyboardPredictionConfig.value = updated
         prefs.edit().putBoolean(KEY_KEYBOARD_PREDICTION_SPELLING, enabled).apply()
-        refreshWordSuggestions()
+        publishPredictionState(predictionCoordinator.updateConfig(updated))
     }
 
     fun invalidateTypingPredictionContext() {
-        typingContextTracker.invalidateContext()
-        _wordSuggestions.value = emptyList()
+        invalidateTypingPredictionContext("external_invalidation")
     }
 
-    private fun refreshWordSuggestions() {
-        _wordSuggestions.value = typingContextTracker.currentSuggestions(_keyboardPredictionConfig.value, maxSuggestions = 3)
+    fun invalidateTypingPredictionContext(reason: String) {
+        publishPredictionState(predictionCoordinator.invalidateContext(reason))
+    }
+
+    private fun publishPredictionState(nextSuggestions: List<WordSuggestion>) {
+        _wordSuggestions.value = nextSuggestions
+        _lastPredictionDiagnostic.value = predictionCoordinator.currentDiagnostic
     }
 
     /**
@@ -2249,8 +2254,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         transport.sendUnicodeText(text)
-        typingContextTracker.onTextCommitted(text)
-        refreshWordSuggestions()
+        publishPredictionState(predictionCoordinator.onTextCommitted(text))
     }
 
     fun onKeyboardVirtualKey(keyCode: String, modifierMask: Int = 0) {
@@ -2258,29 +2262,27 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         transport.sendVirtualKey(keyCode, modifierMask)
-        typingContextTracker.onVirtualKeySent(keyCode, modifierMask)
-        refreshWordSuggestions()
+        publishPredictionState(predictionCoordinator.onVirtualKeySent(keyCode, modifierMask))
     }
 
     /**
-     * Applies a selected offline word suggestion safely using the unified transport pipeline
-     * (minimal backspaces + remaining text + trailing space). Does nothing if context is uncertain.
+     * Applies a selected offline word/phrase suggestion safely using the unified transport pipeline
+     * (minimal backspaces for completions/corrections, 0 backspaces for next-word/phrase).
+     *
+     * Note on transport contract: [RemoteTransport.sendUnicodeText] and [RemoteTransport.sendVirtualKey]
+     * are asynchronous fire-and-forget dispatch calls without remote delivery ACK; local context is
+     * updated conservatively only while connected and synchronized.
      */
     fun onSelectWordSuggestion(suggestion: WordSuggestion) {
         val transport = transportRef.value ?: return
-        if (_connectionState.value !is ConnectionState.Connected) return
-        val plan = typingContextTracker.computeApplyPlan(suggestion, appendTrailingSpace = true) ?: run {
-            _wordSuggestions.value = emptyList()
-            return
-        }
-        repeat(plan.backspacesToSend) {
-            transport.sendVirtualKey("BACKSPACE", KeyboardModifierMask.NONE)
-        }
-        if (plan.textToInsert.isNotEmpty()) {
-            transport.sendUnicodeText(plan.textToInsert)
-        }
-        // Fase D.4.1 Checkpoint B: refrescar inmediatamente para ofrecer predicción de siguiente palabra/frase
-        refreshWordSuggestions()
+        val connected = _connectionState.value is ConnectionState.Connected
+        predictionCoordinator.onSelectSuggestion(
+            suggestion = suggestion,
+            isConnected = connected,
+            sendBackspace = { transport.sendVirtualKey("BACKSPACE", KeyboardModifierMask.NONE) },
+            sendUnicodeText = { text -> transport.sendUnicodeText(text) }
+        )
+        publishPredictionState(predictionCoordinator.currentSuggestions)
     }
 
     // --- Controles de configuración del puntero e inercia (aplicación y persistencia inmediata) ---

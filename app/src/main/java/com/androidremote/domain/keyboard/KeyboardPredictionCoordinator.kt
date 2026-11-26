@@ -1,0 +1,203 @@
+package com.androidremote.domain.keyboard
+
+import com.androidremote.domain.input.FnLayerState
+import com.androidremote.domain.model.KeyboardModifierMask
+
+/**
+ * Coordinates the exact ViewModel <-> ContextTracker <-> Transport suggestion lifecycle
+ * (Phase D.4.1.1).
+ *
+ * Guarantees:
+ * - Strict ordering: compute plan -> dispatch transport -> refresh next suggestions -> publish state.
+ * - Conservative transport contract: [sendBackspaces] and [sendText] are fire-and-forget on the
+ *   current transport interfaces (no remote delivery ACK); local context is only updated while
+ *   connected and synchronized, never claiming guaranteed remote insertion.
+ * - Privacy-safe diagnostics: records state transitions and counts without ever logging typed text.
+ */
+class KeyboardPredictionCoordinator(
+    private val tracker: RemoteTypingContextTracker = RemoteTypingContextTracker()
+) {
+    private var config: KeyboardPredictionConfig = KeyboardPredictionConfig()
+    private var suggestions: List<WordSuggestion> = emptyList()
+    private var lastDiagnostic: SuggestionLifecycleDiagnostic? = null
+    private var stateGeneration: Long = 0L
+
+    val currentConfig: KeyboardPredictionConfig get() = config
+    val currentSuggestions: List<WordSuggestion> get() = suggestions
+    val currentDiagnostic: SuggestionLifecycleDiagnostic? get() = lastDiagnostic
+    val isContextSynchronized: Boolean get() = tracker.isContextSynchronized
+    val currentContextState: PredictionContextState get() = tracker.predictionContextState(config)
+
+    fun updateConfig(newConfig: KeyboardPredictionConfig): List<WordSuggestion> {
+        val prevState = tracker.predictionContextState(config)
+        val beforeCount = suggestions.size
+        config = newConfig
+        stateGeneration++
+        if (!newConfig.enabled) {
+            suggestions = emptyList()
+            recordDiagnostic(
+                selectedKind = null,
+                previousState = prevState,
+                candidatesBefore = beforeCount,
+                clearReason = "predictions_disabled"
+            )
+            return suggestions
+        }
+        return refreshInternal(
+            selectedKind = null,
+            previousState = prevState,
+            candidatesBefore = beforeCount
+        )
+    }
+
+    fun onTextCommitted(text: String): List<WordSuggestion> {
+        val prevState = tracker.predictionContextState(config)
+        val beforeCount = suggestions.size
+        stateGeneration++
+        tracker.onTextCommitted(text)
+        return refreshInternal(
+            selectedKind = null,
+            previousState = prevState,
+            candidatesBefore = beforeCount
+        )
+    }
+
+    fun onVirtualKeySent(keyCode: String, modifierMask: Int): List<WordSuggestion> {
+        val prevState = tracker.predictionContextState(config)
+        val beforeCount = suggestions.size
+        stateGeneration++
+        tracker.onVirtualKeySent(keyCode, modifierMask)
+        return refreshInternal(
+            selectedKind = null,
+            previousState = prevState,
+            candidatesBefore = beforeCount
+        )
+    }
+
+    /**
+     * Applies [suggestion] through the caller-supplied transport lambdas and immediately computes
+     * the follow-up contextual suggestions without any intermediate clear or false invalidation.
+     */
+    fun onSelectSuggestion(
+        suggestion: WordSuggestion,
+        isConnected: Boolean,
+        sendBackspace: () -> Unit,
+        sendUnicodeText: (String) -> Unit
+    ): SuggestionApplyPlan? {
+        val prevState = tracker.predictionContextState(config)
+        val beforeCount = suggestions.size
+        if (!isConnected) {
+            suggestions = emptyList()
+            recordDiagnostic(
+                selectedKind = suggestion.kind,
+                previousState = prevState,
+                candidatesBefore = beforeCount,
+                clearReason = "disconnected"
+            )
+            return null
+        }
+
+        val expectedGen = ++stateGeneration
+        val plan = tracker.computeApplyPlan(suggestion, appendTrailingSpace = true)
+        if (plan == null) {
+            suggestions = emptyList()
+            recordDiagnostic(
+                selectedKind = suggestion.kind,
+                previousState = prevState,
+                candidatesBefore = beforeCount,
+                clearReason = "plan_unavailable"
+            )
+            return null
+        }
+
+        repeat(plan.backspacesToSend) {
+            sendBackspace()
+        }
+        if (plan.textToInsert.isNotEmpty()) {
+            sendUnicodeText(plan.textToInsert)
+        }
+
+        // Guard against any re-entrant callback that may have advanced stateGeneration
+        if (stateGeneration == expectedGen) {
+            refreshInternal(
+                selectedKind = suggestion.kind,
+                previousState = prevState,
+                candidatesBefore = beforeCount
+            )
+        }
+        return plan
+    }
+
+    fun invalidateContext(reason: String = "external_invalidation"): List<WordSuggestion> {
+        val prevState = tracker.predictionContextState(config)
+        val beforeCount = suggestions.size
+        stateGeneration++
+        tracker.invalidateContext(reason)
+        suggestions = emptyList()
+        recordDiagnostic(
+            selectedKind = null,
+            previousState = prevState,
+            candidatesBefore = beforeCount,
+            clearReason = reason
+        )
+        return suggestions
+    }
+
+    fun refreshSuggestions(): List<WordSuggestion> {
+        val prevState = tracker.predictionContextState(config)
+        val beforeCount = suggestions.size
+        return refreshInternal(
+            selectedKind = null,
+            previousState = prevState,
+            candidatesBefore = beforeCount
+        )
+    }
+
+    private fun refreshInternal(
+        selectedKind: SuggestionKind?,
+        previousState: PredictionContextState,
+        candidatesBefore: Int
+    ): List<WordSuggestion> {
+        val next = tracker.currentSuggestions(config, maxSuggestions = KeyboardTopRowLayoutSpec.MAX_VISIBLE_SUGGESTIONS)
+        suggestions = next
+        val clearReason = when {
+            next.isNotEmpty() -> null
+            !config.enabled -> "predictions_disabled"
+            !tracker.isContextSynchronized -> tracker.invalidationReason ?: "context_invalidated"
+            else -> "no_candidates"
+        }
+        recordDiagnostic(
+            selectedKind = selectedKind,
+            previousState = previousState,
+            candidatesBefore = candidatesBefore,
+            clearReason = clearReason
+        )
+        return next
+    }
+
+    private fun recordDiagnostic(
+        selectedKind: SuggestionKind?,
+        previousState: PredictionContextState,
+        candidatesBefore: Int,
+        clearReason: String?
+    ) {
+        val resultingState = tracker.predictionContextState(config)
+        val activeMode = KeyboardTopRowLayoutSpec.resolveUpperBandMode(
+            symbolsMode = false,
+            fnState = FnLayerState.OFF,
+            suggestions = suggestions,
+            showSecondaryFnLabels = true
+        )
+        lastDiagnostic = SuggestionLifecycleDiagnostic(
+            selectedKind = selectedKind,
+            previousState = previousState,
+            resultingState = resultingState,
+            recentWordCount = tracker.lastCommittedWords.size,
+            isSynchronized = tracker.isContextSynchronized,
+            candidatesBefore = candidatesBefore,
+            candidatesAfter = suggestions.size,
+            activeStripMode = activeMode,
+            clearReason = clearReason
+        )
+    }
+}

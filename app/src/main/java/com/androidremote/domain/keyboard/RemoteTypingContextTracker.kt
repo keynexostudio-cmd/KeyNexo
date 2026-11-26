@@ -21,7 +21,16 @@ data class SuggestionApplyPlan(
 )
 
 /**
- * Bounded, transport-agnostic local typing-context tracker for a remote keyboard (Phases D.4.0 / D.4.1).
+ * Bounded, transport-agnostic local typing-context tracker for a remote keyboard
+ * (Phases D.4.0 / D.4.1 / D.4.1.1).
+ *
+ * Explicit state machine:
+ * - [PredictionContextState.IDLE]
+ * - [PredictionContextState.CURRENT_WORD_COMPLETION]
+ * - [PredictionContextState.SPELLING_CORRECTION]
+ * - [PredictionContextState.NEXT_WORD_PREDICTION]
+ * - [PredictionContextState.PHRASE_CONTINUATION]
+ * - [PredictionContextState.CONTEXT_INVALIDATED]
  *
  * Safety invariants:
  * - Tracks ONLY characters and bounded recent words entered through AndroidRemote since the last
@@ -38,19 +47,32 @@ class RemoteTypingContextTracker(
     private var synchronized: Boolean = true
     private var hasTrailingSpace: Boolean = false
     private var lastOpenedPunctuation: Char? = null
+    private var awaitingSentenceStart: Boolean = false
+    private var lastTerminalPhrase: String? = null
+    private var lastInvalidationReason: String? = null
 
     val currentWord: String get() = if (synchronized) buffer.toString() else ""
     val lastCommittedWords: List<String> get() = if (synchronized) recentWords.toList() else emptyList()
     val isContextSynchronized: Boolean get() = synchronized
+    val invalidationReason: String? get() = lastInvalidationReason
 
     fun predictionContextState(config: KeyboardPredictionConfig): PredictionContextState {
-        if (!config.enabled || !synchronized) return PredictionContextState.IDLE
+        if (!synchronized) return PredictionContextState.CONTEXT_INVALIDATED
+        if (!config.enabled) return PredictionContextState.IDLE
         if (buffer.isNotEmpty()) {
             val top = engine.suggestForWord(buffer.toString(), config, maxSuggestions = 1).firstOrNull()
             return if (top?.kind == SuggestionKind.SPELLING_CORRECTION) {
                 PredictionContextState.SPELLING_CORRECTION
             } else {
-                PredictionContextState.WORD_COMPLETION
+                PredictionContextState.CURRENT_WORD_COMPLETION
+            }
+        }
+        if (awaitingSentenceStart && lastTerminalPhrase != null && config.nextWordEnabled) {
+            val followUp = engine.suggestAfterTerminalPhrase(lastTerminalPhrase!!, config, maxSuggestions = 1)
+            return if (followUp.isNotEmpty()) {
+                PredictionContextState.PHRASE_CONTINUATION
+            } else {
+                PredictionContextState.IDLE
             }
         }
         if (recentWords.isNotEmpty() && config.nextWordEnabled) {
@@ -70,12 +92,15 @@ class RemoteTypingContextTracker(
                         synchronized = true
                         hasTrailingSpace = false
                         lastOpenedPunctuation = null
+                        lastInvalidationReason = null
                     }
+                    awaitingSentenceStart = false
+                    lastTerminalPhrase = null
                     if (buffer.length < MAX_TRACKED_WORD_LENGTH) {
                         buffer.append(ch)
                         hasTrailingSpace = false
                     } else {
-                        invalidateContext()
+                        invalidateContext("max_word_length_exceeded")
                         return
                     }
                 }
@@ -84,26 +109,46 @@ class RemoteTypingContextTracker(
                     hasTrailingSpace = true
                     lastOpenedPunctuation = null
                     synchronized = true
+                    lastInvalidationReason = null
                 }
                 ch == '¿' || ch == '¡' -> {
                     commitBufferToRecent()
                     lastOpenedPunctuation = ch
                     hasTrailingSpace = false
                     synchronized = true
+                    lastInvalidationReason = null
                 }
                 isSentenceOrLineBoundary(ch) -> {
-                    buffer.clear()
-                    recentWords.clear()
+                    if (ch == '\n' || ch == '\r' || ch == '\t') {
+                        buffer.clear()
+                        recentWords.clear()
+                        awaitingSentenceStart = false
+                        lastTerminalPhrase = null
+                    } else {
+                        commitBufferToRecent()
+                        val phraseSnapshot = if (recentWords.isNotEmpty()) {
+                            recentWords.joinToString(" ") + ch
+                        } else {
+                            null
+                        }
+                        recentWords.clear()
+                        awaitingSentenceStart = phraseSnapshot != null
+                        lastTerminalPhrase = phraseSnapshot
+                    }
                     hasTrailingSpace = false
                     lastOpenedPunctuation = null
                     synchronized = true
+                    lastInvalidationReason = null
                 }
                 else -> {
-                    // Comma, colon, quotes, etc.: commit current word without ending sentence
+                    // Comma, colon, semicolon, quotes: keep preceding word context intact
                     commitBufferToRecent()
                     hasTrailingSpace = false
                     lastOpenedPunctuation = null
+                    awaitingSentenceStart = false
+                    lastTerminalPhrase = null
                     synchronized = true
+                    lastInvalidationReason = null
                 }
             }
         }
@@ -116,7 +161,7 @@ class RemoteTypingContextTracker(
             )) != 0
 
         if (hasCommandModifier) {
-            invalidateContext()
+            invalidateContext("command_shortcut")
             return
         }
 
@@ -137,7 +182,7 @@ class RemoteTypingContextTracker(
                     buffer.deleteCharAt(buffer.length - 1)
                 } else {
                     // Deleting past tracked local buffer: caret now sits in unknown Windows text
-                    invalidateContext()
+                    invalidateContext("backspace_past_local_buffer")
                 }
             }
             "SPACE" -> {
@@ -146,7 +191,10 @@ class RemoteTypingContextTracker(
                 } else {
                     buffer.clear()
                     recentWords.clear()
+                    awaitingSentenceStart = false
+                    lastTerminalPhrase = null
                     synchronized = true
+                    lastInvalidationReason = null
                 }
                 hasTrailingSpace = true
                 lastOpenedPunctuation = null
@@ -156,11 +204,14 @@ class RemoteTypingContextTracker(
                 recentWords.clear()
                 hasTrailingSpace = false
                 lastOpenedPunctuation = null
+                awaitingSentenceStart = false
+                lastTerminalPhrase = null
                 synchronized = true
+                lastInvalidationReason = null
             }
             else -> {
                 // Navigation, Delete, Esc, F1..F12, PrintScreen, etc. may move caret or change focus
-                invalidateContext()
+                invalidateContext("non_text_virtual_key")
             }
         }
     }
@@ -169,22 +220,26 @@ class RemoteTypingContextTracker(
      * Call whenever mouse interaction, focus change, window switch, transport switch, or disconnect
      * makes the destination caret position uncertain.
      */
-    fun invalidateContext() {
+    fun invalidateContext(reason: String = "external_invalidation") {
         buffer.clear()
         recentWords.clear()
         hasTrailingSpace = false
         lastOpenedPunctuation = null
+        awaitingSentenceStart = false
+        lastTerminalPhrase = null
         synchronized = false
+        lastInvalidationReason = reason
     }
 
     fun currentSuggestions(config: KeyboardPredictionConfig, maxSuggestions: Int = 3): List<WordSuggestion> {
-        if (!config.enabled || !synchronized) return emptyList()
-        return if (buffer.isNotEmpty()) {
-            engine.suggestForWord(buffer.toString(), config, maxSuggestions)
-        } else if (recentWords.isNotEmpty() && config.nextWordEnabled) {
-            engine.suggestNext(recentWords.toList(), config, maxSuggestions)
-        } else {
-            emptyList()
+        if (!config.enabled || !synchronized || maxSuggestions <= 0) return emptyList()
+        return when {
+            buffer.isNotEmpty() -> engine.suggestForWord(buffer.toString(), config, maxSuggestions)
+            awaitingSentenceStart && lastTerminalPhrase != null && config.nextWordEnabled ->
+                engine.suggestAfterTerminalPhrase(lastTerminalPhrase!!, config, maxSuggestions)
+            recentWords.isNotEmpty() && config.nextWordEnabled ->
+                engine.suggestNext(recentWords.toList(), config, maxSuggestions)
+            else -> emptyList()
         }
     }
 
@@ -194,9 +249,10 @@ class RemoteTypingContextTracker(
      * - For [WordSuggestion.replacesCurrentWord] == true (completion / spelling correction):
      *   requires synchronized non-empty [buffer]; computes minimal backspaces after the shared
      *   exact prefix and appends a single trailing space (unless ending with terminal punctuation).
-     * - For [WordSuggestion.replacesCurrentWord] == false (next-word / phrase):
+     * - For [WordSuggestion.replacesCurrentWord] == false (next-word / phrase / sentence continuation):
      *   ALWAYS uses 0 backspaces, avoids duplicate spaces and duplicate opening punctuation (¿/¡),
-     *   and updates bounded recent-word context for follow-up predictions.
+     *   preserves capitalization at sentence boundaries, and updates context so chained selections
+     *   continue seamlessly when meaningful candidates exist.
      */
     fun computeApplyPlan(suggestion: WordSuggestion, appendTrailingSpace: Boolean = true): SuggestionApplyPlan? {
         if (!synchronized) return null
@@ -224,12 +280,17 @@ class RemoteTypingContextTracker(
             lastOpenedPunctuation = null
             if (endsTerminal) {
                 recentWords.clear()
+                awaitingSentenceStart = true
+                lastTerminalPhrase = target
                 hasTrailingSpace = false
             } else {
                 appendWordsToRecent(target)
+                awaitingSentenceStart = false
+                lastTerminalPhrase = null
                 hasTrailingSpace = addSpace
             }
             synchronized = true
+            lastInvalidationReason = null
 
             return SuggestionApplyPlan(
                 backspacesToSend = backspaces,
@@ -238,7 +299,7 @@ class RemoteTypingContextTracker(
                 kind = suggestion.kind
             )
         } else {
-            // Next-word or phrase insertion: NEVER delete preceding words (0 backspaces)
+            // Next-word, phrase, or post-terminal continuation: NEVER delete preceding words (0 backspaces)
             val effectiveTarget = if (lastOpenedPunctuation != null && target.startsWith(lastOpenedPunctuation!!)) {
                 target.substring(1)
             } else {
@@ -246,7 +307,7 @@ class RemoteTypingContextTracker(
             }
             val needsLeadingSpace = !hasTrailingSpace &&
                 lastOpenedPunctuation == null &&
-                recentWords.isNotEmpty()
+                (recentWords.isNotEmpty() || awaitingSentenceStart)
             val addTrailingSpace = appendTrailingSpace && !endsTerminal
             val insertion = buildString {
                 if (needsLeadingSpace) append(' ')
@@ -258,12 +319,17 @@ class RemoteTypingContextTracker(
             lastOpenedPunctuation = null
             if (endsTerminal) {
                 recentWords.clear()
+                awaitingSentenceStart = true
+                lastTerminalPhrase = target
                 hasTrailingSpace = false
             } else {
                 appendWordsToRecent(target)
+                awaitingSentenceStart = false
+                lastTerminalPhrase = null
                 hasTrailingSpace = addTrailingSpace
             }
             synchronized = true
+            lastInvalidationReason = null
 
             return SuggestionApplyPlan(
                 backspacesToSend = 0,

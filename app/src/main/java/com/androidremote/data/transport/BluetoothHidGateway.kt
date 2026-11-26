@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHidDevice
+import android.bluetooth.BluetoothHidDeviceAppQosSettings
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -14,6 +15,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.androidremote.domain.hid.BondedBluetoothHost
+import com.androidremote.domain.hid.HidQosMode
 import java.util.concurrent.Executors
 
 enum class BluetoothHidLinkStage {
@@ -44,6 +46,13 @@ interface BluetoothHidGateway {
     fun requestHidProfileProxy(listener: BluetoothHidGatewayListener): Boolean
     fun closeHidProfileProxy()
     fun registerHidApp(name: String, description: String, provider: String, descriptor: ByteArray): Boolean
+    fun registerHidApp(
+        name: String,
+        description: String,
+        provider: String,
+        descriptor: ByteArray,
+        qosMode: HidQosMode
+    ): Boolean = registerHidApp(name, description, provider, descriptor)
     fun unregisterHidApp(): Boolean
     fun connectHost(address: String): Boolean
     fun disconnectHost(address: String): Boolean
@@ -162,6 +171,15 @@ class AndroidBluetoothHidGateway(context: Context) : BluetoothHidGateway {
         description: String,
         provider: String,
         descriptor: ByteArray
+    ): Boolean = registerHidApp(name, description, provider, descriptor, HidQosMode.SYSTEM_DEFAULT)
+
+    @SuppressLint("MissingPermission")
+    override fun registerHidApp(
+        name: String,
+        description: String,
+        provider: String,
+        descriptor: ByteArray,
+        qosMode: HidQosMode
     ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
         val proxy = hidProxy as? BluetoothHidDevice ?: return false
@@ -173,6 +191,17 @@ class AndroidBluetoothHidGateway(context: Context) : BluetoothHidGateway {
             BluetoothHidDevice.SUBCLASS1_COMBO,
             descriptor
         )
+        val inQos: BluetoothHidDeviceAppQosSettings? = when (qosMode) {
+            HidQosMode.SYSTEM_DEFAULT -> null
+            HidQosMode.EXPERIMENTAL_LOW_LATENCY -> BluetoothHidDeviceAppQosSettings(
+                BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT,
+                QOS_TOKEN_RATE_BYTES_PER_SEC,
+                QOS_TOKEN_BUCKET_BYTES,
+                QOS_PEAK_BANDWIDTH_UNSPECIFIED,
+                QOS_LATENCY_US,
+                QOS_DELAY_VARIATION_US
+            )
+        }
         val callback = object : BluetoothHidDevice.Callback() {
             override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
                 activeListener?.onAppStatusChanged(pluggedDevice?.address, registered)
@@ -210,7 +239,7 @@ class AndroidBluetoothHidGateway(context: Context) : BluetoothHidGateway {
             }
         }
         return try {
-            proxy.registerApp(sdp, null, null, callbackExecutor, callback)
+            proxy.registerApp(sdp, inQos, null, callbackExecutor, callback)
         } catch (_: SecurityException) {
             false
         }
@@ -298,5 +327,14 @@ class AndroidBluetoothHidGateway(context: Context) : BluetoothHidGateway {
         adapter?.getRemoteDevice(address)
     } catch (_: IllegalArgumentException) {
         null
+    }
+
+    companion object {
+        // Documented Best-Effort L2CAP QoS hint for HID mouse reports (~125 Hz x 6B HIDP packet)
+        const val QOS_TOKEN_RATE_BYTES_PER_SEC: Int = 800
+        const val QOS_TOKEN_BUCKET_BYTES: Int = 9
+        const val QOS_PEAK_BANDWIDTH_UNSPECIFIED: Int = 0
+        const val QOS_LATENCY_US: Int = 7500
+        const val QOS_DELAY_VARIATION_US: Int = 7500
     }
 }

@@ -48,6 +48,7 @@ import com.androidremote.domain.hid.BluetoothHidDiagnosticsState
 import com.androidremote.domain.hid.HidCapabilityStatus
 import com.androidremote.domain.hid.HidDiagnosticRow
 import com.androidremote.domain.hid.HidKeyboardLayout
+import com.androidremote.domain.hid.HidQosMode
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidSchedulingMode
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
@@ -181,6 +182,8 @@ fun BluetoothConnectionSettingsSection(
     val hidLayout by viewModel.hidKeyboardLayout.collectAsState()
     val hidFrequency by viewModel.hidReportFrequency.collectAsState()
     val hidSchedulingMode by viewModel.hidSchedulingMode.collectAsState()
+    val hidQosMode by viewModel.hidQosMode.collectAsState()
+    val effectiveQosMode = diag.qosMode.takeIf { diag.isProfileReady } ?: hidQosMode
     val connectionState by viewModel.connectionState.collectAsState()
     var showDiagnostics by remember { mutableStateOf(false) }
 
@@ -451,6 +454,36 @@ fun BluetoothConnectionSettingsSection(
                         onClick = { viewModel.updateHidReportFrequency(HidReportFrequency.HZ_125) }
                     )
                 }
+            }
+
+            Text(
+                text = stringResource(R.string.bt_qos_title),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Text(
+                text = stringResource(R.string.bt_qos_desc),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HidLayoutOptionRow(
+                label = stringResource(R.string.bt_qos_default),
+                selected = effectiveQosMode == HidQosMode.SYSTEM_DEFAULT,
+                onClick = { viewModel.updateHidQosMode(HidQosMode.SYSTEM_DEFAULT) }
+            )
+            HidLayoutOptionRow(
+                label = stringResource(R.string.bt_qos_low_latency),
+                selected = effectiveQosMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY,
+                onClick = { viewModel.updateHidQosMode(HidQosMode.EXPERIMENTAL_LOW_LATENCY) }
+            )
+            if (diag.lastQosNote.isNotBlank()) {
+                Text(
+                    text = diag.lastQosNote,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

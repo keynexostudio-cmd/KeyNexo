@@ -45,6 +45,25 @@ enum class HidSchedulingMode(val prefValue: String) {
     }
 }
 
+/**
+ * Reversible experimental Bluetooth HID L2CAP QoS registration modes (Phase D.3.4.7):
+ * - SYSTEM_DEFAULT: passes null inQos/outQos to registerApp() (default, proven compatible).
+ * - EXPERIMENTAL_LOW_LATENCY: opt-in Best-Effort L2CAP QoS hint (tokenRate=800 B/s, bucket=9 B,
+ *   latency=7500 us, delayVariation=7500 us) on inQos with automatic single-shot fallback to
+ *   SYSTEM_DEFAULT if registration is rejected.
+ */
+enum class HidQosMode(val prefValue: String) {
+    SYSTEM_DEFAULT("SYSTEM_DEFAULT"),
+    EXPERIMENTAL_LOW_LATENCY("EXPERIMENTAL_LOW_LATENCY");
+
+    companion object {
+        val DEFAULT: HidQosMode = SYSTEM_DEFAULT
+
+        fun fromPrefValue(value: String?): HidQosMode =
+            entries.firstOrNull { it.prefValue == value } ?: DEFAULT
+    }
+}
+
 data class BondedBluetoothHost(
     val address: String,
     val name: String,
@@ -84,6 +103,8 @@ data class BluetoothHidDiagnosticsState(
     val protocolMode: String = "REPORT (1)",
     val schedulingMode: HidSchedulingMode = HidSchedulingMode.DEFAULT,
     val targetFrequency: HidReportFrequency = HidReportFrequency.DEFAULT,
+    val qosMode: HidQosMode = HidQosMode.DEFAULT,
+    val lastQosNote: String = "",
     val reportsAccepted: Long = 0L,
     val reportsFailed: Long = 0L,
     val perfSnapshot: BluetoothHidPerfSnapshot = BluetoothHidPerfSnapshot(),
@@ -99,7 +120,7 @@ data class BluetoothHidDiagnosticsState(
         scrollOverride: ScrollDiagnosticsSnapshot? = null,
         speedOverride: SpeedBreakdownSnapshot? = null
     ): String = buildString {
-        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.6) ===")
+        appendLine("=== AndroidRemote Bluetooth HID Diagnostics (D.3.4.7) ===")
         appendLine("Device: $deviceSummary")
         appendLine("1. API: [${apiSupport.status}] ${apiSupport.detail}")
         appendLine("2. Adapter: [${adapterAvailable.status}] ${adapterAvailable.detail}")
@@ -117,7 +138,15 @@ data class BluetoothHidDiagnosticsState(
         } else {
             "HYBRID (${targetFrequency.hz} Hz)"
         }
-        appendLine("Protocol: $protocolMode | Mode: $modeDesc | Session: ${String.format(java.util.Locale.US, "%.1fs", stageCDSnapshot.sessionDurationSec)}")
+        val qosDesc = if (qosMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY) {
+            "EXPERIMENTAL_LOW_LATENCY (Best-Effort 7.5ms)"
+        } else {
+            "SYSTEM_DEFAULT (null)"
+        }
+        appendLine("Protocol: $protocolMode | Mode: $modeDesc | QoS: $qosDesc | Session: ${String.format(java.util.Locale.US, "%.1fs", stageCDSnapshot.sessionDurationSec)}")
+        if (lastQosNote.isNotBlank()) {
+            appendLine("QoS Note: $lastQosNote")
+        }
         appendLine("Total Accepted=$reportsAccepted (Move=${stageCDSnapshot.moveReportsAccepted}, NonMove=${stageCDSnapshot.nonMoveReportsAccepted}) | Failed=$reportsFailed")
         if (stageAB != null) {
             appendLine(stageAB.formatCompact())

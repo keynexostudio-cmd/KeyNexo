@@ -419,4 +419,8 @@
     <string name="bt_freq_disabled_in_direct">Direct event-driven mode dispatches immediately without fixed-frequency pacing.</string>
     <string name="bt_diag_new_session">Start new measurement session / Reset stats</string>
     <string name="bt_diag_session_reset_toast">Measurement session reset</string>
+    <string name="bt_qos_title">Bluetooth HID QoS (experimental)</string>
+    <string name="bt_qos_desc">Optional L2CAP QoS hint applied during HID registration. Changing it re-registers HID and reverts automatically if rejected.</string>
+    <string name="bt_qos_default">System default (recommended — null QoS)</string>
+    <string name="bt_qos_low_latency">Experimental low-latency hint (7.5 ms Best-Effort)</string>
 </resources>

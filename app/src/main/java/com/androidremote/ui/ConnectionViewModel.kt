@@ -40,6 +40,7 @@ import com.androidremote.domain.connection.ReconnectUiState
 import com.androidremote.domain.hid.BluetoothHidDiagnosticsState
 import com.androidremote.domain.hid.BondedBluetoothHost
 import com.androidremote.domain.hid.HidKeyboardLayout
+import com.androidremote.domain.hid.HidQosMode
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidSchedulingMode
 import com.androidremote.domain.hid.SavedBluetoothProfile
@@ -228,6 +229,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _hidSchedulingMode = MutableStateFlow(btTrustStore.getSchedulingMode())
     val hidSchedulingMode: StateFlow<HidSchedulingMode> = _hidSchedulingMode.asStateFlow()
+
+    private val _hidQosMode = MutableStateFlow(btTrustStore.getQosMode())
+    val hidQosMode: StateFlow<HidQosMode> = _hidQosMode.asStateFlow()
 
     private val calibrationManager: IndependentTransportCalibrationManager = run {
         val wifiCal = TransportPointerCalibration.fromConfig(initialPointerConfig)
@@ -500,6 +504,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         _hidSchedulingMode.value = mode
         btTrustStore.setSchedulingMode(mode)
         bluetoothTransportRef.value?.setSchedulingMode(mode)
+    }
+
+    fun updateHidQosMode(mode: HidQosMode) {
+        _hidQosMode.value = mode
+        btTrustStore.setQosMode(mode)
+        bluetoothTransportRef.value?.setQosMode(mode)
+        // Sync back in case immediate rejection triggered automatic rollback to SYSTEM_DEFAULT
+        val effective = bluetoothTransportRef.value?.getQosMode() ?: btTrustStore.getQosMode()
+        _hidQosMode.value = effective
     }
 
     fun startNewDiagnosticSession() {

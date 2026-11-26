@@ -419,4 +419,8 @@
     <string name="bt_freq_disabled_in_direct">El modo directo envía de inmediato sin ritmo de frecuencia fija.</string>
     <string name="bt_diag_new_session">Nueva sesión de medición / Reiniciar métricas</string>
     <string name="bt_diag_session_reset_toast">Sesión de medición reiniciada</string>
+    <string name="bt_qos_title">QoS Bluetooth HID (experimental)</string>
+    <string name="bt_qos_desc">Sugerencia opcional de QoS L2CAP al registrar HID. Cambiarla re-registra el perfil HID y revierte automáticamente si es rechazada.</string>
+    <string name="bt_qos_default">Predeterminado del sistema (recomendado — QoS nulo)</string>
+    <string name="bt_qos_low_latency">Baja latencia experimental (7.5 ms Best-Effort)</string>
 </resources>

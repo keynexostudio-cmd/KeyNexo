@@ -10,6 +10,7 @@ import com.androidremote.domain.hid.HidDiagnosticRow
 import com.androidremote.domain.hid.HidInputStateManager
 import com.androidremote.domain.hid.HidKeyboardLayout
 import com.androidremote.domain.hid.HidKeyboardLayoutMapper
+import com.androidremote.domain.hid.HidQosMode
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidReportPacket
 import com.androidremote.domain.hid.HidSchedulingMode
@@ -86,10 +87,20 @@ class BluetoothHidTransport(
     @Volatile
     private var targetFrequency: HidReportFrequency = trustRepo.getReportFrequency()
 
+    @Volatile
+    private var qosMode: HidQosMode = trustRepo.getQosMode()
+
+    @Volatile
+    private var awaitingExperimentalQosCallback: Boolean = false
+
+    @Volatile
+    private var qosFallbackAttempted: Boolean = false
+
     private val _diagnostics = MutableStateFlow(
         BluetoothHidDiagnosticsState(
             schedulingMode = schedulingMode,
-            targetFrequency = targetFrequency
+            targetFrequency = targetFrequency,
+            qosMode = qosMode
         )
     )
     val diagnostics: StateFlow<BluetoothHidDiagnosticsState> = _diagnostics.asStateFlow()
@@ -128,6 +139,42 @@ class BluetoothHidTransport(
     }
 
     fun getSchedulingMode(): HidSchedulingMode = schedulingMode
+
+    fun getQosMode(): HidQosMode = qosMode
+
+    /**
+     * Switches experimental Bluetooth HID L2CAP QoS mode with a single controlled re-registration
+     * when the HID proxy is already connected. Preserves trusted-host authorization, pairing,
+     * calibration and descriptor, and never enters uncontrolled retry loops.
+     */
+    fun setQosMode(mode: HidQosMode) {
+        if (qosMode == mode) return
+        qosMode = mode
+        trustRepo.setQosMode(mode)
+        qosFallbackAttempted = false
+        awaitingExperimentalQosCallback = false
+        _diagnostics.update {
+            it.copy(
+                qosMode = mode,
+                lastQosNote = if (mode == HidQosMode.EXPERIMENTAL_LOW_LATENCY) {
+                    "QoS experimental (Best-Effort 7.5ms) seleccionado; re-registrando perfil HID."
+                } else {
+                    "QoS predeterminado del sistema (null) restaurado."
+                }
+            )
+        }
+
+        if (isProxyConnected) {
+            if (_connectionState.value is ConnectionState.Connected || _connectionState.value is ConnectionState.Connecting) {
+                disconnect(isUserInitiated = true)
+            }
+            if (isAppRegistered) {
+                gateway.unregisterHidApp()
+                isAppRegistered = false
+            }
+            registerHidAppWithCurrentQos()
+        }
+    }
 
     /**
      * Safely switches scheduling mode without disconnecting, duplicating input, or dropping
@@ -227,6 +274,7 @@ class BluetoothHidTransport(
                 isAppRegistered = isAppRegistered,
                 schedulingMode = schedulingMode,
                 targetFrequency = targetFrequency,
+                qosMode = qosMode,
                 perfSnapshot = perfTracker.snapshot(),
                 stageCDSnapshot = stageCDTelemetry.snapshot()
             )
@@ -542,6 +590,7 @@ class BluetoothHidTransport(
     override fun onProfileProxyConnected() {
         isProxyConnected = true
         proxyWaitJob?.cancel()
+        qosFallbackAttempted = false
         _diagnostics.update {
             it.copy(
                 isProfileReady = true,
@@ -549,13 +598,52 @@ class BluetoothHidTransport(
                 hidAppRegistration = HidDiagnosticRow(HidCapabilityStatus.IN_PROGRESS, "Registering...")
             )
         }
+        registerHidAppWithCurrentQos()
+    }
+
+    private fun registerHidAppWithCurrentQos() {
+        val requestedMode = qosMode
+        awaitingExperimentalQosCallback = requestedMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY
         val accepted = gateway.registerHidApp(
             name = "AndroidRemote",
             description = "Bluetooth HID Keyboard & Mouse",
             provider = "AndroidRemote",
-            descriptor = HidDescriptor.COMPOSITE_DESCRIPTOR
+            descriptor = HidDescriptor.COMPOSITE_DESCRIPTOR,
+            qosMode = requestedMode
         )
         if (!accepted) {
+            awaitingExperimentalQosCallback = false
+            if (requestedMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY && !qosFallbackAttempted) {
+                // Single-shot automatic rollback to SYSTEM_DEFAULT (never loops)
+                qosFallbackAttempted = true
+                qosMode = HidQosMode.SYSTEM_DEFAULT
+                trustRepo.setQosMode(HidQosMode.SYSTEM_DEFAULT)
+                val fallbackAccepted = gateway.registerHidApp(
+                    name = "AndroidRemote",
+                    description = "Bluetooth HID Keyboard & Mouse",
+                    provider = "AndroidRemote",
+                    descriptor = HidDescriptor.COMPOSITE_DESCRIPTOR,
+                    qosMode = HidQosMode.SYSTEM_DEFAULT
+                )
+                _diagnostics.update {
+                    it.copy(
+                        qosMode = HidQosMode.SYSTEM_DEFAULT,
+                        isAppRegistered = false,
+                        lastQosNote = if (fallbackAccepted) {
+                            "QoS experimental rechazado en registerApp(); revertido automáticamente a predeterminado del sistema."
+                        } else {
+                            "QoS experimental rechazado y respaldo predeterminado también rechazado en registerApp()."
+                        },
+                        hidAppRegistration = HidDiagnosticRow(
+                            if (fallbackAccepted) HidCapabilityStatus.IN_PROGRESS else HidCapabilityStatus.FAILED,
+                            if (fallbackAccepted) "Fallback SYSTEM_DEFAULT registering..."
+                            else "registerApp() returned false — otra app Bluetooth HID puede seguir registrada."
+                        )
+                    )
+                }
+                return
+            }
+
             isAppRegistered = false
             _diagnostics.update {
                 it.copy(
@@ -591,9 +679,12 @@ class BluetoothHidTransport(
     override fun onAppStatusChanged(pluggedHostAddress: String?, registered: Boolean) {
         isAppRegistered = registered
         if (registered) {
+            awaitingExperimentalQosCallback = false
+            qosFallbackAttempted = false
             _diagnostics.update {
                 it.copy(
                     isAppRegistered = true,
+                    qosMode = qosMode,
                     hidAppRegistration = HidDiagnosticRow(HidCapabilityStatus.OK, "Registered (callback confirmed)")
                 )
             }
@@ -603,10 +694,45 @@ class BluetoothHidTransport(
                 connectAuthorizedBluetoothHost(target)
             }
         } else {
+            val shouldFallbackFromExperimentalQos =
+                awaitingExperimentalQosCallback &&
+                    qosMode == HidQosMode.EXPERIMENTAL_LOW_LATENCY &&
+                    !qosFallbackAttempted &&
+                    isProxyConnected
+            awaitingExperimentalQosCallback = false
+
             stopPersistentWorker()
             inputState.invalidateSessionImmediately()
             resetPendingMoveMeta()
             _connectionState.value = ConnectionState.Disconnected
+
+            if (shouldFallbackFromExperimentalQos) {
+                qosFallbackAttempted = true
+                qosMode = HidQosMode.SYSTEM_DEFAULT
+                trustRepo.setQosMode(HidQosMode.SYSTEM_DEFAULT)
+                val fallbackAccepted = gateway.registerHidApp(
+                    name = "AndroidRemote",
+                    description = "Bluetooth HID Keyboard & Mouse",
+                    provider = "AndroidRemote",
+                    descriptor = HidDescriptor.COMPOSITE_DESCRIPTOR,
+                    qosMode = HidQosMode.SYSTEM_DEFAULT
+                )
+                _diagnostics.update {
+                    it.copy(
+                        isAppRegistered = false,
+                        connectedHostAddress = null,
+                        qosMode = HidQosMode.SYSTEM_DEFAULT,
+                        lastQosNote = "QoS experimental rechazado en callback; revertido automáticamente a predeterminado del sistema.",
+                        hidAppRegistration = HidDiagnosticRow(
+                            if (fallbackAccepted) HidCapabilityStatus.IN_PROGRESS else HidCapabilityStatus.FAILED,
+                            if (fallbackAccepted) "Fallback SYSTEM_DEFAULT registering..." else "Fallback registerApp() failed"
+                        ),
+                        hidConnection = HidDiagnosticRow(HidCapabilityStatus.WARNING, "Disconnected")
+                    )
+                }
+                return
+            }
+
             _diagnostics.update {
                 it.copy(
                     isAppRegistered = false,

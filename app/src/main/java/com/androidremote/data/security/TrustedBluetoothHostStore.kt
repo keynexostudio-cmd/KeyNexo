@@ -2,6 +2,7 @@ package com.androidremote.data.security
 
 import android.content.Context
 import com.androidremote.domain.hid.HidKeyboardLayout
+import com.androidremote.domain.hid.HidQosMode
 import com.androidremote.domain.hid.HidReportFrequency
 import com.androidremote.domain.hid.HidSchedulingMode
 import com.androidremote.domain.hid.SavedBluetoothProfile
@@ -16,6 +17,8 @@ interface BluetoothHostTrustRepository {
     fun setReportFrequency(frequency: HidReportFrequency) {}
     fun getSchedulingMode(): HidSchedulingMode = HidSchedulingMode.DEFAULT
     fun setSchedulingMode(mode: HidSchedulingMode) {}
+    fun getQosMode(): HidQosMode = HidQosMode.DEFAULT
+    fun setQosMode(mode: HidQosMode) {}
 }
 
 /**
@@ -71,6 +74,13 @@ class TrustedBluetoothHostStore(context: Context) : BluetoothHostTrustRepository
         prefs.edit().putString(KEY_SCHEDULING_MODE, mode.prefValue).apply()
     }
 
+    override fun getQosMode(): HidQosMode =
+        HidQosMode.fromPrefValue(prefs.getString(KEY_QOS_MODE, HidQosMode.DEFAULT.prefValue))
+
+    override fun setQosMode(mode: HidQosMode) {
+        prefs.edit().putString(KEY_QOS_MODE, mode.prefValue).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "android_remote_bt_trust_prefs"
         private const val KEY_HOST_ADDRESS = "bt_authorized_host_address"
@@ -78,5 +88,6 @@ class TrustedBluetoothHostStore(context: Context) : BluetoothHostTrustRepository
         private const val KEY_KEYBOARD_LAYOUT = "bt_hid_keyboard_layout"
         private const val KEY_REPORT_FREQUENCY_HZ = "bt_hid_report_frequency_hz"
         private const val KEY_SCHEDULING_MODE = "bt_hid_scheduling_mode"
+        private const val KEY_QOS_MODE = "bt_hid_qos_mode"
     }
 }

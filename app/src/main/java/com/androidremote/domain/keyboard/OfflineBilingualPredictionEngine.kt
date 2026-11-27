@@ -195,6 +195,39 @@ class OfflineBilingualPredictionEngine(
             }
         }
 
+        // 0b. Built-in canonical mixed-case app/brand/tech names (prefix & exact case-upgrade completion)
+        for (brand in CANONICAL_BRAND_ENTRIES) {
+            val langAllowed = brand.isCrossLingual || when (config.language) {
+                PredictionLanguage.SPANISH_ONLY -> brand.languageCode == "es"
+                PredictionLanguage.ENGLISH_ONLY -> brand.languageCode == "en"
+                else -> true
+            }
+            if (!langAllowed) continue
+            if (brand.folded.startsWith(foldedPrefix)) {
+                val formatted = CapitalizationEngine.formatForContext(
+                    canonicalWord = brand.word,
+                    caseStyle = brand.caseStyle,
+                    typedPrefix = trimmed,
+                    shiftMode = KeyboardShiftMode.OFF,
+                    isSentenceStart = false,
+                    isContextSynchronized = true
+                )
+                if (formatted != trimmed) {
+                    val exactUpgradeBonus = if (brand.folded.length == foldedPrefix.length) 260 else 0
+                    candidates.add(
+                        WordSuggestion(
+                            text = formatted,
+                            languageCode = brand.languageCode,
+                            score = 1320 + exactUpgradeBonus,
+                            replacesCurrentWord = true,
+                            kind = SuggestionKind.COMPLETION,
+                            caseStyle = brand.caseStyle
+                        )
+                    )
+                }
+            }
+        }
+
         // 1. Indexed O(log N) / O(1) prefix & exact-folded (accent/ñ upgrade) completions
         fun collectPrefixFrom(index: OfflineLexiconIndex, langBonus: Int) {
             val entries = index.lookupPrefix(foldedPrefix, maxCandidates = maxSuggestions * 8)
@@ -417,6 +450,57 @@ class OfflineBilingualPredictionEngine(
             else -> 0
         }
         if (maxDist == 0) return results
+
+        // 2a-bis. Approximate spelling correction over user-authorized personal dictionary
+        personalizedProvider?.lookupApproximate(folded, maxDist, maxResults)?.forEach { p ->
+            val formatted = CapitalizationEngine.formatForContext(
+                canonicalWord = p.text,
+                caseStyle = p.caseStyle,
+                typedPrefix = trimmed,
+                shiftMode = KeyboardShiftMode.OFF,
+                isSentenceStart = false,
+                isContextSynchronized = true
+            )
+            if (formatted != trimmed) {
+                results.add(p.copy(text = formatted))
+            }
+        }
+
+        // 2a-ter. Approximate spelling correction over built-in canonical app/brand/tech names
+        for (brand in CANONICAL_BRAND_ENTRIES) {
+            val langAllowed = brand.isCrossLingual || when (language) {
+                PredictionLanguage.SPANISH_ONLY -> brand.languageCode == "es"
+                PredictionLanguage.ENGLISH_ONLY -> brand.languageCode == "en"
+                else -> true
+            }
+            if (!langAllowed) continue
+            if (brand.folded == folded || brand.folded.startsWith(folded)) continue
+            val dist = boundedDamerauLevenshtein(folded, brand.folded, maxDist)
+            if (dist in 1..maxDist) {
+                if (dist >= 2 && folded[0] != brand.folded[0]) continue
+                val formatted = CapitalizationEngine.formatForContext(
+                    canonicalWord = brand.word,
+                    caseStyle = brand.caseStyle,
+                    typedPrefix = trimmed,
+                    shiftMode = KeyboardShiftMode.OFF,
+                    isSentenceStart = false,
+                    isContextSynchronized = true
+                )
+                if (formatted != trimmed) {
+                    val penalty = if (dist == 1) 140 else 380
+                    results.add(
+                        WordSuggestion(
+                            text = formatted,
+                            languageCode = brand.languageCode,
+                            score = 1650 - penalty,
+                            replacesCurrentWord = true,
+                            kind = SuggestionKind.SPELLING_CORRECTION,
+                            caseStyle = brand.caseStyle
+                        )
+                    )
+                }
+            }
+        }
 
         fun collectFuzzy(index: OfflineLexiconIndex, langBonus: Int) {
             val neighborFirstChars = KEY_PROXIMITY_AND_PHONETIC[folded[0]].orEmpty()
@@ -667,6 +751,42 @@ class OfflineBilingualPredictionEngine(
         const val ASSET_EN_DICT = "dict/en_words.tsv.gz"
         private const val MAX_PREFIX_LEN = 32
         private val ES_LOCALE = Locale("es", "ES")
+
+        private data class CanonicalBrandEntry(
+            val word: String,
+            val folded: String,
+            val languageCode: String,
+            val caseStyle: CanonicalCaseStyle,
+            val isCrossLingual: Boolean
+        )
+
+        private fun brand(word: String, lang: String = "es", crossLingual: Boolean = true) = CanonicalBrandEntry(
+            word = word,
+            folded = foldForMatch(word),
+            languageCode = lang,
+            caseStyle = CapitalizationEngine.classifyCanonicalCaseStyle(word),
+            isCrossLingual = crossLingual
+        )
+
+        private val CANONICAL_BRAND_ENTRIES: List<CanonicalBrandEntry> = listOf(
+            brand("WhatsApp"),
+            brand("Telegram"),
+            brand("YouTube"),
+            brand("Spotify"),
+            brand("Google"),
+            brand("Microsoft"),
+            brand("ChatGPT"),
+            brand("OpenAI"),
+            brand("AndroidRemote"),
+            brand("Android"),
+            brand("Bluetooth"),
+            brand("GitHub"),
+            brand("Instagram"),
+            brand("Gmail"),
+            brand("Chrome"),
+            brand("Xiaomi"),
+            brand("Windows", lang = "en", crossLingual = false)
+        )
 
         internal fun foldForMatch(input: String): String {
             val normalized = Normalizer.normalize(input.lowercase(ES_LOCALE), Normalizer.Form.NFD)

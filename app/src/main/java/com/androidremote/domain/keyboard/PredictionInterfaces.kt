@@ -141,9 +141,11 @@ interface SpellingCorrectionProvider {
     fun suggestCorrections(word: String, language: PredictionLanguage, maxResults: Int = 3): List<WordSuggestion>
 }
 
-/** Future extension hook for user-approved local personal dictionary (reserved for D.4.2). */
+/** Local user-authorized personal dictionary provider (Phases D.4.2 – D.4.4.1). */
 interface PersonalizedDictionaryProvider {
     fun lookupPrefix(prefix: String, maxResults: Int = 3): List<WordSuggestion>
+
+    fun lookupApproximate(foldedWord: String, maxDist: Int, maxResults: Int = 3): List<WordSuggestion> = emptyList()
 }
 
 /** Offline contextual next-word predictor (single words only). */

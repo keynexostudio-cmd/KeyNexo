@@ -143,6 +143,32 @@ class LocalPersonalDictionary(
             .toList()
     }
 
+    override fun lookupApproximate(foldedWord: String, maxDist: Int, maxResults: Int): List<WordSuggestion> {
+        if (!isEnabled || maxDist <= 0 || maxResults <= 0 || entries.isEmpty() || foldedWord.length < 3) {
+            return emptyList()
+        }
+        val matches = ArrayList<WordSuggestion>(maxResults * 2)
+        for (entry in entries.values) {
+            val entryFolded = OfflineBilingualPredictionEngine.foldForMatch(entry.word)
+            if (entryFolded.startsWith(foldedWord) && entryFolded != foldedWord) continue
+            val dist = OfflineBilingualPredictionEngine.boundedDamerauLevenshtein(foldedWord, entryFolded, maxDist)
+            if (dist in 1..maxDist) {
+                if (dist >= 2 && foldedWord[0] != entryFolded[0]) continue
+                matches.add(
+                    WordSuggestion(
+                        text = entry.word,
+                        languageCode = entry.languageCode,
+                        score = BASE_PERSONAL_SCORE + entry.confirmedCount * 20 - dist * 160,
+                        replacesCurrentWord = true,
+                        kind = SuggestionKind.SPELLING_CORRECTION,
+                        caseStyle = entry.caseStyle
+                    )
+                )
+            }
+        }
+        return matches.sortedByDescending { it.score }.take(maxResults)
+    }
+
     internal fun serialize(): String =
         entries.values.joinToString("\n") { e ->
             "${e.word}|${e.languageCode}|${e.confirmedCount}|${e.caseStyle.name}"

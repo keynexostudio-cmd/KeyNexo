@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1166,70 +1167,79 @@ private fun SpanishAlphanumericGrid(
                             .fillMaxHeight(),
                         contentAlignment = Alignment.Center
                     ) {
-                        when (upperBandMode) {
-                            TopRowBandMode.SUGGESTIONS -> {
-                                IntegratedWordSuggestionStrip(
-                                    suggestions = visibleSuggestions,
-                                    enabled = enabled,
-                                    height = upperStripH,
-                                    fontSize = suggestionFontSp,
-                                    onSelect = onSelectSuggestion,
-                                    onLongPress = onLongPressSuggestion
-                                )
-                            }
-                            TopRowBandMode.FUNCTION_LABELS -> {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .fillMaxHeight(),
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    verticalAlignment = Alignment.Bottom
-                                ) {
-                                    numberRow.forEach { digit ->
-                                        val fnLabel = FunctionKeysController.DIRECT_LONG_PRESS_MAP[digit].orEmpty()
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight(),
-                                            contentAlignment = Alignment.BottomCenter
-                                        ) {
-                                            Text(
-                                                text = fnLabel,
-                                                fontSize = 9.5.sp,
-                                                lineHeight = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                                    alpha = if (enabled) 0.72f else 0.35f
-                                                ),
-                                                softWrap = false,
-                                                maxLines = 1,
-                                                modifier = Modifier.padding(bottom = 2.dp)
-                                            )
+                        if (voiceDictationState.isInlineBarVisible) {
+                            InlineVoiceTranscriptionBar(
+                                state = voiceDictationState,
+                                height = upperStripH,
+                                fontSize = suggestionFontSp,
+                                onDismissOrCancel = onCancelVoiceDictation
+                            )
+                        } else {
+                            when (upperBandMode) {
+                                TopRowBandMode.SUGGESTIONS -> {
+                                    IntegratedWordSuggestionStrip(
+                                        suggestions = visibleSuggestions,
+                                        enabled = enabled,
+                                        height = upperStripH,
+                                        fontSize = suggestionFontSp,
+                                        onSelect = onSelectSuggestion,
+                                        onLongPress = onLongPressSuggestion
+                                    )
+                                }
+                                TopRowBandMode.FUNCTION_LABELS -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxHeight(),
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        verticalAlignment = Alignment.Bottom
+                                    ) {
+                                        numberRow.forEach { digit ->
+                                            val fnLabel = FunctionKeysController.DIRECT_LONG_PRESS_MAP[digit].orEmpty()
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight(),
+                                                contentAlignment = Alignment.BottomCenter
+                                            ) {
+                                                Text(
+                                                    text = fnLabel,
+                                                    fontSize = 9.5.sp,
+                                                    lineHeight = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                        alpha = if (enabled) 0.72f else 0.35f
+                                                    ),
+                                                    softWrap = false,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(bottom = 2.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            TopRowBandMode.FN_LAYER -> {
-                                val fnBadgeText = if (fnState == FnLayerState.LOCKED) {
-                                    "FN LOCK · F1–F12"
-                                } else {
-                                    "FN · F1–F12"
+                                TopRowBandMode.FN_LAYER -> {
+                                    val fnBadgeText = if (fnState == FnLayerState.LOCKED) {
+                                        "FN LOCK · F1–F12"
+                                    } else {
+                                        "FN · F1–F12"
+                                    }
+                                    Text(
+                                        text = fnBadgeText,
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary.copy(
+                                            alpha = if (enabled) 0.92f else 0.45f
+                                        ),
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
                                 }
-                                Text(
-                                    text = fnBadgeText,
-                                    fontSize = 10.5.sp,
-                                    lineHeight = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary.copy(
-                                        alpha = if (enabled) 0.92f else 0.45f
-                                    ),
-                                    softWrap = false,
-                                    maxLines = 1
-                                )
-                            }
-                            TopRowBandMode.SYMBOLS,
-                            TopRowBandMode.RESERVED_EMPTY -> {
-                                // Espacio reservado de altura exacta upperStripH para mantener invariante el layout
+                                TopRowBandMode.SYMBOLS,
+                                TopRowBandMode.RESERVED_EMPTY -> {
+                                    // Espacio reservado de altura exacta upperStripH para mantener invariante el layout
+                                }
                             }
                         }
                     }
@@ -2796,6 +2806,115 @@ private fun IntegratedWordSuggestionStrip(
                         softWrap = false,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Non-blocking inline progressive transcription strip rendered inside the fixed-height
+ * suggestion band (Phase D.4.6.1 Checkpoint C).
+ * Visually distinguishes unstable partial text (italic) from finalized/status/error text,
+ * never resizes the trackpad, and keeps the entire keyboard immediately usable.
+ */
+@Composable
+private fun InlineVoiceTranscriptionBar(
+    state: VoiceDictationUiState,
+    height: Dp,
+    fontSize: TextUnit,
+    onDismissOrCancel: () -> Unit
+) {
+    val extColors = AndroidRemoteThemeTokens.colors
+    val isListening = state.phase == VoiceDictationPhase.LISTENING || state.phase == VoiceDictationPhase.STREAMING
+    val isError = state.phase == VoiceDictationPhase.ERROR
+    val hasPartial = state.partialTranscript.isNotBlank()
+
+    val displayText: String = when {
+        isError -> {
+            val detail = state.lastErrorDetail?.diagnosticTag
+            val base = state.error?.name ?: "ERROR"
+            if (detail != null) "⚠ $detail" else "⚠ $base"
+        }
+        hasPartial -> {
+            // Keep the latest spoken tail visible in the bounded inline bar
+            val raw = state.partialTranscript
+            if (raw.length > 42) "…${raw.takeLast(41)}" else raw
+        }
+        state.phase == VoiceDictationPhase.PROCESSING -> stringResource(R.string.voice_inline_processing)
+        state.phase == VoiceDictationPhase.INSERTING -> stringResource(
+            R.string.voice_status_inserting,
+            state.transmittedChars,
+            state.totalCharsToTransmit
+        )
+        state.phase == VoiceDictationPhase.STREAMING -> {
+            val last = state.lastCommittedText
+            if (last.isNotBlank()) "✓ ${if (last.length > 36) "…${last.takeLast(35)}" else last}"
+            else stringResource(R.string.voice_inline_streaming)
+        }
+        state.phase == VoiceDictationPhase.PAUSED -> stringResource(R.string.voice_inline_paused)
+        else -> stringResource(R.string.voice_inline_listening)
+    }
+
+    val bgColor = when {
+        isError -> extColors.statusWarning.copy(alpha = 0.16f)
+        isListening -> extColors.statusError.copy(alpha = 0.12f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    }
+    val borderColor = when {
+        isError -> extColors.statusWarning.copy(alpha = 0.70f)
+        isListening -> extColors.statusError.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    }
+    val textColor = when {
+        isError -> extColors.statusWarning
+        hasPartial -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height),
+        shape = RoundedCornerShape(8.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = displayText,
+                fontSize = (fontSize.value - 0.5f).coerceAtLeast(10.5f).sp,
+                lineHeight = (fontSize.value + 1f).sp,
+                fontStyle = if (hasPartial) FontStyle.Italic else FontStyle.Normal,
+                fontWeight = if (isError || !hasPartial) FontWeight.Medium else FontWeight.Normal,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                onClick = onDismissOrCancel,
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .width(26.dp)
+                    .height((height - 4.dp).coerceAtLeast(18.dp))
+                    .semantics { contentDescription = "Cancel dictation" }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "✕",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

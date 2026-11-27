@@ -49,7 +49,17 @@ fun VoiceDictationOverlayHost(
     onRemoveUnsupportedBluetoothChars: () -> Unit
 ) {
     when (state.phase) {
-        VoiceDictationPhase.IDLE -> return
+        VoiceDictationPhase.IDLE,
+        VoiceDictationPhase.LISTENING,
+        VoiceDictationPhase.STREAMING,
+        VoiceDictationPhase.PROCESSING,
+        VoiceDictationPhase.PAUSED,
+        VoiceDictationPhase.INSERTING,
+        VoiceDictationPhase.ERROR -> {
+            // Fase D.4.6.1 Checkpoint C: el estado de escucha, progreso y errores se muestra
+            // inline dentro de la franja de sugerencias sin ventanas modales bloqueantes.
+            return
+        }
 
         VoiceDictationPhase.NEEDS_NETWORK_CONSENT -> {
             AlertDialog(
@@ -85,90 +95,11 @@ fun VoiceDictationOverlayHost(
             )
         }
 
-        VoiceDictationPhase.LISTENING,
-        VoiceDictationPhase.STREAMING,
-        VoiceDictationPhase.PROCESSING -> {
-            val isListening = state.phase == VoiceDictationPhase.LISTENING || state.phase == VoiceDictationPhase.STREAMING
-            val capabilityLabel = when (state.capability) {
-                VoiceRecognitionCapability.ON_DEVICE -> stringResource(R.string.voice_cap_on_device)
-                VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING -> stringResource(R.string.voice_cap_on_device_lang_missing)
-                VoiceRecognitionCapability.NETWORK_OR_SYSTEM -> stringResource(R.string.voice_cap_network_system)
-                VoiceRecognitionCapability.UNAVAILABLE -> stringResource(R.string.voice_cap_unavailable)
-            }
-            AlertDialog(
-                onDismissRequest = onCancel,
-                title = {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(
-                                if (isListening) R.string.voice_status_listening else R.string.voice_status_processing
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            color = if (isListening) {
-                                AndroidRemoteThemeTokens.colors.statusError
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
-                        )
-                        Text(
-                            text = capabilityLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = if (state.partialTranscript.isNotBlank()) {
-                                state.partialTranscript
-                            } else {
-                                stringResource(
-                                    if (isListening) R.string.voice_hint_speak_now else R.string.voice_hint_finishing
-                                )
-                            },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.voice_preview_not_sent_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                confirmButton = {
-                    if (isListening) {
-                        Button(
-                            onClick = onStopListening,
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AndroidRemoteThemeTokens.colors.statusError
-                            )
-                        ) {
-                            Text(stringResource(R.string.voice_btn_stop))
-                        }
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(
-                        onClick = onCancel,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Text(stringResource(R.string.voice_btn_cancel))
-                    }
-                }
-            )
-        }
-
-        VoiceDictationPhase.PAUSED -> return
-
-        VoiceDictationPhase.REVIEW,
-        VoiceDictationPhase.INSERTING,
-        VoiceDictationPhase.ERROR -> {
-            val isInserting = state.phase == VoiceDictationPhase.INSERTING
-            val canSend = !isInserting &&
-                isConnected &&
+        VoiceDictationPhase.REVIEW -> {
+            // Solo se muestra en casos excepcionales (p. ej. caracteres no compatibles con Bluetooth HID
+            // o texto pendiente cuando Windows está desconectado) para nunca omitir ni perder texto.
+            val isInserting = false
+            val canSend = isConnected &&
                 state.draftTranscript.trim().isNotEmpty() &&
                 state.draftTranscript.length <= VoiceDictationUiState.MAX_TRANSCRIPT_LENGTH
 

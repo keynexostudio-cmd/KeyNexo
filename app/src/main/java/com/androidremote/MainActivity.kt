@@ -127,6 +127,7 @@ import com.androidremote.ui.components.TrackpadSurface
 import com.androidremote.ui.components.VoiceDictationOverlayHost
 import com.androidremote.ui.components.WorkspaceToolbar
 import com.androidremote.domain.voice.VoiceDictationPhase
+import com.androidremote.domain.voice.VoiceDictationUiState
 import com.androidremote.ui.theme.AndroidRemoteTheme
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -399,7 +400,7 @@ private fun AndroidRemoteRootScreen(
                 onNavigateBack = viewModel::onNavigateBack,
                 onNavigateForward = viewModel::onNavigateForward,
                 onProductivityAction = viewModel::onProductivityAction,
-                voiceDictationPhase = voiceDictationState.phase,
+                voiceDictationState = voiceDictationState,
                 onMicrophoneClick = {
                     if (voiceDictationState.isListening || voiceDictationState.isProcessing) {
                         viewModel.onMicrophoneButtonTapped(hasAudioPermission())
@@ -411,6 +412,7 @@ private fun AndroidRemoteRootScreen(
                         }
                     }
                 },
+                onCancelVoiceDictation = viewModel::cancelVoiceDictation,
                 onOpenSettingsTab = {
                     // Preserva siempre la última pestaña de Ajustes seleccionada (Etapa C5.2-C20)
                     activeScreen = AppScreen.SETTINGS
@@ -847,8 +849,9 @@ private fun TrackpadWorkspaceView(
     onNavigateBack: () -> Unit,
     onNavigateForward: () -> Unit,
     onProductivityAction: (ProductivityAction) -> Unit,
-    voiceDictationPhase: VoiceDictationPhase = VoiceDictationPhase.IDLE,
+    voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
     onMicrophoneClick: () -> Unit = {},
+    onCancelVoiceDictation: () -> Unit = {},
     onOpenSettingsTab: () -> Unit,
     onOpenConnectionTab: () -> Unit,
     modifier: Modifier = Modifier
@@ -910,6 +913,9 @@ private fun TrackpadWorkspaceView(
                 onLongPressSuggestion = onLongPressWordSuggestion,
                 onShiftModeChanged = onShiftModeChanged,
                 onAlphabeticTouchObserved = onAlphabeticTouchObserved,
+                voiceDictationState = voiceDictationState,
+                onMicrophoneClick = onMicrophoneClick,
+                onCancelVoiceDictation = onCancelVoiceDictation,
                 onKeyboardBackgrounded = onKeyboardBackgrounded,
                 onTextInput = onKeyboardTextInput,
                 onVirtualKey = onKeyboardVirtualKey,
@@ -922,11 +928,9 @@ private fun TrackpadWorkspaceView(
                 keyboardMode = keyboardMode,
                 isWorkspaceSwapped = isWorkspaceSwapped,
                 swapEnabled = swapEnabled,
-                voiceDictationPhase = voiceDictationPhase,
                 onOpenSettings = onOpenSettingsTab,
                 onProductivityAction = onProductivityAction,
                 onToggleWorkspaceSwap = onToggleWorkspaceSwap,
-                onMicrophoneClick = onMicrophoneClick,
                 onToggleKeyboardMode = onToggleKeyboardMode
             )
 

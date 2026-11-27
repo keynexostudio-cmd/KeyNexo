@@ -192,24 +192,14 @@ fun WorkspaceToolbar(
             modifier = Modifier.weight(1f)
         )
 
-        // 7. Dictado por voz accesible (Fase D.4.6: toque corto inicia/detiene, nunca altera el tamaño del trackpad)
-        MicrophoneToolbarButton(
-            phase = voiceDictationPhase,
-            onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onMicrophoneClick()
-            },
-            modifier = Modifier.weight(1f)
-        )
-
-        // 8. Selector compacto de modo de teclado (icono + 123 / ABC)
+        // 7. Selector compacto de modo de teclado (icono + 123 / ABC)
         CompactKeyboardModeButton(
             keyboardMode = keyboardMode,
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggleKeyboardMode()
             },
-            modifier = Modifier.weight(1.30f)
+            modifier = Modifier.weight(1.35f)
         )
     }
 }

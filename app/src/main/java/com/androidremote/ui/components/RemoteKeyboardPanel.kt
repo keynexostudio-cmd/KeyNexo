@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,8 +40,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -69,6 +77,8 @@ import com.androidremote.domain.keyboard.KeyboardShiftMode
 import com.androidremote.domain.keyboard.KeyboardTopRowLayoutSpec
 import com.androidremote.domain.keyboard.TopRowBandMode
 import com.androidremote.domain.keyboard.WordSuggestion
+import com.androidremote.domain.voice.VoiceDictationPhase
+import com.androidremote.domain.voice.VoiceDictationUiState
 import com.androidremote.domain.model.BackspaceRepeatConfig
 import com.androidremote.domain.model.FunctionKeysConfig
 import com.androidremote.domain.model.HapticDiagTestMode
@@ -201,6 +211,9 @@ fun RemoteKeyboardPanel(
     onLongPressSuggestion: (WordSuggestion) -> Unit = {},
     onShiftModeChanged: (KeyboardShiftMode) -> Unit = {},
     onAlphabeticTouchObserved: (KeyTouchSample) -> Unit = {},
+    voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
+    onMicrophoneClick: () -> Unit = {},
+    onCancelVoiceDictation: () -> Unit = {},
     onKeyboardBackgrounded: () -> Unit = {},
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
@@ -724,6 +737,12 @@ fun RemoteKeyboardPanel(
                             },
                             touchLayoutGeneration = touchLayoutGeneration,
                             onAlphabeticTouchObserved = onAlphabeticTouchObserved,
+                            voiceDictationState = voiceDictationState,
+                            onMicrophoneClick = {
+                                triggerReleaseHaptic(keyTag = "MIC", testLocation = "INSIDE")
+                                onMicrophoneClick()
+                            },
+                            onCancelVoiceDictation = onCancelVoiceDictation,
                             keyBoundsRegistry = keyBoundsRegistry,
                             showDiagTestInside = showDiagTestInside,
                             onDiagTestInside = triggerDiagTestInside,
@@ -1019,6 +1038,9 @@ private fun SpanishAlphanumericGrid(
     onLongPressSuggestion: (WordSuggestion) -> Unit,
     touchLayoutGeneration: Long,
     onAlphabeticTouchObserved: (KeyTouchSample) -> Unit,
+    voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
+    onMicrophoneClick: () -> Unit = {},
+    onCancelVoiceDictation: () -> Unit = {},
     keyBoundsRegistry: KeyboardKeyBoundsRegistry,
     showDiagTestInside: Boolean = false,
     onDiagTestInside: () -> Unit = {},
@@ -1129,79 +1151,95 @@ private fun SpanishAlphanumericGrid(
                     .height(topRowGeometry.totalHeightDp.dp),
                 verticalArrangement = Arrangement.spacedBy(interBandGap)
             ) {
-                // Banda superior integrada (altura fija constante = upperStripH)
-                Box(
+                // Banda superior integrada (altura fija constante = upperStripH):
+                // [Sugerencia 1] [Sugerencia 2] [Sugerencia 3]  [Micrófono]
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(upperStripH),
-                    contentAlignment = Alignment.Center
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    when (upperBandMode) {
-                        TopRowBandMode.SUGGESTIONS -> {
-                            IntegratedWordSuggestionStrip(
-                                suggestions = visibleSuggestions,
-                                enabled = enabled,
-                                height = upperStripH,
-                                fontSize = suggestionFontSp,
-                                onSelect = onSelectSuggestion,
-                                onLongPress = onLongPressSuggestion
-                            )
-                        }
-                        TopRowBandMode.FUNCTION_LABELS -> {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                numberRow.forEach { digit ->
-                                    val fnLabel = FunctionKeysController.DIRECT_LONG_PRESS_MAP[digit].orEmpty()
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(),
-                                        contentAlignment = Alignment.BottomCenter
-                                    ) {
-                                        Text(
-                                            text = fnLabel,
-                                            fontSize = 9.5.sp,
-                                            lineHeight = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                                alpha = if (enabled) 0.72f else 0.35f
-                                            ),
-                                            softWrap = false,
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(bottom = 2.dp)
-                                        )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (upperBandMode) {
+                            TopRowBandMode.SUGGESTIONS -> {
+                                IntegratedWordSuggestionStrip(
+                                    suggestions = visibleSuggestions,
+                                    enabled = enabled,
+                                    height = upperStripH,
+                                    fontSize = suggestionFontSp,
+                                    onSelect = onSelectSuggestion,
+                                    onLongPress = onLongPressSuggestion
+                                )
+                            }
+                            TopRowBandMode.FUNCTION_LABELS -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    numberRow.forEach { digit ->
+                                        val fnLabel = FunctionKeysController.DIRECT_LONG_PRESS_MAP[digit].orEmpty()
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                            contentAlignment = Alignment.BottomCenter
+                                        ) {
+                                            Text(
+                                                text = fnLabel,
+                                                fontSize = 9.5.sp,
+                                                lineHeight = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                                    alpha = if (enabled) 0.72f else 0.35f
+                                                ),
+                                                softWrap = false,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(bottom = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
-                        TopRowBandMode.FN_LAYER -> {
-                            val fnBadgeText = if (fnState == FnLayerState.LOCKED) {
-                                "FN LOCK · F1–F12"
-                            } else {
-                                "FN · F1–F12"
+                            TopRowBandMode.FN_LAYER -> {
+                                val fnBadgeText = if (fnState == FnLayerState.LOCKED) {
+                                    "FN LOCK · F1–F12"
+                                } else {
+                                    "FN · F1–F12"
+                                }
+                                Text(
+                                    text = fnBadgeText,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary.copy(
+                                        alpha = if (enabled) 0.92f else 0.45f
+                                    ),
+                                    softWrap = false,
+                                    maxLines = 1
+                                )
                             }
-                            Text(
-                                text = fnBadgeText,
-                                fontSize = 10.5.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary.copy(
-                                    alpha = if (enabled) 0.92f else 0.45f
-                                ),
-                                softWrap = false,
-                                maxLines = 1
-                            )
-                        }
-                        TopRowBandMode.SYMBOLS,
-                        TopRowBandMode.RESERVED_EMPTY -> {
-                            // Espacio reservado de altura exacta upperStripH para mantener invariante el layout
+                            TopRowBandMode.SYMBOLS,
+                            TopRowBandMode.RESERVED_EMPTY -> {
+                                // Espacio reservado de altura exacta upperStripH para mantener invariante el layout
+                            }
                         }
                     }
+
+                    // Botón compacto de micrófono anclado al borde derecho de la franja de sugerencias (Fase D.4.6.1 B)
+                    InlineStripMicrophoneButton(
+                        phase = voiceDictationState.phase,
+                        height = upperStripH,
+                        onClick = onMicrophoneClick
+                    )
                 }
 
                 // Banda inferior de teclas (altura fija constante = lowerKeysH, hitboxes independientes)
@@ -2760,6 +2798,128 @@ private fun IntegratedWordSuggestionStrip(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Compact, accessible microphone toggle anchored to the right edge of the fixed-height
+ * keyboard suggestion strip (Phase D.4.6.1 Checkpoint B).
+ * Never alters keyboard height or trackpad dimensions.
+ */
+@Composable
+private fun InlineStripMicrophoneButton(
+    phase: VoiceDictationPhase,
+    height: Dp,
+    onClick: () -> Unit
+) {
+    val extColors = AndroidRemoteThemeTokens.colors
+    val accent = MaterialTheme.colorScheme.primary
+    val isListening = phase == VoiceDictationPhase.LISTENING || phase == VoiceDictationPhase.STREAMING
+    val isBusy = phase == VoiceDictationPhase.PROCESSING || phase == VoiceDictationPhase.INSERTING
+    val isPausedOrReview = phase == VoiceDictationPhase.PAUSED || phase == VoiceDictationPhase.REVIEW || phase == VoiceDictationPhase.NEEDS_NETWORK_CONSENT
+    val isError = phase == VoiceDictationPhase.ERROR
+
+    val description = when {
+        isListening -> stringResource(R.string.cd_toolbar_voice_listening)
+        isBusy -> stringResource(R.string.cd_toolbar_voice_processing)
+        isPausedOrReview -> stringResource(R.string.cd_toolbar_voice_review)
+        isError -> stringResource(R.string.cd_toolbar_voice_error)
+        else -> stringResource(R.string.cd_toolbar_voice_idle)
+    }
+
+    val containerColor = when {
+        isListening -> extColors.statusError.copy(alpha = 0.24f)
+        isBusy || isPausedOrReview -> accent.copy(alpha = 0.20f)
+        isError -> extColors.statusWarning.copy(alpha = 0.20f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+    }
+
+    val borderColor = when {
+        isListening -> extColors.statusError
+        isBusy || isPausedOrReview -> accent
+        isError -> extColors.statusWarning
+        else -> accent.copy(alpha = 0.45f)
+    }
+
+    val iconColor = when {
+        isListening -> extColors.statusError
+        isBusy || isPausedOrReview -> accent
+        isError -> extColors.statusWarning
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .width(44.dp)
+            .height(height)
+            .semantics { contentDescription = description },
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        border = BorderStroke(
+            width = if (isListening) 1.5.dp else 1.dp,
+            color = borderColor
+        )
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.size(16.dp)) {
+                val w = size.width
+                val h = size.height
+                val strokeW = 1.6.dp.toPx()
+
+                val capsuleW = w * 0.36f
+                val capsuleH = h * 0.46f
+                val capsuleLeft = (w - capsuleW) / 2f
+                val capsuleTop = h * 0.08f
+                if (isListening) {
+                    drawRoundRect(
+                        color = iconColor,
+                        topLeft = Offset(capsuleLeft, capsuleTop),
+                        size = Size(capsuleW, capsuleH),
+                        cornerRadius = CornerRadius(capsuleW / 2f, capsuleW / 2f)
+                    )
+                } else {
+                    drawRoundRect(
+                        color = iconColor,
+                        topLeft = Offset(capsuleLeft, capsuleTop),
+                        size = Size(capsuleW, capsuleH),
+                        cornerRadius = CornerRadius(capsuleW / 2f, capsuleW / 2f),
+                        style = Stroke(width = strokeW)
+                    )
+                }
+
+                val cradleW = w * 0.64f
+                val cradleH = h * 0.42f
+                val cradleLeft = (w - cradleW) / 2f
+                val cradleTop = h * 0.28f
+                drawArc(
+                    color = iconColor,
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(cradleLeft, cradleTop),
+                    size = Size(cradleW, cradleH),
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+
+                val stemTop = cradleTop + cradleH
+                val baseY = h * 0.90f
+                drawLine(
+                    color = iconColor,
+                    start = Offset(w / 2f, stemTop),
+                    end = Offset(w / 2f, baseY),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = iconColor,
+                    start = Offset(w * 0.30f, baseY),
+                    end = Offset(w * 0.70f, baseY),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
             }
         }
     }

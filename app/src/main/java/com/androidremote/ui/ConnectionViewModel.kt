@@ -80,6 +80,7 @@ import com.androidremote.domain.hid.HidKeyboardLayoutMapper
 import com.androidremote.domain.voice.DictationInsertionStatus
 import com.androidremote.domain.voice.DictationLanguageMode
 import com.androidremote.domain.voice.SpeechErrorDetail
+import com.androidremote.domain.voice.SpeechRecoveryAction
 import com.androidremote.domain.voice.VoiceDictationError
 import com.androidremote.domain.voice.VoiceDictationInserter
 import com.androidremote.domain.voice.VoiceDictationPhase
@@ -1355,19 +1356,27 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun resolveAndStartSpeechSession(
         hasAudioPermission: Boolean,
-        forceStandardSystem: Boolean
+        forceStandardSystem: Boolean,
+        disableSegmentedSession: Boolean = false,
+        isAutomaticRecovery: Boolean = false,
+        settleDelayMs: Long = 0L
     ) {
         val mode = voiceDictationStateMachine.state.languageMode
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            if (settleDelayMs > 0L) {
+                delay(settleDelayMs)
+            }
             speechRecognizerController.resolveEnginePlan(
                 languageMode = mode,
-                forceStandardSystem = forceStandardSystem
+                forceStandardSystem = forceStandardSystem,
+                disableSegmentedSession = disableSegmentedSession
             ) { plan ->
                 voiceDictationStateMachine.updateCapability(plan.capability)
                 val sessionId = voiceDictationStateMachine.requestStartRecognition(
                     hasAudioPermission = hasAudioPermission,
                     resolvedLocaleTag = plan.localeTag,
-                    segmentedSessionActive = plan.supportsSegmentedSession
+                    segmentedSessionActive = plan.supportsSegmentedSession,
+                    isAutomaticRecovery = isAutomaticRecovery
                 )
                 publishVoiceState(voiceDictationStateMachine.state)
                 if (sessionId > 0L) {
@@ -1391,7 +1400,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun onAppBackgroundedForVoice() {
         val phase = voiceDictationStateMachine.state.phase
-        if (phase == VoiceDictationPhase.LISTENING || phase == VoiceDictationPhase.PROCESSING) {
+        if (phase == VoiceDictationPhase.LISTENING ||
+            phase == VoiceDictationPhase.STREAMING ||
+            phase == VoiceDictationPhase.PROCESSING
+        ) {
             viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
                 speechRecognizerController.cancelAndDestroy()
             }
@@ -1447,6 +1459,29 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                             standardRecognizerAvailable = stdAvailable
                         )
                         publishVoiceState(next)
+                        when (voiceDictationStateMachine.pendingRecoveryAction) {
+                            SpeechRecoveryAction.RETRY_ONCE_CONSENTED_STANDARD_RECOGNIZER -> {
+                                speechRecognizerController.clearCachedSupportPlans()
+                                resolveAndStartSpeechSession(
+                                    hasAudioPermission = true,
+                                    forceStandardSystem = true,
+                                    disableSegmentedSession = false,
+                                    isAutomaticRecovery = true,
+                                    settleDelayMs = 120L
+                                )
+                            }
+                            SpeechRecoveryAction.RETRY_ONCE_RECREATED_FRESH_NO_SEGMENTED -> {
+                                speechRecognizerController.clearCachedSupportPlans()
+                                resolveAndStartSpeechSession(
+                                    hasAudioPermission = true,
+                                    forceStandardSystem = true,
+                                    disableSegmentedSession = true,
+                                    isAutomaticRecovery = true,
+                                    settleDelayMs = 120L
+                                )
+                            }
+                            else -> Unit
+                        }
                     }
                 }
             )

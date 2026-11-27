@@ -1,7 +1,18 @@
 package com.androidremote.domain.voice
 
 /**
- * Pure-Kotlin deterministic state machine for Phase D.4.6 / D.4.6.1 voice dictation.
+ * Bounded, single-shot recovery action for SpeechRecognizer errors (Phase D.4.6.3 Checkpoint A).
+ * Guarantees zero infinite retry loops and never silently switches to network without consent.
+ */
+enum class SpeechRecoveryAction {
+    NONE,
+    REQUEST_NETWORK_CONSENT,
+    RETRY_ONCE_CONSENTED_STANDARD_RECOGNIZER,
+    RETRY_ONCE_RECREATED_FRESH_NO_SEGMENTED
+}
+
+/**
+ * Pure-Kotlin deterministic state machine for Phase D.4.6 / D.4.6.1 / D.4.6.3 voice dictation.
  *
  * Guarantees:
  * - Single active session at a time (monotonic [sessionId]); no overlapping sessions.
@@ -25,6 +36,10 @@ class VoiceDictationStateMachine(
     private var lastSegmentTextForSession: String? = null
     private var lastSegmentSessionId: Long = -1L
     private var lastSegmentTimestampMs: Long = Long.MIN_VALUE
+    private var recoveryAttemptedForCurrentTap: Boolean = false
+    private var lastRecoveryAction: SpeechRecoveryAction = SpeechRecoveryAction.NONE
+
+    val pendingRecoveryAction: SpeechRecoveryAction get() = lastRecoveryAction
 
     var diagnostics: VoiceDictationDiagnostics = VoiceDictationDiagnostics()
         private set
@@ -85,8 +100,13 @@ class VoiceDictationStateMachine(
     fun requestStartRecognition(
         hasAudioPermission: Boolean,
         resolvedLocaleTag: String? = state.resolvedLocaleTag,
-        segmentedSessionActive: Boolean = false
+        segmentedSessionActive: Boolean = false,
+        isAutomaticRecovery: Boolean = false
     ): Long {
+        if (!isAutomaticRecovery) {
+            recoveryAttemptedForCurrentTap = false
+        }
+        lastRecoveryAction = SpeechRecoveryAction.NONE
         if (!hasAudioPermission) {
             state = state.copy(
                 phase = VoiceDictationPhase.ERROR,
@@ -293,17 +313,57 @@ class VoiceDictationStateMachine(
         if (sessionId != state.activeSessionId) return state
         if (finalDeliveredForSession == sessionId) return state
         finalDeliveredForSession = sessionId
+        lastRecoveryAction = SpeechRecoveryAction.NONE
+        diagnostics = diagnostics.copy(
+            errorCount = diagnostics.errorCount + 1,
+            lastErrorCode = detail.code
+        )
 
+        // Case 1: On-device failed with language/binding error (11/12/13/14)
         if (wasOnDeviceAttempt &&
             SpeechErrorDetail.isOnDeviceLanguageOrBindingFailure(detail.code) &&
-            standardRecognizerAvailable &&
-            !state.networkConsentGranted
+            standardRecognizerAvailable
         ) {
+            if (!state.networkConsentGranted) {
+                lastRecoveryAction = SpeechRecoveryAction.REQUEST_NETWORK_CONSENT
+                state = state.copy(
+                    phase = VoiceDictationPhase.NEEDS_NETWORK_CONSENT,
+                    capability = VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING,
+                    partialTranscript = "",
+                    error = detail.mappedError,
+                    lastErrorDetail = detail
+                )
+                return state
+            }
+            // User ALREADY granted explicit consent previously: recover ONCE on standard recognizer
+            if (!recoveryAttemptedForCurrentTap) {
+                recoveryAttemptedForCurrentTap = true
+                lastRecoveryAction = SpeechRecoveryAction.RETRY_ONCE_CONSENTED_STANDARD_RECOGNIZER
+                state = state.copy(
+                    phase = VoiceDictationPhase.PROCESSING,
+                    capability = VoiceRecognitionCapability.NETWORK_OR_SYSTEM,
+                    usingStandardSystemFallback = true,
+                    partialTranscript = "",
+                    error = null,
+                    lastErrorDetail = detail
+                )
+                return state
+            }
+        }
+
+        // Case 2: Standard recognizer disconnected (Error 11) or busy (Error 8) -> recreate ONCE without segmented mode
+        if (!wasOnDeviceAttempt &&
+            (detail.code == 11 || detail.code == 8) &&
+            standardRecognizerAvailable &&
+            !recoveryAttemptedForCurrentTap
+        ) {
+            recoveryAttemptedForCurrentTap = true
+            lastRecoveryAction = SpeechRecoveryAction.RETRY_ONCE_RECREATED_FRESH_NO_SEGMENTED
             state = state.copy(
-                phase = VoiceDictationPhase.NEEDS_NETWORK_CONSENT,
-                capability = VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING,
+                phase = VoiceDictationPhase.PROCESSING,
                 partialTranscript = "",
-                error = detail.mappedError,
+                segmentedSessionActive = false,
+                error = null,
                 lastErrorDetail = detail
             )
             return state

@@ -57,6 +57,11 @@ class AndroidSpeechRecognizerController(
     private var activeSessionId: Long = -1L
     private var activeUsedOnDevice: Boolean = false
     private var activeSegmentedSession: Boolean = false
+    private val cachedSupportPlans = HashMap<DictationLanguageMode, ResolvedSpeechEnginePlan>()
+
+    fun clearCachedSupportPlans() {
+        cachedSupportPlans.clear()
+    }
 
     /**
      * Quick synchronous capability probe for Settings display.
@@ -96,11 +101,13 @@ class AndroidSpeechRecognizerController(
     fun resolveEnginePlan(
         languageMode: DictationLanguageMode,
         forceStandardSystem: Boolean = false,
+        disableSegmentedSession: Boolean = false,
         onResolved: (ResolvedSpeechEnginePlan) -> Unit
     ) {
         val preferredChain = languageMode.preferredLocaleChain(Locale.getDefault())
         val defaultLocale = preferredChain.first()
         val standardAvailable = isStandardSystemRecognizerAvailable()
+        val allowSegmented = !disableSegmentedSession && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
         val onDeviceApiAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && try {
             SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
         } catch (_: Exception) {
@@ -114,7 +121,7 @@ class AndroidSpeechRecognizerController(
                         capability = VoiceRecognitionCapability.NETWORK_OR_SYSTEM,
                         useOnDeviceRecognizer = false,
                         localeTag = defaultLocale,
-                        supportsSegmentedSession = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                        supportsSegmentedSession = allowSegmented
                     )
                 )
             } else {
@@ -127,6 +134,11 @@ class AndroidSpeechRecognizerController(
                     )
                 )
             }
+            return
+        }
+
+        cachedSupportPlans[languageMode]?.let { cached ->
+            onResolved(cached.copy(supportsSegmentedSession = cached.supportsSegmentedSession && allowSegmented))
             return
         }
 
@@ -152,28 +164,28 @@ class AndroidSpeechRecognizerController(
                                 availableTags = installed
                             )
                             if (matchedInstalled != null) {
-                                onResolved(
-                                    ResolvedSpeechEnginePlan(
-                                        capability = VoiceRecognitionCapability.ON_DEVICE,
-                                        useOnDeviceRecognizer = true,
-                                        localeTag = matchedInstalled,
-                                        supportsSegmentedSession = true
-                                    )
+                                val resolved = ResolvedSpeechEnginePlan(
+                                    capability = VoiceRecognitionCapability.ON_DEVICE,
+                                    useOnDeviceRecognizer = true,
+                                    localeTag = matchedInstalled,
+                                    supportsSegmentedSession = allowSegmented
                                 )
+                                cachedSupportPlans[languageMode] = resolved
+                                onResolved(resolved)
                             } else if (standardAvailable) {
                                 // On-device engine exists, but language model is NOT installed locally
                                 val onlineMatch = DictationLanguageMode.matchBestSupportedLocale(
                                     preferredChain = preferredChain,
                                     availableTags = recognitionSupport.onlineLanguages
                                 ) ?: defaultLocale
-                                onResolved(
-                                    ResolvedSpeechEnginePlan(
-                                        capability = VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING,
-                                        useOnDeviceRecognizer = false,
-                                        localeTag = onlineMatch,
-                                        supportsSegmentedSession = true
-                                    )
+                                val resolved = ResolvedSpeechEnginePlan(
+                                    capability = VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING,
+                                    useOnDeviceRecognizer = false,
+                                    localeTag = onlineMatch,
+                                    supportsSegmentedSession = allowSegmented
                                 )
+                                cachedSupportPlans[languageMode] = resolved
+                                onResolved(resolved)
                             } else {
                                 onResolved(
                                     ResolvedSpeechEnginePlan(

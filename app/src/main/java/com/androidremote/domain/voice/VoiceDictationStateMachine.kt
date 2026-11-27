@@ -1,15 +1,16 @@
 package com.androidremote.domain.voice
 
 /**
- * Pure-Kotlin deterministic state machine for Phase D.4.6 voice dictation.
+ * Pure-Kotlin deterministic state machine for Phase D.4.6 / D.4.6.1 voice dictation.
  *
  * Guarantees:
  * - Single active session at a time (monotonic [sessionId]); no overlapping sessions.
- * - Ignores stale partial/final/error callbacks from earlier sessions.
+ * - Ignores stale partial/final/segment/error callbacks from earlier sessions.
  * - Ignores duplicate final callbacks within the same session.
- * - Never auto-transmits partial or final results to Windows; always transitions to REVIEW.
- * - Preserves existing draft text when a recoverable recognition error occurs.
- * - Enforces explicit user consent before starting a network-backed recognition service.
+ * - Never auto-transmits unstable partial results.
+ * - Propagates exact Android [SpeechErrorDetail] (code + symbolic constant) on errors.
+ * - Enforces explicit user consent before starting a network-backed recognition service
+ *   (including when an on-device engine lacks the requested language model).
  * - Never logs recognized speech content.
  */
 class VoiceDictationStateMachine(
@@ -19,6 +20,8 @@ class VoiceDictationStateMachine(
 ) {
     private var nextSessionId: Long = 0L
     private var finalDeliveredForSession: Long = -1L
+    private var lastSegmentTextForSession: String? = null
+    private var lastSegmentSessionId: Long = -1L
 
     var state: VoiceDictationUiState = VoiceDictationUiState(
         phase = VoiceDictationPhase.IDLE,
@@ -44,7 +47,12 @@ class VoiceDictationStateMachine(
     }
 
     fun grantNetworkConsent(): VoiceDictationUiState {
-        state = state.copy(networkConsentGranted = true, error = null)
+        state = state.copy(
+            networkConsentGranted = true,
+            usingStandardSystemFallback = true,
+            error = null,
+            lastErrorDetail = null
+        )
         return state
     }
 
@@ -57,23 +65,27 @@ class VoiceDictationStateMachine(
         if (state.phase == VoiceDictationPhase.INSERTING) {
             return -1L
         }
-        if (state.phase == VoiceDictationPhase.LISTENING) {
+        if (state.phase == VoiceDictationPhase.LISTENING || state.phase == VoiceDictationPhase.STREAMING) {
             state = state.copy(phase = VoiceDictationPhase.PROCESSING)
             return 0L
         }
         if (state.phase == VoiceDictationPhase.PROCESSING) {
-            // Second tap during processing cancels cleanly
             cancelRecognition(preserveDraft = state.draftTranscript.isNotBlank())
             return -1L
         }
         return requestStartRecognition(hasAudioPermission)
     }
 
-    fun requestStartRecognition(hasAudioPermission: Boolean): Long {
+    fun requestStartRecognition(
+        hasAudioPermission: Boolean,
+        resolvedLocaleTag: String? = state.resolvedLocaleTag,
+        segmentedSessionActive: Boolean = false
+    ): Long {
         if (!hasAudioPermission) {
             state = state.copy(
                 phase = VoiceDictationPhase.ERROR,
                 error = VoiceDictationError.PERMISSION_DENIED,
+                lastErrorDetail = SpeechErrorDetail.fromAndroidErrorCode(9),
                 partialTranscript = ""
             )
             return -1L
@@ -82,25 +94,35 @@ class VoiceDictationStateMachine(
             state = state.copy(
                 phase = VoiceDictationPhase.ERROR,
                 error = VoiceDictationError.UNAVAILABLE,
+                lastErrorDetail = null,
                 partialTranscript = ""
             )
             return -1L
         }
-        if (state.capability == VoiceRecognitionCapability.NETWORK_OR_SYSTEM && !state.networkConsentGranted) {
+        val requiresConsent = (state.capability == VoiceRecognitionCapability.NETWORK_OR_SYSTEM ||
+            state.capability == VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING) &&
+            !state.networkConsentGranted
+        if (requiresConsent) {
             state = state.copy(
                 phase = VoiceDictationPhase.NEEDS_NETWORK_CONSENT,
                 error = null,
+                lastErrorDetail = null,
                 partialTranscript = ""
             )
             return -1L
         }
         val sessionId = ++nextSessionId
         finalDeliveredForSession = -1L
+        lastSegmentTextForSession = null
+        lastSegmentSessionId = -1L
         state = state.copy(
             phase = VoiceDictationPhase.LISTENING,
             activeSessionId = sessionId,
+            resolvedLocaleTag = resolvedLocaleTag,
+            segmentedSessionActive = segmentedSessionActive,
             partialTranscript = "",
             error = null,
+            lastErrorDetail = null,
             insertionStatus = DictationInsertionStatus.NONE,
             transmittedChars = 0,
             totalCharsToTransmit = 0
@@ -110,7 +132,10 @@ class VoiceDictationStateMachine(
 
     fun onPartialResult(sessionId: Long, rawPartial: String): VoiceDictationUiState {
         if (sessionId != state.activeSessionId) return state
-        if (state.phase != VoiceDictationPhase.LISTENING && state.phase != VoiceDictationPhase.PROCESSING) {
+        if (state.phase != VoiceDictationPhase.LISTENING &&
+            state.phase != VoiceDictationPhase.STREAMING &&
+            state.phase != VoiceDictationPhase.PROCESSING
+        ) {
             return state
         }
         state = state.copy(partialTranscript = rawPartial.trim())
@@ -119,16 +144,55 @@ class VoiceDictationStateMachine(
 
     fun onEndOfSpeech(sessionId: Long): VoiceDictationUiState {
         if (sessionId != state.activeSessionId) return state
-        if (state.phase == VoiceDictationPhase.LISTENING) {
+        if (state.phase == VoiceDictationPhase.LISTENING || state.phase == VoiceDictationPhase.STREAMING) {
             state = state.copy(phase = VoiceDictationPhase.PROCESSING)
         }
         return state
     }
 
     /**
+     * Handles a genuinely finalized speech segment during an Android 13+ segmented session.
+     * Returns the normalized segment ready for safe transmission, or `null` if stale/duplicate/empty.
+     */
+    fun onSegmentFinalized(sessionId: Long, rawSegment: String): String? {
+        if (sessionId != state.activeSessionId) return null
+        val normalized = VoicePunctuationNormalizer.normalize(
+            rawText = rawSegment,
+            languageMode = state.languageMode,
+            enablePunctuationCommands = state.punctuationCommandsEnabled
+        )
+        if (normalized.isEmpty()) return null
+        if (lastSegmentSessionId == sessionId && lastSegmentTextForSession == normalized) {
+            return null
+        }
+        lastSegmentSessionId = sessionId
+        lastSegmentTextForSession = normalized
+        state = state.copy(
+            phase = VoiceDictationPhase.STREAMING,
+            partialTranscript = "",
+            lastCommittedText = normalized,
+            committedSegmentCount = state.committedSegmentCount + 1,
+            error = null,
+            lastErrorDetail = null
+        )
+        return normalized
+    }
+
+    fun onSegmentedSessionEnded(sessionId: Long): VoiceDictationUiState {
+        if (sessionId != state.activeSessionId) return state
+        state = state.copy(
+            phase = VoiceDictationPhase.PAUSED,
+            partialTranscript = "",
+            segmentedSessionActive = false
+        )
+        return state
+    }
+
+    /**
      * Delivers final recognition result for [sessionId].
      * Ignores stale sessions and duplicate final callbacks.
-     * Never transmits automatically — always moves to [VoiceDictationPhase.REVIEW].
+     * Preserves backward compatibility with review mode while also returning normalized text
+     * for inline finalized-segment insertion.
      */
     fun onFinalResult(sessionId: Long, rawFinal: String): VoiceDictationUiState {
         if (sessionId != state.activeSessionId) return state
@@ -141,7 +205,6 @@ class VoiceDictationStateMachine(
             enablePunctuationCommands = state.punctuationCommandsEnabled
         )
         if (normalized.isEmpty()) {
-            // Recoverable: keep any existing draft if user was retrying
             state = if (state.draftTranscript.isNotBlank()) {
                 state.copy(
                     phase = VoiceDictationPhase.REVIEW,
@@ -168,18 +231,54 @@ class VoiceDictationStateMachine(
             phase = VoiceDictationPhase.REVIEW,
             partialTranscript = "",
             draftTranscript = bounded,
+            lastCommittedText = bounded,
+            committedSegmentCount = state.committedSegmentCount + 1,
             error = tooLongError,
+            lastErrorDetail = null,
             insertionStatus = DictationInsertionStatus.NONE
         )
         return state
     }
 
-    fun onRecognitionError(sessionId: Long, error: VoiceDictationError): VoiceDictationUiState {
+    fun onRecognitionError(sessionId: Long, error: VoiceDictationError): VoiceDictationUiState =
+        onRecognitionErrorDetail(
+            sessionId = sessionId,
+            detail = SpeechErrorDetail(-1, error.name, error),
+            wasOnDeviceAttempt = false,
+            standardRecognizerAvailable = false
+        )
+
+    /**
+     * Handles an Android SpeechRecognizer error with its exact error code and symbolic name.
+     * If an on-device attempt failed due to missing language/service binding (codes 11/12/13/14)
+     * and the standard system recognizer is available without prior consent, transitions cleanly
+     * to [VoiceDictationPhase.NEEDS_NETWORK_CONSENT] instead of looping in a broken state.
+     */
+    fun onRecognitionErrorDetail(
+        sessionId: Long,
+        detail: SpeechErrorDetail,
+        wasOnDeviceAttempt: Boolean,
+        standardRecognizerAvailable: Boolean
+    ): VoiceDictationUiState {
         if (sessionId != state.activeSessionId) return state
         if (finalDeliveredForSession == sessionId) return state
         finalDeliveredForSession = sessionId
 
-        // Preserve any prior draft text on recoverable recognition error
+        if (wasOnDeviceAttempt &&
+            SpeechErrorDetail.isOnDeviceLanguageOrBindingFailure(detail.code) &&
+            standardRecognizerAvailable &&
+            !state.networkConsentGranted
+        ) {
+            state = state.copy(
+                phase = VoiceDictationPhase.NEEDS_NETWORK_CONSENT,
+                capability = VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING,
+                partialTranscript = "",
+                error = detail.mappedError,
+                lastErrorDetail = detail
+            )
+            return state
+        }
+
         val nextPhase = if (state.draftTranscript.isNotBlank()) {
             VoiceDictationPhase.REVIEW
         } else {
@@ -188,7 +287,8 @@ class VoiceDictationStateMachine(
         state = state.copy(
             phase = nextPhase,
             partialTranscript = "",
-            error = error
+            error = detail.mappedError,
+            lastErrorDetail = detail
         )
         return state
     }
@@ -208,15 +308,14 @@ class VoiceDictationStateMachine(
         return state
     }
 
-    fun updateUnsupportedBluetoothChars(chars: List<Char>): VoiceDictationUiState {
-        state = state.copy(unsupportedBluetoothChars = chars.distinct())
+    fun updateUnsupportedBluetoothChars(chars: List<Char>, blockedText: String = ""): VoiceDictationUiState {
+        state = state.copy(
+            unsupportedBluetoothChars = chars.distinct(),
+            pendingBluetoothBlockedText = if (chars.isNotEmpty()) blockedText else ""
+        )
         return state
     }
 
-    /**
-     * Attempts to begin an explicit user-confirmed insertion into Windows.
-     * Prevents duplicate sends while already inserting or with empty/over-limit text.
-     */
     fun beginInsertion(isConnected: Boolean): Boolean {
         if (state.phase == VoiceDictationPhase.INSERTING) return false
         if (!isConnected) {
@@ -243,7 +342,7 @@ class VoiceDictationStateMachine(
     }
 
     fun onInsertionProgress(transmitted: Int, total: Int): VoiceDictationUiState {
-        if (state.phase != VoiceDictationPhase.INSERTING) return state
+        if (state.phase != VoiceDictationPhase.INSERTING && state.phase != VoiceDictationPhase.STREAMING) return state
         state = state.copy(
             transmittedChars = transmitted.coerceIn(0, total),
             totalCharsToTransmit = total
@@ -251,13 +350,15 @@ class VoiceDictationStateMachine(
         return state
     }
 
-    fun onInsertionCompleted(transmitted: Int, total: Int): VoiceDictationUiState {
+    fun onInsertionCompleted(transmitted: Int, total: Int, keepListening: Boolean = false): VoiceDictationUiState {
         state = state.copy(
-            phase = VoiceDictationPhase.IDLE,
+            phase = if (keepListening) VoiceDictationPhase.STREAMING else VoiceDictationPhase.IDLE,
             partialTranscript = "",
             draftTranscript = "",
             error = null,
+            lastErrorDetail = null,
             unsupportedBluetoothChars = emptyList(),
+            pendingBluetoothBlockedText = "",
             insertionStatus = DictationInsertionStatus.TRANSMITTED,
             transmittedChars = transmitted,
             totalCharsToTransmit = total
@@ -271,9 +372,8 @@ class VoiceDictationStateMachine(
         } else {
             DictationInsertionStatus.FAILED
         }
-        // Keep draft visible so the user sees what may or may not have been sent
         state = state.copy(
-            phase = VoiceDictationPhase.REVIEW,
+            phase = if (state.draftTranscript.isNotBlank()) VoiceDictationPhase.REVIEW else VoiceDictationPhase.ERROR,
             error = error,
             insertionStatus = status,
             transmittedChars = transmitted,
@@ -283,7 +383,6 @@ class VoiceDictationStateMachine(
     }
 
     fun cancelRecognition(preserveDraft: Boolean = false): VoiceDictationUiState {
-        // Bump sessionId so any late platform callback from the cancelled session is ignored
         nextSessionId++
         state = state.copy(
             phase = if (preserveDraft && state.draftTranscript.isNotBlank()) {
@@ -295,7 +394,9 @@ class VoiceDictationStateMachine(
             partialTranscript = "",
             draftTranscript = if (preserveDraft) state.draftTranscript else "",
             error = null,
+            lastErrorDetail = null,
             unsupportedBluetoothChars = if (preserveDraft) state.unsupportedBluetoothChars else emptyList(),
+            pendingBluetoothBlockedText = if (preserveDraft) state.pendingBluetoothBlockedText else "",
             insertionStatus = DictationInsertionStatus.NONE
         )
         return state
@@ -304,20 +405,27 @@ class VoiceDictationStateMachine(
     fun discardAndClose(): VoiceDictationUiState = cancelRecognition(preserveDraft = false)
 
     fun onAppBackgrounded(): VoiceDictationUiState {
-        if (state.phase == VoiceDictationPhase.LISTENING || state.phase == VoiceDictationPhase.PROCESSING) {
+        if (state.phase == VoiceDictationPhase.LISTENING ||
+            state.phase == VoiceDictationPhase.STREAMING ||
+            state.phase == VoiceDictationPhase.PROCESSING
+        ) {
             return cancelRecognition(preserveDraft = state.draftTranscript.isNotBlank())
         }
         return state
     }
 
     fun onPermissionRevoked(): VoiceDictationUiState {
-        if (state.phase == VoiceDictationPhase.LISTENING || state.phase == VoiceDictationPhase.PROCESSING) {
+        if (state.phase == VoiceDictationPhase.LISTENING ||
+            state.phase == VoiceDictationPhase.STREAMING ||
+            state.phase == VoiceDictationPhase.PROCESSING
+        ) {
             nextSessionId++
             state = state.copy(
                 phase = VoiceDictationPhase.ERROR,
                 activeSessionId = nextSessionId,
                 partialTranscript = "",
-                error = VoiceDictationError.PERMISSION_DENIED
+                error = VoiceDictationError.PERMISSION_DENIED,
+                lastErrorDetail = SpeechErrorDetail.fromAndroidErrorCode(9)
             )
         }
         return state

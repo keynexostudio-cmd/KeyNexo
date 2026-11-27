@@ -512,4 +512,15 @@
     <string name="voice_err_empty">El texto está vacío.</string>
     <string name="voice_err_too_long">El texto se limitó a 500 caracteres por inserción segura.</string>
     <string name="voice_err_partial_failed">La transmisión se detuvo antes de completar todos los caracteres.</string>
+    <string name="voice_cap_on_device_lang_missing">Falta el modelo local para este idioma; servicio del sistema disponible con permiso</string>
+    <string name="voice_err_lang_not_supported">El idioma de dictado seleccionado no es compatible con el reconocedor.</string>
+    <string name="voice_err_lang_unavailable">El modelo sin conexión de este idioma no está instalado en el dispositivo.</string>
+    <string name="voice_err_busy">El reconocedor de voz está ocupado. Espera un momento e intenta de nuevo.</string>
+    <string name="voice_err_server_disconnected">El servicio de reconocimiento de voz se desconectó.</string>
+    <string name="voice_err_client">Error de cliente del reconocedor de voz.</string>
+    <string name="voice_inline_listening">Escuchando…</string>
+    <string name="voice_inline_processing">Finalizando…</string>
+    <string name="voice_inline_streaming">Dictando en vivo…</string>
+    <string name="voice_inline_paused">Dictado en pausa · toca mic para seguir</string>
+    <string name="voice_inline_sent">Enviado a Windows</string>
 </resources>

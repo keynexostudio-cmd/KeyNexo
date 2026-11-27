@@ -512,4 +512,15 @@
     <string name="voice_err_empty">The text is empty.</string>
     <string name="voice_err_too_long">Text was limited to 500 characters per safe insertion.</string>
     <string name="voice_err_partial_failed">Transmission stopped before completing all characters.</string>
+    <string name="voice_cap_on_device_lang_missing">On-device model missing for this language; system service available with consent</string>
+    <string name="voice_err_lang_not_supported">Selected dictation language is not supported by the recognizer.</string>
+    <string name="voice_err_lang_unavailable">Offline language model is not installed on this device.</string>
+    <string name="voice_err_busy">Speech recognizer is busy. Wait a moment and retry.</string>
+    <string name="voice_err_server_disconnected">Speech recognition service disconnected.</string>
+    <string name="voice_err_client">Speech recognizer client error.</string>
+    <string name="voice_inline_listening">Listening…</string>
+    <string name="voice_inline_processing">Finalizing…</string>
+    <string name="voice_inline_streaming">Dictating live…</string>
+    <string name="voice_inline_paused">Dictation paused · tap mic to resume</string>
+    <string name="voice_inline_sent">Sent to Windows</string>
 </resources>

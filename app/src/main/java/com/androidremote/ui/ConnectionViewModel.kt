@@ -34,6 +34,7 @@ import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.data.transport.RemoteTransport
 import com.androidremote.data.transport.WifiTcpTransport
 import com.androidremote.data.voice.AndroidSpeechRecognizerController
+import com.androidremote.data.voice.ResolvedSpeechEnginePlan
 import com.androidremote.domain.connection.AutoReconnectCoordinator
 import com.androidremote.domain.connection.ReconnectDecision
 import com.androidremote.domain.connection.ReconnectFailureKind
@@ -76,11 +77,13 @@ import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.hid.HidKeyboardLayoutMapper
 import com.androidremote.domain.voice.DictationInsertionStatus
 import com.androidremote.domain.voice.DictationLanguageMode
+import com.androidremote.domain.voice.SpeechErrorDetail
 import com.androidremote.domain.voice.VoiceDictationError
 import com.androidremote.domain.voice.VoiceDictationInserter
 import com.androidremote.domain.voice.VoiceDictationPhase
 import com.androidremote.domain.voice.VoiceDictationStateMachine
 import com.androidremote.domain.voice.VoiceDictationUiState
+import com.androidremote.domain.voice.VoiceRecognitionCapability
 import com.androidremote.domain.model.FunctionKeysConfig
 import kotlin.random.Random
 import com.androidremote.domain.model.AppAccentTheme
@@ -1167,23 +1170,38 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun onMicrophoneButtonTapped(hasAudioPermission: Boolean) {
-        refreshVoiceCapability()
-        val action = voiceDictationStateMachine.onMicrophoneButtonTapped(hasAudioPermission)
-        publishVoiceState(voiceDictationStateMachine.state)
-        when {
-            action > 0L -> launchSpeechSession(action)
-            action == 0L -> {
+        val currentPhase = voiceDictationStateMachine.state.phase
+        if (currentPhase == VoiceDictationPhase.LISTENING ||
+            currentPhase == VoiceDictationPhase.STREAMING ||
+            currentPhase == VoiceDictationPhase.PROCESSING
+        ) {
+            val action = voiceDictationStateMachine.onMicrophoneButtonTapped(hasAudioPermission)
+            publishVoiceState(voiceDictationStateMachine.state)
+            if (action == 0L) {
                 viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
                     speechRecognizerController.stopListening()
                 }
+            } else {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    speechRecognizerController.cancelAndDestroy()
+                }
             }
+            return
         }
+        if (!hasAudioPermission) {
+            voiceDictationStateMachine.requestStartRecognition(hasAudioPermission = false)
+            publishVoiceState(voiceDictationStateMachine.state)
+            return
+        }
+        resolveAndStartSpeechSession(
+            hasAudioPermission = true,
+            forceStandardSystem = voiceDictationStateMachine.state.usingStandardSystemFallback
+        )
     }
 
     fun onAudioPermissionResult(granted: Boolean) {
         if (!granted) {
             publishVoiceState(voiceDictationStateMachine.onPermissionRevoked())
-            // Ensure permission error is visible if idle
             if (_voiceDictationState.value.phase == VoiceDictationPhase.IDLE) {
                 voiceDictationStateMachine.requestStartRecognition(hasAudioPermission = false)
                 publishVoiceState(voiceDictationStateMachine.state)
@@ -1196,15 +1214,13 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun allowNetworkRecognitionAndStart(hasAudioPermission: Boolean) {
         prefs.edit().putBoolean(KEY_DICTATION_NETWORK_CONSENT, true).apply()
         voiceDictationStateMachine.grantNetworkConsent()
-        val sessionId = voiceDictationStateMachine.requestStartRecognition(hasAudioPermission)
         publishVoiceState(voiceDictationStateMachine.state)
-        if (sessionId > 0L) {
-            launchSpeechSession(sessionId)
-        }
+        resolveAndStartSpeechSession(hasAudioPermission = hasAudioPermission, forceStandardSystem = true)
     }
 
     fun stopVoiceListening() {
-        if (voiceDictationStateMachine.state.phase == VoiceDictationPhase.LISTENING) {
+        val phase = voiceDictationStateMachine.state.phase
+        if (phase == VoiceDictationPhase.LISTENING || phase == VoiceDictationPhase.STREAMING) {
             voiceDictationStateMachine.onEndOfSpeech(voiceDictationStateMachine.state.activeSessionId)
             publishVoiceState(voiceDictationStateMachine.state)
             viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
@@ -1223,11 +1239,33 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun retryVoiceDictation(hasAudioPermission: Boolean) {
-        refreshVoiceCapability()
-        val sessionId = voiceDictationStateMachine.requestStartRecognition(hasAudioPermission)
-        publishVoiceState(voiceDictationStateMachine.state)
-        if (sessionId > 0L) {
-            launchSpeechSession(sessionId)
+        resolveAndStartSpeechSession(
+            hasAudioPermission = hasAudioPermission,
+            forceStandardSystem = voiceDictationStateMachine.state.usingStandardSystemFallback
+        )
+    }
+
+    private fun resolveAndStartSpeechSession(
+        hasAudioPermission: Boolean,
+        forceStandardSystem: Boolean
+    ) {
+        val mode = voiceDictationStateMachine.state.languageMode
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            speechRecognizerController.resolveEnginePlan(
+                languageMode = mode,
+                forceStandardSystem = forceStandardSystem
+            ) { plan ->
+                voiceDictationStateMachine.updateCapability(plan.capability)
+                val sessionId = voiceDictationStateMachine.requestStartRecognition(
+                    hasAudioPermission = hasAudioPermission,
+                    resolvedLocaleTag = plan.localeTag,
+                    segmentedSessionActive = plan.supportsSegmentedSession
+                )
+                publishVoiceState(voiceDictationStateMachine.state)
+                if (sessionId > 0L) {
+                    launchSpeechSession(sessionId, plan)
+                }
+            }
         }
     }
 
@@ -1253,16 +1291,22 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun launchSpeechSession(sessionId: Long) {
-        val snapshot = voiceDictationStateMachine.state
+    private fun launchSpeechSession(sessionId: Long, plan: ResolvedSpeechEnginePlan) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
             speechRecognizerController.startListening(
                 sessionId = sessionId,
-                capability = snapshot.capability,
-                languageMode = snapshot.languageMode,
+                plan = plan,
                 listener = object : AndroidSpeechRecognizerController.Listener {
                     override fun onPartialTranscript(sessionId: Long, text: String) {
                         publishVoiceState(voiceDictationStateMachine.onPartialResult(sessionId, text))
+                    }
+
+                    override fun onSegmentFinalized(sessionId: Long, text: String) {
+                        val finalized = voiceDictationStateMachine.onSegmentFinalized(sessionId, text)
+                        publishVoiceState(voiceDictationStateMachine.state)
+                        if (finalized != null) {
+                            onFinalizedVoiceSegmentReady(finalized, keepListening = true)
+                        }
                     }
 
                     override fun onEndOfSpeech(sessionId: Long) {
@@ -1270,15 +1314,37 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                     }
 
                     override fun onFinalTranscript(sessionId: Long, text: String) {
-                        publishVoiceState(voiceDictationStateMachine.onFinalResult(sessionId, text))
+                        val next = voiceDictationStateMachine.onFinalResult(sessionId, text)
+                        publishVoiceState(next)
                     }
 
-                    override fun onRecognitionError(sessionId: Long, error: VoiceDictationError) {
-                        publishVoiceState(voiceDictationStateMachine.onRecognitionError(sessionId, error))
+                    override fun onSegmentedSessionEnded(sessionId: Long) {
+                        publishVoiceState(voiceDictationStateMachine.onSegmentedSessionEnded(sessionId))
+                    }
+
+                    override fun onRecognitionError(
+                        sessionId: Long,
+                        detail: SpeechErrorDetail,
+                        wasOnDeviceAttempt: Boolean
+                    ) {
+                        val stdAvailable = speechRecognizerController.isStandardSystemRecognizerAvailable()
+                        val next = voiceDictationStateMachine.onRecognitionErrorDetail(
+                            sessionId = sessionId,
+                            detail = detail,
+                            wasOnDeviceAttempt = wasOnDeviceAttempt,
+                            standardRecognizerAvailable = stdAvailable
+                        )
+                        publishVoiceState(next)
                     }
                 }
             )
         }
+    }
+
+    private fun onFinalizedVoiceSegmentReady(segment: String, keepListening: Boolean) {
+        // Upgraded in Checkpoint D with VoiceSegmentCommitCoordinator for safe incremental insertion
+        if (segment.isBlank()) return
+        if (!keepListening) return
     }
 
     fun sendDictatedTextToWindows() {

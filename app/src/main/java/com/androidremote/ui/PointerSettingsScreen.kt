@@ -963,6 +963,7 @@ fun KeyboardSettingsSection(
                 Text(
                     text = when (voiceDictationState.capability) {
                         VoiceRecognitionCapability.ON_DEVICE -> stringResource(R.string.voice_cap_on_device)
+                        VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING -> stringResource(R.string.voice_cap_on_device_lang_missing)
                         VoiceRecognitionCapability.NETWORK_OR_SYSTEM -> stringResource(R.string.voice_cap_network_system)
                         VoiceRecognitionCapability.UNAVAILABLE -> stringResource(R.string.voice_cap_unavailable)
                     },

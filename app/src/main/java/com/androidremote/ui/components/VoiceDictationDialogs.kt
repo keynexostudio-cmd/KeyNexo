@@ -86,10 +86,12 @@ fun VoiceDictationOverlayHost(
         }
 
         VoiceDictationPhase.LISTENING,
+        VoiceDictationPhase.STREAMING,
         VoiceDictationPhase.PROCESSING -> {
-            val isListening = state.phase == VoiceDictationPhase.LISTENING
+            val isListening = state.phase == VoiceDictationPhase.LISTENING || state.phase == VoiceDictationPhase.STREAMING
             val capabilityLabel = when (state.capability) {
                 VoiceRecognitionCapability.ON_DEVICE -> stringResource(R.string.voice_cap_on_device)
+                VoiceRecognitionCapability.ON_DEVICE_LANGUAGE_MISSING -> stringResource(R.string.voice_cap_on_device_lang_missing)
                 VoiceRecognitionCapability.NETWORK_OR_SYSTEM -> stringResource(R.string.voice_cap_network_system)
                 VoiceRecognitionCapability.UNAVAILABLE -> stringResource(R.string.voice_cap_unavailable)
             }
@@ -159,6 +161,8 @@ fun VoiceDictationOverlayHost(
             )
         }
 
+        VoiceDictationPhase.PAUSED -> return
+
         VoiceDictationPhase.REVIEW,
         VoiceDictationPhase.INSERTING,
         VoiceDictationPhase.ERROR -> {
@@ -168,7 +172,11 @@ fun VoiceDictationOverlayHost(
                 state.draftTranscript.trim().isNotEmpty() &&
                 state.draftTranscript.length <= VoiceDictationUiState.MAX_TRANSCRIPT_LENGTH
 
-            val errorText = state.error?.let { voiceErrorMessage(it) }
+            val errorText = state.error?.let { err ->
+                val base = voiceErrorMessage(err)
+                val detailTag = state.lastErrorDetail?.diagnosticTag
+                if (detailTag != null) "$base ($detailTag)" else base
+            }
 
             AlertDialog(
                 onDismissRequest = { if (!isInserting) onCancel() },
@@ -320,9 +328,14 @@ fun VoiceDictationOverlayHost(
 private fun voiceErrorMessage(error: VoiceDictationError): String = when (error) {
     VoiceDictationError.PERMISSION_DENIED -> stringResource(R.string.voice_err_permission)
     VoiceDictationError.UNAVAILABLE -> stringResource(R.string.voice_err_unavailable)
+    VoiceDictationError.LANGUAGE_NOT_SUPPORTED -> stringResource(R.string.voice_err_lang_not_supported)
+    VoiceDictationError.LANGUAGE_UNAVAILABLE -> stringResource(R.string.voice_err_lang_unavailable)
+    VoiceDictationError.RECOGNIZER_BUSY -> stringResource(R.string.voice_err_busy)
+    VoiceDictationError.SERVER_DISCONNECTED -> stringResource(R.string.voice_err_server_disconnected)
     VoiceDictationError.NO_SPEECH -> stringResource(R.string.voice_err_no_speech)
     VoiceDictationError.AUDIO_ERROR -> stringResource(R.string.voice_err_audio)
     VoiceDictationError.NETWORK_ERROR -> stringResource(R.string.voice_err_network)
+    VoiceDictationError.CLIENT_ERROR -> stringResource(R.string.voice_err_client)
     VoiceDictationError.SERVICE_ERROR -> stringResource(R.string.voice_err_service)
     VoiceDictationError.DISCONNECTED -> stringResource(R.string.voice_err_disconnected)
     VoiceDictationError.EMPTY_TRANSCRIPT -> stringResource(R.string.voice_err_empty)

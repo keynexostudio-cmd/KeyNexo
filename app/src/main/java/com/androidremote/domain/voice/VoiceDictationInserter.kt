@@ -64,8 +64,10 @@ object VoiceDictationInserter {
         onProgress: (transmitted: Int, total: Int) -> Unit = { _, _ -> },
         sleepFn: suspend (Long) -> Unit = { ms -> delay(ms) }
     ): VoiceInsertionResult {
-        val cleaned = rawText.replace("\r\n", "\n").replace('\r', '\n').trim()
-        if (cleaned.isEmpty()) {
+        val normalizedBreaks = rawText.replace("\r\n", "\n").replace('\r', '\n')
+        val hasLeadingSpace = normalizedBreaks.startsWith(' ')
+        val coreTrimmed = normalizedBreaks.trim()
+        if (coreTrimmed.isEmpty()) {
             return VoiceInsertionResult(
                 status = DictationInsertionStatus.FAILED,
                 transmittedChars = 0,
@@ -73,6 +75,7 @@ object VoiceDictationInserter {
                 error = VoiceDictationError.EMPTY_TRANSCRIPT
             )
         }
+        val cleaned = if (hasLeadingSpace) " $coreTrimmed" else coreTrimmed
         if (cleaned.length > VoiceDictationUiState.MAX_TRANSCRIPT_LENGTH) {
             return VoiceInsertionResult(
                 status = DictationInsertionStatus.FAILED,

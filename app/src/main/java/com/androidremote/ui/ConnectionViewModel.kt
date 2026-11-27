@@ -84,6 +84,7 @@ import com.androidremote.domain.voice.VoiceDictationPhase
 import com.androidremote.domain.voice.VoiceDictationStateMachine
 import com.androidremote.domain.voice.VoiceDictationUiState
 import com.androidremote.domain.voice.VoiceRecognitionCapability
+import com.androidremote.domain.voice.VoiceSegmentCommitCoordinator
 import com.androidremote.domain.model.FunctionKeysConfig
 import kotlin.random.Random
 import com.androidremote.domain.model.AppAccentTheme
@@ -327,6 +328,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
     private val _voiceDictationState = MutableStateFlow(voiceDictationStateMachine.state)
     val voiceDictationState: StateFlow<VoiceDictationUiState> = _voiceDictationState.asStateFlow()
+    private val voiceSegmentCommitCoordinator = VoiceSegmentCommitCoordinator()
     private var voiceInsertionJob: Job? = null
 
     init {
@@ -1316,6 +1318,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                     override fun onFinalTranscript(sessionId: Long, text: String) {
                         val next = voiceDictationStateMachine.onFinalResult(sessionId, text)
                         publishVoiceState(next)
+                        val finalized = next.draftTranscript.trim()
+                        if (next.phase == VoiceDictationPhase.REVIEW && finalized.isNotEmpty()) {
+                            onFinalizedVoiceSegmentReady(finalized, keepListening = false)
+                        }
                     }
 
                     override fun onSegmentedSessionEnded(sessionId: Long) {
@@ -1342,9 +1348,73 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun onFinalizedVoiceSegmentReady(segment: String, keepListening: Boolean) {
-        // Upgraded in Checkpoint D with VoiceSegmentCommitCoordinator for safe incremental insertion
-        if (segment.isBlank()) return
-        if (!keepListening) return
+        val clean = segment.trim()
+        if (clean.isEmpty()) return
+        val transport = transportRef.value
+        val connected = _connectionState.value is ConnectionState.Connected
+        val channelAtStart = _selectedChannel.value
+        val layoutAtStart = _hidKeyboardLayout.value
+
+        // If disconnected, keep text in REVIEW so the user never loses it
+        if (!connected || transport == null) {
+            voiceDictationStateMachine.updateDraftTranscript(clean)
+            publishVoiceState(voiceDictationStateMachine.state)
+            return
+        }
+
+        // In Bluetooth HID mode, NEVER silently omit unsupported characters: open REVIEW with explicit warning
+        if (channelAtStart == ConnectionChannel.BLUETOOTH) {
+            val unsupported = VoiceDictationInserter.findUnsupportedBluetoothChars(clean, layoutAtStart)
+            if (unsupported.isNotEmpty()) {
+                voiceDictationStateMachine.updateDraftTranscript(clean)
+                voiceDictationStateMachine.updateUnsupportedBluetoothChars(unsupported, blockedText = clean)
+                publishVoiceState(voiceDictationStateMachine.state)
+                return
+            }
+        }
+
+        // Safe finalized-segment live insertion into Windows (no modal popup!)
+        val payload = voiceSegmentCommitCoordinator.prepareSegmentForInsertion(clean)
+        if (payload.isEmpty()) return
+
+        voiceInsertionJob?.cancel()
+        voiceInsertionJob = viewModelScope.launch {
+            val result = VoiceDictationInserter.insertConfirmedTranscript(
+                rawText = payload,
+                channel = channelAtStart,
+                bluetoothLayout = layoutAtStart,
+                isStillConnectedAndSameTransport = {
+                    _connectionState.value is ConnectionState.Connected &&
+                        _selectedChannel.value == channelAtStart
+                },
+                sendUnicodeText = { chunk -> transport.sendUnicodeText(chunk) },
+                sendVirtualKey = { key, mask -> transport.sendVirtualKey(key, mask) },
+                onProgress = { transmitted, total ->
+                    publishVoiceState(voiceDictationStateMachine.onInsertionProgress(transmitted, total))
+                }
+            )
+            if (result.status == DictationInsertionStatus.TRANSMITTED) {
+                voiceSegmentCommitCoordinator.onSegmentTransmitted(payload)
+                // Feed finalized text into local typing tracker so suggestions/correction remain synchronized
+                publishPredictionState(predictionCoordinator.onTextCommitted(payload))
+                publishVoiceState(
+                    voiceDictationStateMachine.onInsertionCompleted(
+                        transmitted = result.transmittedChars,
+                        total = result.totalChars,
+                        keepListening = keepListening
+                    )
+                )
+            } else {
+                voiceSegmentCommitCoordinator.onExternalInvalidation()
+                publishVoiceState(
+                    voiceDictationStateMachine.onInsertionFailed(
+                        transmitted = result.transmittedChars,
+                        total = result.totalChars,
+                        error = result.error ?: VoiceDictationError.PARTIAL_INSERTION_FAILED
+                    )
+                )
+            }
+        }
     }
 
     fun sendDictatedTextToWindows() {
@@ -1476,6 +1546,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun invalidateTypingPredictionContext(reason: String) {
+        voiceSegmentCommitCoordinator.onExternalInvalidation()
         publishPredictionState(predictionCoordinator.invalidateContext(reason))
     }
 
@@ -2768,6 +2839,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             sendBackspace = { transport.sendVirtualKey("BACKSPACE", KeyboardModifierMask.NONE) },
             sendUnicodeText = { toSend -> transport.sendUnicodeText(toSend) }
         )
+        voiceSegmentCommitCoordinator.onManualKeyboardTextCommitted(text)
         publishPredictionState(next)
     }
 
@@ -2776,6 +2848,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         transport.sendVirtualKey(keyCode, modifierMask)
+        if (keyCode.equals("BACKSPACE", ignoreCase = true) && modifierMask == 0) {
+            voiceSegmentCommitCoordinator.onManualBackspace()
+        } else if (keyCode.equals("SPACE", ignoreCase = true) && modifierMask == 0) {
+            voiceSegmentCommitCoordinator.onManualKeyboardTextCommitted(" ")
+        } else if (keyCode.equals("ENTER", ignoreCase = true) && modifierMask == 0) {
+            voiceSegmentCommitCoordinator.onManualKeyboardTextCommitted("\n")
+        } else {
+            voiceSegmentCommitCoordinator.onExternalInvalidation()
+        }
         publishPredictionState(predictionCoordinator.onVirtualKeySent(keyCode, modifierMask))
     }
 

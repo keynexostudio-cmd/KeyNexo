@@ -697,11 +697,11 @@ fun RemoteKeyboardPanel(
                             wordSuggestions = wordSuggestions,
                             onSelectSuggestion = { suggestion ->
                                 pendingAccent = PendingAccent.NONE
+                                triggerReleaseHaptic(keyTag = "SUGGESTION", testLocation = "INSIDE")
+                                onSelectSuggestion(suggestion)
                                 if (shiftState == ShiftState.ONE_SHOT) {
                                     shiftState = ShiftState.OFF
                                 }
-                                triggerReleaseHaptic(keyTag = "SUGGESTION", testLocation = "INSIDE")
-                                onSelectSuggestion(suggestion)
                             },
                             onLongPressSuggestion = { suggestion ->
                                 HapticFeedbackHelper.performKeyboardConfirmation(
@@ -2641,10 +2641,11 @@ private fun IntegratedWordSuggestionStrip(
                     .semantics {
                         contentDescription = suggestion.text
                     }
-                    .pointerInput(suggestion.text, index) {
+                    .pointerInput(index) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             if (!currentEnabled) return@awaitEachGesture
+                            val pressedSuggestion = currentSuggestion
                             isPressed = true
                             var longPressFired = false
                             var exitedBounds = false
@@ -2653,7 +2654,7 @@ private fun IntegratedWordSuggestionStrip(
                                 if (!exitedBounds && currentEnabled) {
                                     longPressFired = true
                                     isPressed = false
-                                    currentOnLongPress(currentSuggestion)
+                                    currentOnLongPress(pressedSuggestion)
                                 }
                             }
                             try {
@@ -2680,7 +2681,7 @@ private fun IntegratedWordSuggestionStrip(
                                 isPressed = false
                             }
                             if (!longPressFired && !exitedBounds && currentEnabled) {
-                                currentOnSelect(currentSuggestion)
+                                currentOnSelect(pressedSuggestion)
                             }
                         }
                     },

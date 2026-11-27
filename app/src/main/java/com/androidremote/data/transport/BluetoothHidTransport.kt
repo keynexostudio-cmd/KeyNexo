@@ -1468,6 +1468,7 @@ class BluetoothHidTransport(
         var accepted = 0L
         var failed = 0L
         val batchSize = packets.size
+        var hasUnreleasedKeyboardKey = false
 
         for (pkt in packets) {
             if (!inputState.isPacketValidForCurrentSession(pkt)) continue
@@ -1475,9 +1476,25 @@ class BluetoothHidTransport(
                 failed++
                 continue
             }
+            val isKeyboardReport = pkt.reportId == HidDescriptor.REPORT_ID_KEYBOARD
+            val isNeutralKeyboardRelease = isKeyboardReport &&
+                pkt.payload.contentEquals(HidDescriptor.NEUTRAL_KEYBOARD_REPORT)
+
             val startNs = clockNs()
-            val ok = gateway.sendInputReport(host, pkt.reportId, pkt.payload)
+            var ok = gateway.sendInputReport(host, pkt.reportId, pkt.payload)
+            // Phase D.4.4.1 Checkpoint A: a dropped keyboard release report (especially after SPACE 0x2C
+            // or SHIFT) causes Windows key auto-repeat (repeated Spaces). Retry boundedly to guarantee release.
+            if (!ok && isNeutralKeyboardRelease) {
+                repeat(2) {
+                    if (!ok && inputState.isPacketValidForCurrentSession(pkt)) {
+                        ok = gateway.sendInputReport(host, pkt.reportId, pkt.payload)
+                    }
+                }
+            }
             val endNs = clockNs()
+            if (isKeyboardReport && ok) {
+                hasUnreleasedKeyboardKey = !isNeutralKeyboardRelease
+            }
             if (ok) {
                 accepted++
                 if (isMovementBatch && pkt.reportId == HidDescriptor.REPORT_ID_MOUSE && !pkt.isCriticalTransition) {
@@ -1555,6 +1572,11 @@ class BluetoothHidTransport(
                     }
                 }
             }
+        }
+
+        // Phase D.4.4.1 Checkpoint A: safety release if a keyboard press was accepted without a confirmed release
+        if (hasUnreleasedKeyboardKey) {
+            gateway.sendInputReport(host, HidDescriptor.REPORT_ID_KEYBOARD, HidDescriptor.NEUTRAL_KEYBOARD_REPORT)
         }
 
         if (accepted > 0 || failed > 0) {

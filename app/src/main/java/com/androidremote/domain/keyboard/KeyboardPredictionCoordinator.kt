@@ -15,12 +15,16 @@ import com.androidremote.domain.model.KeyboardModifierMask
  * - Privacy-safe diagnostics: records state transitions and counts without ever logging typed text.
  */
 class KeyboardPredictionCoordinator(
-    private val tracker: RemoteTypingContextTracker = RemoteTypingContextTracker()
+    private val tracker: RemoteTypingContextTracker = RemoteTypingContextTracker(),
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private var config: KeyboardPredictionConfig = KeyboardPredictionConfig()
     private var suggestions: List<WordSuggestion> = emptyList()
     private var lastDiagnostic: SuggestionLifecycleDiagnostic? = null
     private var stateGeneration: Long = 0L
+    private var isApplyingSuggestion: Boolean = false
+    private var lastAcceptedSuggestionKey: String? = null
+    private var lastAcceptedSuggestionAtMs: Long = Long.MIN_VALUE
 
     val currentConfig: KeyboardPredictionConfig get() = config
     val currentSuggestions: List<WordSuggestion> get() = suggestions
@@ -142,35 +146,51 @@ class KeyboardPredictionCoordinator(
             return null
         }
 
-        val expectedGen = ++stateGeneration
-        val plan = tracker.computeApplyPlan(suggestion, appendTrailingSpace = true)
-        if (plan == null) {
-            suggestions = emptyList()
-            recordDiagnostic(
-                selectedKind = suggestion.kind,
-                previousState = prevState,
-                candidatesBefore = beforeCount,
-                clearReason = "plan_unavailable"
-            )
+        // Phase D.4.4.1 Checkpoint A: guard against overlapping or accidental duplicate dispatch
+        // within the same tap gesture (prevents duplicate Space/word emission).
+        val nowMs = clockMs()
+        val dedupKey = "${suggestion.text}|${suggestion.kind}|${suggestion.replacesCurrentWord}"
+        if (isApplyingSuggestion || (dedupKey == lastAcceptedSuggestionKey && (nowMs - lastAcceptedSuggestionAtMs) in 0L..DUPLICATE_ACCEPT_WINDOW_MS)) {
             return null
         }
 
-        repeat(plan.backspacesToSend) {
-            sendBackspace()
-        }
-        if (plan.textToInsert.isNotEmpty()) {
-            sendUnicodeText(plan.textToInsert)
-        }
+        isApplyingSuggestion = true
+        try {
+            val expectedGen = ++stateGeneration
+            val plan = tracker.computeApplyPlan(suggestion, appendTrailingSpace = true)
+            if (plan == null) {
+                suggestions = emptyList()
+                recordDiagnostic(
+                    selectedKind = suggestion.kind,
+                    previousState = prevState,
+                    candidatesBefore = beforeCount,
+                    clearReason = "plan_unavailable"
+                )
+                return null
+            }
 
-        // Guard against any re-entrant callback that may have advanced stateGeneration
-        if (stateGeneration == expectedGen) {
-            refreshInternal(
-                selectedKind = suggestion.kind,
-                previousState = prevState,
-                candidatesBefore = beforeCount
-            )
+            lastAcceptedSuggestionKey = dedupKey
+            lastAcceptedSuggestionAtMs = nowMs
+
+            repeat(plan.backspacesToSend) {
+                sendBackspace()
+            }
+            if (plan.textToInsert.isNotEmpty()) {
+                sendUnicodeText(plan.textToInsert)
+            }
+
+            // Guard against any re-entrant callback that may have advanced stateGeneration
+            if (stateGeneration == expectedGen) {
+                refreshInternal(
+                    selectedKind = suggestion.kind,
+                    previousState = prevState,
+                    candidatesBefore = beforeCount
+                )
+            }
+            return plan
+        } finally {
+            isApplyingSuggestion = false
         }
-        return plan
     }
 
     fun invalidateContext(reason: String = "external_invalidation"): List<WordSuggestion> {
@@ -244,5 +264,9 @@ class KeyboardPredictionCoordinator(
             activeStripMode = activeMode,
             clearReason = clearReason
         )
+    }
+
+    companion object {
+        private const val DUPLICATE_ACCEPT_WINDOW_MS = 120L
     }
 }

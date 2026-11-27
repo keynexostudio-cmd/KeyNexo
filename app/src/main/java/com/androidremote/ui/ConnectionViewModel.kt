@@ -329,6 +329,16 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val _voiceDictationState = MutableStateFlow(voiceDictationStateMachine.state)
     val voiceDictationState: StateFlow<VoiceDictationUiState> = _voiceDictationState.asStateFlow()
     private val voiceSegmentCommitCoordinator = VoiceSegmentCommitCoordinator()
+    private val voiceTransmitGeneration = AtomicLong(0L)
+    private val voiceQueuedCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private data class QueuedVoiceTransmission(
+        val generation: Long,
+        val rawSegment: String,
+        val keepListening: Boolean,
+        val channel: ConnectionChannel,
+        val bluetoothLayout: HidKeyboardLayout
+    )
+    private val voiceTransmitQueue = kotlinx.coroutines.channels.Channel<QueuedVoiceTransmission>(capacity = 32)
     private var voiceInsertionJob: Job? = null
 
     init {
@@ -338,6 +348,62 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             predictionEngine.loadExpandedDictionariesFromAssets(appContext.assets)
             predictionEngine.loadExpandedContextFromAssets(appContext.assets)
             educationalDictionary.loadFromAssets(appContext.assets)
+        }
+        // Fase D.4.6.2 Checkpoint C: consumidor FIFO fuera del hilo UI para segmentos de voz finalizados.
+        // Nunca cancela un segmento en curso cuando llega el siguiente (evita pérdida de palabras cortas como "y").
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            for (item in voiceTransmitQueue) {
+                val remaining = voiceQueuedCount.decrementAndGet().coerceAtLeast(0)
+                if (item.generation != voiceTransmitGeneration.get()) continue
+                val transport = transportRef.value ?: continue
+                val payload = voiceSegmentCommitCoordinator.prepareSegmentForInsertion(item.rawSegment)
+                if (payload.isEmpty()) continue
+                val result = VoiceDictationInserter.insertConfirmedTranscript(
+                    rawText = payload,
+                    channel = item.channel,
+                    bluetoothLayout = item.bluetoothLayout,
+                    isStillConnectedAndSameTransport = {
+                        item.generation == voiceTransmitGeneration.get() &&
+                            _connectionState.value is ConnectionState.Connected &&
+                            _selectedChannel.value == item.channel
+                    },
+                    sendUnicodeText = { chunk -> transport.sendUnicodeText(chunk) },
+                    sendVirtualKey = { key, mask -> transport.sendVirtualKey(key, mask) },
+                    onProgress = { transmitted, total ->
+                        if (transmitted == total || transmitted % 32 == 0) {
+                            publishVoiceState(voiceDictationStateMachine.onInsertionProgress(transmitted, total))
+                        }
+                    }
+                )
+                voiceDictationStateMachine.recordQueueAndTransmitMetrics(
+                    transmittedCharsDelta = result.transmittedChars,
+                    queueDepth = remaining,
+                    transmissionDurationMs = result.durationMs,
+                    incrementError = result.error != null
+                )
+                if (result.status == DictationInsertionStatus.TRANSMITTED) {
+                    voiceSegmentCommitCoordinator.onSegmentTransmitted(payload)
+                    publishPredictionState(predictionCoordinator.onTextCommitted(payload))
+                    if (remaining == 0) {
+                        publishVoiceState(
+                            voiceDictationStateMachine.onInsertionCompleted(
+                                transmitted = result.transmittedChars,
+                                total = result.totalChars,
+                                keepListening = item.keepListening
+                            )
+                        )
+                    }
+                } else {
+                    voiceSegmentCommitCoordinator.onExternalInvalidation()
+                    publishVoiceState(
+                        voiceDictationStateMachine.onInsertionFailed(
+                            transmitted = result.transmittedChars,
+                            total = result.totalChars,
+                            error = result.error ?: VoiceDictationError.PARTIAL_INSERTION_FAILED
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -1232,6 +1298,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun cancelVoiceDictation() {
+        voiceTransmitGeneration.incrementAndGet()
+        while (voiceTransmitQueue.tryReceive().isSuccess) {
+            voiceQueuedCount.decrementAndGet().coerceAtLeast(0)
+        }
         voiceInsertionJob?.cancel()
         voiceInsertionJob = null
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
@@ -1373,47 +1443,25 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
-        // Safe finalized-segment live insertion into Windows (no modal popup!)
-        val payload = voiceSegmentCommitCoordinator.prepareSegmentForInsertion(clean)
-        if (payload.isEmpty()) return
-
-        voiceInsertionJob?.cancel()
-        voiceInsertionJob = viewModelScope.launch {
-            val result = VoiceDictationInserter.insertConfirmedTranscript(
-                rawText = payload,
+        // Safe FIFO off-UI insertion into Windows (never cancels an in-flight previous segment!)
+        val depth = voiceQueuedCount.incrementAndGet()
+        voiceDictationStateMachine.recordQueueAndTransmitMetrics(
+            queuedCharsDelta = clean.length,
+            queueDepth = depth
+        )
+        val enqueued = voiceTransmitQueue.trySend(
+            QueuedVoiceTransmission(
+                generation = voiceTransmitGeneration.get(),
+                rawSegment = clean,
+                keepListening = keepListening,
                 channel = channelAtStart,
-                bluetoothLayout = layoutAtStart,
-                isStillConnectedAndSameTransport = {
-                    _connectionState.value is ConnectionState.Connected &&
-                        _selectedChannel.value == channelAtStart
-                },
-                sendUnicodeText = { chunk -> transport.sendUnicodeText(chunk) },
-                sendVirtualKey = { key, mask -> transport.sendVirtualKey(key, mask) },
-                onProgress = { transmitted, total ->
-                    publishVoiceState(voiceDictationStateMachine.onInsertionProgress(transmitted, total))
-                }
+                bluetoothLayout = layoutAtStart
             )
-            if (result.status == DictationInsertionStatus.TRANSMITTED) {
-                voiceSegmentCommitCoordinator.onSegmentTransmitted(payload)
-                // Feed finalized text into local typing tracker so suggestions/correction remain synchronized
-                publishPredictionState(predictionCoordinator.onTextCommitted(payload))
-                publishVoiceState(
-                    voiceDictationStateMachine.onInsertionCompleted(
-                        transmitted = result.transmittedChars,
-                        total = result.totalChars,
-                        keepListening = keepListening
-                    )
-                )
-            } else {
-                voiceSegmentCommitCoordinator.onExternalInvalidation()
-                publishVoiceState(
-                    voiceDictationStateMachine.onInsertionFailed(
-                        transmitted = result.transmittedChars,
-                        total = result.totalChars,
-                        error = result.error ?: VoiceDictationError.PARTIAL_INSERTION_FAILED
-                    )
-                )
-            }
+        )
+        if (!enqueued.isSuccess) {
+            voiceQueuedCount.decrementAndGet().coerceAtLeast(0)
+            voiceDictationStateMachine.updateDraftTranscript(clean)
+            publishVoiceState(voiceDictationStateMachine.state)
         }
     }
 

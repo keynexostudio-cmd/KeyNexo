@@ -16,7 +16,8 @@ data class VoiceInsertionResult(
     val transmittedChars: Int,
     val totalChars: Int,
     val error: VoiceDictationError? = null,
-    val unsupportedCharsEncountered: List<Char> = emptyList()
+    val unsupportedCharsEncountered: List<Char> = emptyList(),
+    val durationMs: Long = 0L
 )
 
 /**
@@ -33,10 +34,10 @@ data class VoiceInsertionResult(
  *   without auto-retrying non-idempotent sends.
  */
 object VoiceDictationInserter {
-    const val WIFI_CHUNK_SIZE = 16
-    const val WIFI_CHUNK_DELAY_MS = 15L
-    const val BT_CHUNK_SIZE = 4
-    const val BT_CHUNK_DELAY_MS = 45L
+    const val WIFI_CHUNK_SIZE = 96
+    const val WIFI_CHUNK_DELAY_MS = 4L
+    const val BT_CHUNK_SIZE = 8
+    const val BT_CHUNK_DELAY_MS = 18L
 
     /**
      * Returns distinct characters in [text] that cannot be directly typed via Bluetooth HID
@@ -104,6 +105,7 @@ object VoiceDictationInserter {
         val chunkDelayMs = if (channel == ConnectionChannel.BLUETOOTH) BT_CHUNK_DELAY_MS else WIFI_CHUNK_DELAY_MS
         val total = cleaned.length
         var transmitted = 0
+        val startNs = System.nanoTime()
 
         val lines = cleaned.split('\n')
         for (lineIdx in lines.indices) {
@@ -116,7 +118,8 @@ object VoiceDictationInserter {
                         transmittedChars = transmitted,
                         totalChars = total,
                         error = VoiceDictationError.DISCONNECTED,
-                        unsupportedCharsEncountered = unsupported
+                        unsupportedCharsEncountered = unsupported,
+                        durationMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
                     )
                 }
                 val end = (offset + chunkSize).coerceAtMost(line.length)
@@ -143,7 +146,8 @@ object VoiceDictationInserter {
                         transmittedChars = transmitted,
                         totalChars = total,
                         error = VoiceDictationError.DISCONNECTED,
-                        unsupportedCharsEncountered = unsupported
+                        unsupportedCharsEncountered = unsupported,
+                        durationMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
                     )
                 }
                 sendVirtualKey("ENTER", KeyboardModifierMask.NONE)
@@ -158,7 +162,8 @@ object VoiceDictationInserter {
             transmittedChars = transmitted,
             totalChars = total,
             error = null,
-            unsupportedCharsEncountered = unsupported
+            unsupportedCharsEncountered = unsupported,
+            durationMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
         )
     }
 }

@@ -96,7 +96,7 @@ class PhaseD46CheckpointCInsertionAndRegressionTest {
 
         assertEquals(DictationInsertionStatus.PARTIALLY_TRANSMITTED, result.status)
         assertEquals(VoiceDictationError.DISCONNECTED, result.error)
-        assertEquals(8, result.transmittedChars)
+        assertEquals(VoiceDictationInserter.BT_CHUNK_SIZE * 2, result.transmittedChars)
         assertEquals(longText.length, result.totalChars)
         assertEquals(2, sentChunks.size)
     }

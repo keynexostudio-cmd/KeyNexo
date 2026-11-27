@@ -84,6 +84,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.RemoteInputStatus
+import com.androidremote.domain.keyboard.KeyTouchSample
 import com.androidremote.domain.keyboard.KeyboardShiftMode
 import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.data.transport.DiscoveredPc
@@ -325,6 +326,7 @@ private fun AndroidRemoteRootScreen(
                 onSelectWordSuggestion = viewModel::onSelectWordSuggestion,
                 onLongPressWordSuggestion = viewModel::onLongPressWordSuggestion,
                 onShiftModeChanged = viewModel::onKeyboardShiftModeChanged,
+                onAlphabeticTouchObserved = viewModel::onAlphabeticTouchObserved,
                 onKeyboardBackgrounded = viewModel::invalidateTypingPredictionContext,
                 isWorkspaceSwapped = isWorkspaceSwapped,
                 onToggleWorkspaceSwap = viewModel::toggleWorkspaceSwap,
@@ -726,6 +728,7 @@ private fun TrackpadWorkspaceView(
     onSelectWordSuggestion: (WordSuggestion) -> Unit,
     onLongPressWordSuggestion: (WordSuggestion) -> Unit,
     onShiftModeChanged: (KeyboardShiftMode) -> Unit,
+    onAlphabeticTouchObserved: (KeyTouchSample) -> Unit,
     onKeyboardBackgrounded: () -> Unit,
     isWorkspaceSwapped: Boolean,
     onToggleWorkspaceSwap: () -> Unit,
@@ -818,6 +821,7 @@ private fun TrackpadWorkspaceView(
                 onSelectSuggestion = onSelectWordSuggestion,
                 onLongPressSuggestion = onLongPressWordSuggestion,
                 onShiftModeChanged = onShiftModeChanged,
+                onAlphabeticTouchObserved = onAlphabeticTouchObserved,
                 onKeyboardBackgrounded = onKeyboardBackgrounded,
                 onTextInput = onKeyboardTextInput,
                 onVirtualKey = onKeyboardVirtualKey,

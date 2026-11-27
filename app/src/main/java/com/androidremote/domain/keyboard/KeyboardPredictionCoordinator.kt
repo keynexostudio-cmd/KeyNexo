@@ -54,6 +54,21 @@ class KeyboardPredictionCoordinator(
         )
     }
 
+    fun onTouchObserved(sample: KeyTouchSample) {
+        tracker.onTouchObserved(sample)
+    }
+
+    fun updateAdaptiveTouchState(
+        adaptiveConfig: AdaptiveTouchConfig,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f
+    ): List<WordSuggestion> {
+        tracker.updateAdaptiveTouchState(adaptiveConfig, offsetX, offsetY)
+        return refreshSuggestions()
+    }
+
+    fun snapshotCurrentWordTouches(): List<KeyTouchSample?> = tracker.snapshotCurrentWordTouches()
+
     fun updateShiftMode(mode: KeyboardShiftMode): List<WordSuggestion> {
         val prevState = tracker.predictionContextState(config)
         val beforeCount = suggestions.size

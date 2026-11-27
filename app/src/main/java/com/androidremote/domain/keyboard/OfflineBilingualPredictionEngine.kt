@@ -166,7 +166,8 @@ class OfflineBilingualPredictionEngine(
         currentWord: String,
         config: KeyboardPredictionConfig,
         maxSuggestions: Int = 3,
-        touchHints: List<TouchCharHint> = emptyList()
+        touchHints: List<TouchCharHint> = emptyList(),
+        touchStrength: TouchCorrectionStrength = TouchCorrectionStrength.LOW
     ): List<WordSuggestion> {
         if (!config.enabled || maxSuggestions <= 0) return emptyList()
         val trimmed = currentWord.trim()
@@ -280,7 +281,8 @@ class OfflineBilingualPredictionEngine(
                 casing = casing,
                 language = config.language,
                 maxResults = maxSuggestions * 3,
-                touchHints = touchHints
+                touchHints = touchHints,
+                touchStrength = touchStrength
             )
             candidates.addAll(corrections)
         }
@@ -402,7 +404,8 @@ class OfflineBilingualPredictionEngine(
         casing: WordCasing,
         language: PredictionLanguage,
         maxResults: Int,
-        touchHints: List<TouchCharHint> = emptyList()
+        touchHints: List<TouchCharHint> = emptyList(),
+        touchStrength: TouchCorrectionStrength = TouchCorrectionStrength.LOW
     ): List<WordSuggestion> {
         val results = ArrayList<WordSuggestion>(maxResults * 2)
 
@@ -517,7 +520,7 @@ class OfflineBilingualPredictionEngine(
                     val distancePenalty = if (dist == 1) 180 else 460
                     val sameFirstCharBonus = if (folded[0] == entry.folded[0]) 95 else 0
                     val proximityBonus = if (dist == 1) singleEditProximityBonus(folded, entry.folded) else 0
-                    val touchBonus = TouchProximityScorer.computeCandidateBonus(entry.folded, touchHints)
+                    val touchBonus = TouchProximityScorer.computeCandidateBonus(entry.folded, touchHints, touchStrength)
                     val score = entry.rankScore + langBonus + sameFirstCharBonus + proximityBonus + touchBonus - distancePenalty
                     results.add(
                         WordSuggestion(

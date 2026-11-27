@@ -55,9 +55,11 @@ import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.MovementSuppressionReason
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
+import com.androidremote.domain.keyboard.AdaptiveTouchConfig
 import com.androidremote.domain.keyboard.EducationalDictionaryEntry
 import com.androidremote.domain.keyboard.EducationalDictionaryRepository
 import com.androidremote.domain.keyboard.HybridVocabularyLearner
+import com.androidremote.domain.keyboard.KeyTouchSample
 import com.androidremote.domain.keyboard.KeyboardPredictionConfig
 import com.androidremote.domain.keyboard.KeyboardPredictionCoordinator
 import com.androidremote.domain.keyboard.KeyboardShiftMode
@@ -67,6 +69,7 @@ import com.androidremote.domain.keyboard.PersonalWordEntry
 import com.androidremote.domain.keyboard.PredictionLanguage
 import com.androidremote.domain.keyboard.RemoteTypingContextTracker
 import com.androidremote.domain.keyboard.SuggestionLifecycleDiagnostic
+import com.androidremote.domain.keyboard.TouchCorrectionStrength
 import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.model.FunctionKeysConfig
 import kotlin.random.Random
@@ -2387,6 +2390,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             KeyboardMode.ALPHANUMERIC -> KeyboardMode.NUMERIC_NAV
             KeyboardMode.NUMERIC_NAV -> KeyboardMode.ALPHANUMERIC
         }
+    }
+
+    fun onAlphabeticTouchObserved(sample: KeyTouchSample) {
+        predictionCoordinator.onTouchObserved(sample)
     }
 
     fun onKeyboardShiftModeChanged(mode: KeyboardShiftMode) {

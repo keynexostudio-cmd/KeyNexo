@@ -63,6 +63,12 @@ class RemoteTypingContextTracker(
     private val engine: WordPredictionEngine = OfflineBilingualPredictionEngine()
 ) {
     private val buffer = StringBuilder(MAX_TRACKED_WORD_LENGTH)
+    private val currentWordTouches = ArrayList<KeyTouchSample?>(MAX_TRACKED_WORD_LENGTH)
+    private var pendingTouchSample: KeyTouchSample? = null
+    private var currentTouchLayoutGeneration: Long = 0L
+    private var adaptiveTouchConfig: AdaptiveTouchConfig = AdaptiveTouchConfig()
+    private var adaptiveOffsetX: Float = 0f
+    private var adaptiveOffsetY: Float = 0f
     private val recentWords = ArrayDeque<String>(MAX_RECENT_WORDS + 1)
     private var synchronized: Boolean = true
     private var hasTrailingSpace: Boolean = false
@@ -86,6 +92,28 @@ class RemoteTypingContextTracker(
     fun updateShiftMode(mode: KeyboardShiftMode) {
         shiftMode = mode
     }
+
+    fun onTouchObserved(sample: KeyTouchSample) {
+        if (sample.layoutGeneration > currentTouchLayoutGeneration) {
+            currentTouchLayoutGeneration = sample.layoutGeneration
+            currentWordTouches.clear()
+        }
+        pendingTouchSample = sample
+    }
+
+    fun updateAdaptiveTouchState(
+        config: AdaptiveTouchConfig,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f
+    ) {
+        adaptiveTouchConfig = config
+        adaptiveOffsetX = offsetX
+        adaptiveOffsetY = offsetY
+    }
+
+    fun currentWordTouchCount(): Int = currentWordTouches.count { it != null }
+
+    internal fun snapshotCurrentWordTouches(): List<KeyTouchSample?> = currentWordTouches.toList()
 
     fun predictionContextState(config: KeyboardPredictionConfig): PredictionContextState {
         if (!synchronized) return PredictionContextState.CONTEXT_INVALIDATED
@@ -161,6 +189,17 @@ class RemoteTypingContextTracker(
                     lastTerminalPhrase = null
                     if (buffer.length < MAX_TRACKED_WORD_LENGTH) {
                         buffer.append(ch)
+                        val sample = pendingTouchSample
+                        pendingTouchSample = null
+                        val matchedSample = if (sample != null &&
+                            sample.tappedChar.equals(ch, ignoreCase = true) &&
+                            sample.layoutGeneration == currentTouchLayoutGeneration
+                        ) {
+                            sample
+                        } else {
+                            null
+                        }
+                        currentWordTouches.add(matchedSample)
                         hasTrailingSpace = false
                         lastSpaceWasAutoInserted = false
                     } else {
@@ -250,8 +289,12 @@ class RemoteTypingContextTracker(
 
         when (normalized) {
             "BACKSPACE" -> {
+                pendingTouchSample = null
                 if (synchronized && buffer.isNotEmpty()) {
                     buffer.deleteCharAt(buffer.length - 1)
+                    if (currentWordTouches.size > buffer.length) {
+                        currentWordTouches.removeAt(currentWordTouches.lastIndex)
+                    }
                     lastAcceptedWordForBackspace = null
                     transientCorrectionUndo = null
                     if (buffer.isEmpty()) {
@@ -323,6 +366,8 @@ class RemoteTypingContextTracker(
      */
     fun invalidateContext(reason: String = "external_invalidation") {
         buffer.clear()
+        currentWordTouches.clear()
+        pendingTouchSample = null
         recentWords.clear()
         hasTrailingSpace = false
         lastSpaceWasAutoInserted = false
@@ -339,7 +384,34 @@ class RemoteTypingContextTracker(
     fun currentSuggestions(config: KeyboardPredictionConfig, maxSuggestions: Int = 3): List<WordSuggestion> {
         if (!config.enabled || !synchronized || maxSuggestions <= 0) return emptyList()
         val raw = when {
-            buffer.isNotEmpty() -> engine.suggestForWord(buffer.toString(), config, maxSuggestions)
+            buffer.isNotEmpty() -> {
+                if (adaptiveTouchConfig.enabled && engine is OfflineBilingualPredictionEngine && currentWordTouches.isNotEmpty()) {
+                    val hints = ArrayList<TouchCharHint>(4)
+                    for (i in currentWordTouches.indices) {
+                        val s = currentWordTouches[i] ?: continue
+                        hints.addAll(
+                            TouchProximityScorer.resolveHintsForSample(
+                                sample = s,
+                                charIndex = i,
+                                currentLayoutGeneration = currentTouchLayoutGeneration,
+                                language = config.language,
+                                strength = adaptiveTouchConfig.strength,
+                                adaptiveOffsetX = adaptiveOffsetX,
+                                adaptiveOffsetY = adaptiveOffsetY
+                            )
+                        )
+                    }
+                    engine.suggestForWord(
+                        currentWord = buffer.toString(),
+                        config = config,
+                        maxSuggestions = maxSuggestions,
+                        touchHints = hints,
+                        touchStrength = adaptiveTouchConfig.strength
+                    )
+                } else {
+                    engine.suggestForWord(buffer.toString(), config, maxSuggestions)
+                }
+            }
             awaitingSentenceStart && lastTerminalPhrase != null && config.nextWordEnabled ->
                 engine.suggestAfterTerminalPhrase(lastTerminalPhrase!!, config, maxSuggestions)
             recentWords.isNotEmpty() && config.nextWordEnabled ->
@@ -407,6 +479,8 @@ class RemoteTypingContextTracker(
             val insertion = if (addSpace) "$suffix " else suffix
 
             buffer.clear()
+            currentWordTouches.clear()
+            pendingTouchSample = null
             lastOpenedPunctuation = null
             if (endsTerminal) {
                 recentWords.clear()
@@ -460,6 +534,8 @@ class RemoteTypingContextTracker(
             }
 
             buffer.clear()
+            currentWordTouches.clear()
+            pendingTouchSample = null
             lastOpenedPunctuation = null
             if (endsTerminal) {
                 recentWords.clear()
@@ -519,6 +595,8 @@ class RemoteTypingContextTracker(
     }
 
     private fun commitBufferToRecent() {
+        currentWordTouches.clear()
+        pendingTouchSample = null
         if (buffer.isNotEmpty()) {
             pushRecentWord(buffer.toString())
             buffer.clear()

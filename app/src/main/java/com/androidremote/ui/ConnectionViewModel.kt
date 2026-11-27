@@ -1233,7 +1233,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      * so stale word-replacement assumptions can never corrupt existing Windows text.
      */
     fun onSpacebarCaretStep(moveRight: Boolean) {
-        invalidateTypingPredictionContext("spacebar_caret_navigation")
+        if (predictionCoordinator.isContextSynchronized || voiceSegmentCommitCoordinator.isOwnershipSynchronized) {
+            invalidateTypingPredictionContext("spacebar_caret_navigation")
+        }
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         val keyCode = if (moveRight) "RIGHT" else "LEFT"

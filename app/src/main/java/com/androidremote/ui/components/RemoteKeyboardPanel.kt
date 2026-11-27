@@ -3077,6 +3077,7 @@ private fun SpacebarCaretKeyButton(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current.density.coerceAtLeast(1f)
+    val scope = rememberCoroutineScope()
     val controller = remember { SpacebarCaretGestureController() }
     val currentEnabled by rememberUpdatedState(enabled)
     val currentConfig by rememberUpdatedState(caretConfig)
@@ -3086,6 +3087,54 @@ private fun SpacebarCaretKeyButton(
 
     var isPressed by remember { mutableStateOf(false) }
     var isNavigating by remember { mutableStateOf(false) }
+    var edgeDirection by remember { mutableStateOf(0) }
+    var edgeTickerJob by remember { mutableStateOf<Job?>(null) }
+
+    fun stopEdgeTicker() {
+        edgeTickerJob?.cancel()
+        edgeTickerJob = null
+        edgeDirection = 0
+    }
+
+    // Stop immediately on disconnect or when disabled
+    LaunchedEffect(enabled, caretConfig.enabled) {
+        if (!enabled || !caretConfig.enabled) {
+            stopEdgeTicker()
+            controller.onTouchEnd(wasCancelled = true)
+            isPressed = false
+            isNavigating = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            stopEdgeTicker()
+            controller.onTouchEnd(wasCancelled = true)
+        }
+    }
+
+    fun startEdgeTickerIfNeeded() {
+        if (edgeTickerJob?.isActive == true) return
+        edgeTickerJob = scope.launch {
+            var lastTickMs = SystemClock.elapsedRealtime()
+            while (isActive && currentEnabled && controller.navigating) {
+                delay(SpacebarCaretGestureController.EDGE_TICK_INTERVAL_MS)
+                if (!currentEnabled || !controller.navigating) break
+                val nowMs = SystemClock.elapsedRealtime()
+                val dtMs = (nowMs - lastTickMs).coerceAtLeast(1L)
+                lastTickMs = nowMs
+                val steps = controller.onEdgeHoldTick(dtMs, currentConfig)
+                edgeDirection = controller.activeEdgeDirection
+                if (steps != 0) {
+                    val moveRight = steps > 0
+                    repeat(kotlin.math.abs(steps)) {
+                        currentOnCaretStep(moveRight)
+                    }
+                }
+            }
+            edgeDirection = 0
+        }
+    }
 
     val containerColor = when {
         !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
@@ -3107,28 +3156,37 @@ private fun SpacebarCaretKeyButton(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (!currentEnabled) return@awaitEachGesture
+                    val widthPx = size.width.toFloat().coerceAtLeast(1f)
                     isPressed = true
                     isNavigating = false
-                    controller.onTouchDown()
+                    edgeDirection = 0
+                    controller.onTouchDown((down.position.x / widthPx).coerceIn(0f, 1f))
                     currentOnPressHaptic()
 
                     var wasCancelled = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                            ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) {
-                            if (change != null && change.isConsumed) {
-                                wasCancelled = true
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                            if (change == null || !change.pressed || !currentEnabled) {
+                                if (change != null && change.isConsumed) {
+                                    wasCancelled = true
+                                }
+                                break
                             }
-                            break
-                        }
-                        val dxPx = change.position.x - change.previousPosition.x
-                        if (dxPx != 0f) {
-                            val stepRes = controller.onHorizontalDrag(dxPx / density, currentConfig)
+                            val xNorm = (change.position.x / widthPx).coerceIn(0f, 1f)
+                            val dxPx = change.position.x - change.previousPosition.x
+                            val stepRes = controller.onHorizontalDrag(
+                                deltaDp = dxPx / density,
+                                config = currentConfig,
+                                xNormalized = xNorm
+                            )
                             if (stepRes.isNavigating) {
                                 isNavigating = true
+                                edgeDirection = controller.activeEdgeDirection
                                 change.consume()
+                                startEdgeTickerIfNeeded()
                                 val count = kotlin.math.abs(stepRes.steps)
                                 val moveRight = stepRes.steps > 0
                                 repeat(count) {
@@ -3136,13 +3194,14 @@ private fun SpacebarCaretKeyButton(
                                 }
                             }
                         }
-                    }
-
-                    val shouldEmitSpace = controller.onTouchEnd(wasCancelled)
-                    isPressed = false
-                    isNavigating = false
-                    if (shouldEmitSpace && currentEnabled) {
-                        currentOnSpaceTap()
+                    } finally {
+                        stopEdgeTicker()
+                        val shouldEmitSpace = controller.onTouchEnd(wasCancelled)
+                        isPressed = false
+                        isNavigating = false
+                        if (shouldEmitSpace && currentEnabled) {
+                            currentOnSpaceTap()
+                        }
                     }
                 }
             },
@@ -3152,8 +3211,14 @@ private fun SpacebarCaretKeyButton(
         border = BorderStroke(if (isNavigating) 1.5.dp else 1.dp, borderColor)
     ) {
         Box(contentAlignment = Alignment.Center) {
+            val displayLabel = when {
+                !isNavigating -> label
+                edgeDirection < 0 -> "◄◄  $label"
+                edgeDirection > 0 -> "$label  ►►"
+                else -> "◄  $label  ►"
+            }
             Text(
-                text = if (isNavigating) "◄  $label  ►" else label,
+                text = displayLabel,
                 fontSize = fontSize,
                 fontWeight = if (isNavigating) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,

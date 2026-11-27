@@ -22,6 +22,7 @@ class HybridVocabularyLearner(
     private val repetitionThreshold: Int = DEFAULT_REPETITION_THRESHOLD
 ) {
     private val observations = LinkedHashMap<String, Int>(MAX_OBSERVATIONS)
+    private val preferredSpellings = HashMap<String, String>(MAX_OBSERVATIONS)
     private var lastObservedKey: String? = null
     private var lastObservedRaw: String? = null
 
@@ -38,6 +39,7 @@ class HybridVocabularyLearner(
 
     fun clearObservations() {
         observations.clear()
+        preferredSpellings.clear()
         lastObservedKey = null
         lastObservedRaw = null
     }
@@ -66,19 +68,42 @@ class HybridVocabularyLearner(
 
         if (observations.size >= MAX_OBSERVATIONS && !observations.containsKey(key)) {
             val oldest = observations.keys.firstOrNull()
-            if (oldest != null) observations.remove(oldest)
+            if (oldest != null) {
+                observations.remove(oldest)
+                preferredSpellings.remove(oldest)
+            }
         }
+
+        // Preserve the most informative canonical spelling across case variants (MIXED_CASE > TITLE_PROPER > ORDINARY)
+        val existingSpelling = preferredSpellings[key]
+        val chosenSpelling = choosePreferredSpelling(existingSpelling, cleaned)
+        preferredSpellings[key] = chosenSpelling
 
         val nextCount = (observations[key] ?: 0) + 1
         observations[key] = nextCount
         lastObservedKey = key
-        lastObservedRaw = cleaned
+        lastObservedRaw = chosenSpelling
 
         if (nextCount >= repetitionThreshold) {
             observations.remove(key)
-            return personalDictionary.addWord(cleaned, languageCode)
+            preferredSpellings.remove(key)
+            return personalDictionary.addWord(chosenSpelling, languageCode)
         }
         return false
+    }
+
+    private fun choosePreferredSpelling(existing: String?, incoming: String): String {
+        if (existing == null) return incoming
+        val existingStyle = CapitalizationEngine.classifyCanonicalCaseStyle(existing)
+        val incomingStyle = CapitalizationEngine.classifyCanonicalCaseStyle(incoming)
+        return when {
+            existingStyle == CanonicalCaseStyle.MIXED_CASE -> existing
+            incomingStyle == CanonicalCaseStyle.MIXED_CASE -> incoming
+            existingStyle == CanonicalCaseStyle.TITLE_PROPER && incomingStyle == CanonicalCaseStyle.ALL_CAPS_ACRONYM -> existing
+            incomingStyle == CanonicalCaseStyle.TITLE_PROPER && existingStyle == CanonicalCaseStyle.ALL_CAPS_ACRONYM -> incoming
+            existingStyle == CanonicalCaseStyle.ORDINARY && incomingStyle == CanonicalCaseStyle.ALL_CAPS_ACRONYM -> existing
+            else -> existing
+        }
     }
 
     /**

@@ -93,7 +93,8 @@ data class WordSuggestion(
     val score: Int,
     val replacesCurrentWord: Boolean = true,
     val kind: SuggestionKind = SuggestionKind.COMPLETION,
-    val isUnknownTypedWord: Boolean = false
+    val isUnknownTypedWord: Boolean = false,
+    val caseStyle: CanonicalCaseStyle = CanonicalCaseStyle.ORDINARY
 )
 
 /**

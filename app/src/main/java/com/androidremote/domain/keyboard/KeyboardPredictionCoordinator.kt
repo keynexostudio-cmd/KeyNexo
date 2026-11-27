@@ -50,6 +50,18 @@ class KeyboardPredictionCoordinator(
         )
     }
 
+    fun updateShiftMode(mode: KeyboardShiftMode): List<WordSuggestion> {
+        val prevState = tracker.predictionContextState(config)
+        val beforeCount = suggestions.size
+        stateGeneration++
+        tracker.updateShiftMode(mode)
+        return refreshInternal(
+            selectedKind = null,
+            previousState = prevState,
+            candidatesBefore = beforeCount
+        )
+    }
+
     fun onTextCommitted(text: String): List<WordSuggestion> {
         val prevState = tracker.predictionContextState(config)
         val beforeCount = suggestions.size

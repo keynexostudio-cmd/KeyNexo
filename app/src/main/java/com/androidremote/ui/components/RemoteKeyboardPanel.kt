@@ -64,6 +64,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.androidremote.R
 import com.androidremote.domain.input.FnLayerState
 import com.androidremote.domain.input.FunctionKeysController
+import com.androidremote.domain.keyboard.KeyboardShiftMode
 import com.androidremote.domain.keyboard.KeyboardTopRowLayoutSpec
 import com.androidremote.domain.keyboard.TopRowBandMode
 import com.androidremote.domain.keyboard.WordSuggestion
@@ -197,6 +198,7 @@ fun RemoteKeyboardPanel(
     wordSuggestions: List<WordSuggestion> = emptyList(),
     onSelectSuggestion: (WordSuggestion) -> Unit = {},
     onLongPressSuggestion: (WordSuggestion) -> Unit = {},
+    onShiftModeChanged: (KeyboardShiftMode) -> Unit = {},
     onKeyboardBackgrounded: () -> Unit = {},
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
@@ -342,6 +344,15 @@ fun RemoteKeyboardPanel(
                 triggerReleaseHaptic(keyTag = "SHIFT", testLocation = "INSIDE")
             }
         }
+    }
+
+    LaunchedEffect(shiftState) {
+        val mapped = when (shiftState) {
+            ShiftState.OFF -> KeyboardShiftMode.OFF
+            ShiftState.ONE_SHOT -> KeyboardShiftMode.ONE_SHOT
+            ShiftState.LOCKED -> KeyboardShiftMode.LOCKED
+        }
+        onShiftModeChanged(mapped)
     }
 
     LaunchedEffect(isConnected) {

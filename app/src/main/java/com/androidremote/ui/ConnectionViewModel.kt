@@ -60,6 +60,7 @@ import com.androidremote.domain.keyboard.EducationalDictionaryRepository
 import com.androidremote.domain.keyboard.HybridVocabularyLearner
 import com.androidremote.domain.keyboard.KeyboardPredictionConfig
 import com.androidremote.domain.keyboard.KeyboardPredictionCoordinator
+import com.androidremote.domain.keyboard.KeyboardShiftMode
 import com.androidremote.domain.keyboard.LocalPersonalDictionary
 import com.androidremote.domain.keyboard.OfflineBilingualPredictionEngine
 import com.androidremote.domain.keyboard.PersonalWordEntry
@@ -239,13 +240,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _keyboardPredictionConfig = MutableStateFlow(loadKeyboardPredictionConfigFromPrefs())
     val keyboardPredictionConfig: StateFlow<KeyboardPredictionConfig> = _keyboardPredictionConfig.asStateFlow()
+    private val predictionEngine = OfflineBilingualPredictionEngine()
     private val personalDictionary = LocalPersonalDictionary(
         initialEnabled = prefs.getBoolean(KEY_PERSONAL_DICT_ENABLED, false),
         initialSerialized = prefs.getString(KEY_PERSONAL_DICT_WORDS, "").orEmpty(),
+        isOrdinaryBaseWord = { word ->
+            predictionEngine.isKnownWord(word, PredictionLanguage.SPANISH_FIRST)
+        },
         onPersist = { serialized ->
             prefs.edit().putString(KEY_PERSONAL_DICT_WORDS, serialized).apply()
         }
-    )
+    ).also { dict ->
+        predictionEngine.setPersonalizedProvider(dict)
+    }
     private val _personalDictionaryEnabled = MutableStateFlow(personalDictionary.isEnabled)
     val personalDictionaryEnabled: StateFlow<Boolean> = _personalDictionaryEnabled.asStateFlow()
     private val _autoLearningEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_LEARNING_ENABLED, false))
@@ -253,7 +260,6 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val _personalDictionaryWords = MutableStateFlow(personalDictionary.allWords())
     val personalDictionaryWords: StateFlow<List<PersonalWordEntry>> = _personalDictionaryWords.asStateFlow()
 
-    private val predictionEngine = OfflineBilingualPredictionEngine(personalizedProvider = personalDictionary)
     private val hybridLearner = HybridVocabularyLearner(
         personalDictionary = personalDictionary,
         isKnownInBaseLexicon = { word ->
@@ -2381,6 +2387,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             KeyboardMode.ALPHANUMERIC -> KeyboardMode.NUMERIC_NAV
             KeyboardMode.NUMERIC_NAV -> KeyboardMode.ALPHANUMERIC
         }
+    }
+
+    fun onKeyboardShiftModeChanged(mode: KeyboardShiftMode) {
+        publishPredictionState(predictionCoordinator.updateShiftMode(mode))
     }
 
     fun onKeyboardTextInput(text: String) {

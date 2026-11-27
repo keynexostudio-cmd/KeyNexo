@@ -73,6 +73,7 @@ class RemoteTypingContextTracker(
     private var lastOpenedPunctuation: Char? = null
     private var awaitingSentenceStart: Boolean = false
     private var lastTerminalPhrase: String? = null
+    private var shiftMode: KeyboardShiftMode = KeyboardShiftMode.OFF
     private var lastInvalidationReason: String? = null
 
     val currentWord: String get() = if (synchronized) buffer.toString() else ""
@@ -81,6 +82,10 @@ class RemoteTypingContextTracker(
     val isAutoSpaceActive: Boolean get() = synchronized && hasTrailingSpace && lastSpaceWasAutoInserted
     val pendingCorrectionUndo: CorrectionUndoState? get() = if (synchronized) transientCorrectionUndo else null
     val invalidationReason: String? get() = lastInvalidationReason
+
+    fun updateShiftMode(mode: KeyboardShiftMode) {
+        shiftMode = mode
+    }
 
     fun predictionContextState(config: KeyboardPredictionConfig): PredictionContextState {
         if (!synchronized) return PredictionContextState.CONTEXT_INVALIDATED
@@ -339,8 +344,29 @@ class RemoteTypingContextTracker(
                 engine.suggestNext(recentWords.toList(), config, maxSuggestions)
             else -> emptyList()
         }
-        // Phase D.4.1.2: strict single-word invariant at tracker boundary
-        return raw.filter { SingleWordValidator.isSingleWord(it.text) }.take(maxSuggestions)
+        // Phase D.4.1.2 + D.4.4: strict single-word invariant + context-aware capitalization at presentation stage
+        val typedPrefix = buffer.toString()
+        val seen = HashSet<String>(maxSuggestions * 2)
+        return raw
+            .filter { SingleWordValidator.isSingleWord(it.text) }
+            .map { suggestion ->
+                val effectiveCaseStyle = if (suggestion.isUnknownTypedWord) {
+                    CapitalizationEngine.classifyCanonicalCaseStyle(suggestion.text)
+                } else {
+                    suggestion.caseStyle
+                }
+                val formatted = CapitalizationEngine.formatForContext(
+                    canonicalWord = suggestion.text,
+                    caseStyle = effectiveCaseStyle,
+                    typedPrefix = typedPrefix,
+                    shiftMode = shiftMode,
+                    isSentenceStart = awaitingSentenceStart,
+                    isContextSynchronized = synchronized
+                )
+                suggestion.copy(text = formatted, caseStyle = effectiveCaseStyle)
+            }
+            .filter { seen.add(it.text.lowercase(Locale("es", "ES"))) }
+            .take(maxSuggestions)
     }
 
     /**

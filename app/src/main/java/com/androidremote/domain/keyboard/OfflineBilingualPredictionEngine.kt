@@ -181,7 +181,14 @@ class OfflineBilingualPredictionEngine(
         // 0. Optional user-authorized local personalized dictionary (highest priority when enabled)
         personalizedProvider?.lookupPrefix(trimmed, maxSuggestions)?.forEach { p ->
             if (SingleWordValidator.isSingleWord(p.text)) {
-                val formatted = applyCasing(p.text, casing)
+                val formatted = CapitalizationEngine.formatForContext(
+                    canonicalWord = p.text,
+                    caseStyle = p.caseStyle,
+                    typedPrefix = trimmed,
+                    shiftMode = KeyboardShiftMode.OFF,
+                    isSentenceStart = false,
+                    isContextSynchronized = true
+                )
                 if (formatted != trimmed) {
                     candidates.add(p.copy(text = formatted, replacesCurrentWord = true))
                 }

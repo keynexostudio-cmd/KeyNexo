@@ -56,6 +56,7 @@ import com.androidremote.domain.input.MovementSuppressionReason
 import com.androidremote.domain.input.PointerMovementProcessor
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.keyboard.AdaptiveTouchConfig
+import com.androidremote.domain.keyboard.AdaptiveTouchOffsetModel
 import com.androidremote.domain.keyboard.EducationalDictionaryEntry
 import com.androidremote.domain.keyboard.EducationalDictionaryRepository
 import com.androidremote.domain.keyboard.HybridVocabularyLearner
@@ -243,6 +244,16 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _keyboardPredictionConfig = MutableStateFlow(loadKeyboardPredictionConfigFromPrefs())
     val keyboardPredictionConfig: StateFlow<KeyboardPredictionConfig> = _keyboardPredictionConfig.asStateFlow()
+    private val _adaptiveTouchConfig = MutableStateFlow(loadAdaptiveTouchConfigFromPrefs())
+    val adaptiveTouchConfig: StateFlow<AdaptiveTouchConfig> = _adaptiveTouchConfig.asStateFlow()
+    private val adaptiveTouchOffsetModel = AdaptiveTouchOffsetModel(
+        initialSerialized = prefs.getString(KEY_ADAPTIVE_TOUCH_OFFSETS, "").orEmpty(),
+        onPersist = { serialized ->
+            prefs.edit().putString(KEY_ADAPTIVE_TOUCH_OFFSETS, serialized).apply()
+        }
+    )
+    private val _adaptiveTouchSampleCount = MutableStateFlow(adaptiveTouchOffsetModel.sampleCount)
+    val adaptiveTouchSampleCount: StateFlow<Int> = _adaptiveTouchSampleCount.asStateFlow()
     private val predictionEngine = OfflineBilingualPredictionEngine()
     private val personalDictionary = LocalPersonalDictionary(
         initialEnabled = prefs.getBoolean(KEY_PERSONAL_DICT_ENABLED, false),
@@ -276,6 +287,13 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         RemoteTypingContextTracker(predictionEngine)
     ).apply {
         updateConfig(_keyboardPredictionConfig.value)
+        val touchCfg = _adaptiveTouchConfig.value
+        val useOffsets = touchCfg.enabled && touchCfg.personalizedLearningEnabled
+        updateAdaptiveTouchState(
+            adaptiveConfig = touchCfg,
+            offsetX = if (useOffsets) adaptiveTouchOffsetModel.meanOffsetX else 0f,
+            offsetY = if (useOffsets) adaptiveTouchOffsetModel.meanOffsetY else 0f
+        )
     }
     private val _wordSuggestions = MutableStateFlow<List<WordSuggestion>>(emptyList())
     val wordSuggestions: StateFlow<List<WordSuggestion>> = _wordSuggestions.asStateFlow()
@@ -1038,6 +1056,56 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         _keyboardPredictionConfig.value = updated
         prefs.edit().putBoolean(KEY_KEYBOARD_PREDICTION_SPELLING, enabled).apply()
         publishPredictionState(predictionCoordinator.updateConfig(updated))
+    }
+
+    private fun loadAdaptiveTouchConfigFromPrefs(): AdaptiveTouchConfig = AdaptiveTouchConfig(
+        enabled = prefs.getBoolean(KEY_ADAPTIVE_TOUCH_ENABLED, AdaptiveTouchConfig.DEFAULT_ENABLED),
+        strength = TouchCorrectionStrength.fromPrefValue(
+            prefs.getString(KEY_ADAPTIVE_TOUCH_STRENGTH, TouchCorrectionStrength.DEFAULT.prefValue)
+        ),
+        personalizedLearningEnabled = prefs.getBoolean(
+            KEY_ADAPTIVE_TOUCH_LEARNING,
+            AdaptiveTouchConfig.DEFAULT_PERSONALIZED_LEARNING_ENABLED
+        )
+    )
+
+    private fun syncAdaptiveTouchState() {
+        val cfg = _adaptiveTouchConfig.value
+        val useOffsets = cfg.enabled && cfg.personalizedLearningEnabled
+        publishPredictionState(
+            predictionCoordinator.updateAdaptiveTouchState(
+                adaptiveConfig = cfg,
+                offsetX = if (useOffsets) adaptiveTouchOffsetModel.meanOffsetX else 0f,
+                offsetY = if (useOffsets) adaptiveTouchOffsetModel.meanOffsetY else 0f
+            )
+        )
+    }
+
+    fun updateAdaptiveTouchEnabled(enabled: Boolean) {
+        val updated = _adaptiveTouchConfig.value.copy(enabled = enabled)
+        _adaptiveTouchConfig.value = updated
+        prefs.edit().putBoolean(KEY_ADAPTIVE_TOUCH_ENABLED, enabled).apply()
+        syncAdaptiveTouchState()
+    }
+
+    fun updateAdaptiveTouchStrength(strength: TouchCorrectionStrength) {
+        val updated = _adaptiveTouchConfig.value.copy(strength = strength)
+        _adaptiveTouchConfig.value = updated
+        prefs.edit().putString(KEY_ADAPTIVE_TOUCH_STRENGTH, strength.prefValue).apply()
+        syncAdaptiveTouchState()
+    }
+
+    fun updateAdaptiveTouchLearningEnabled(enabled: Boolean) {
+        val updated = _adaptiveTouchConfig.value.copy(personalizedLearningEnabled = enabled)
+        _adaptiveTouchConfig.value = updated
+        prefs.edit().putBoolean(KEY_ADAPTIVE_TOUCH_LEARNING, enabled).apply()
+        syncAdaptiveTouchState()
+    }
+
+    fun resetAdaptiveTouchLearning() {
+        adaptiveTouchOffsetModel.reset()
+        _adaptiveTouchSampleCount.value = 0
+        syncAdaptiveTouchState()
     }
 
     fun updatePersonalDictionaryEnabled(enabled: Boolean) {
@@ -2433,6 +2501,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun onSelectWordSuggestion(suggestion: WordSuggestion) {
         val transport = transportRef.value ?: return
         val connected = _connectionState.value is ConnectionState.Connected
+        val typedWordBefore = predictionCoordinator.currentWordSnapshot()
+        val touchesBefore = predictionCoordinator.snapshotCurrentWordTouches()
         val applied = predictionCoordinator.onSelectSuggestion(
             suggestion = suggestion,
             isConnected = connected,
@@ -2442,6 +2512,22 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (applied != null) {
             if (applied.kind == com.androidremote.domain.keyboard.SuggestionKind.SPELLING_CORRECTION) {
                 hybridLearner.vetoLastObservation()
+                val touchCfg = _adaptiveTouchConfig.value
+                if (touchCfg.enabled && touchCfg.personalizedLearningEnabled) {
+                    if (adaptiveTouchOffsetModel.recordConfirmedCorrection(
+                            typedWord = typedWordBefore,
+                            acceptedWord = applied.appliedWord,
+                            wordTouches = touchesBefore
+                        )
+                    ) {
+                        _adaptiveTouchSampleCount.value = adaptiveTouchOffsetModel.sampleCount
+                        predictionCoordinator.updateAdaptiveTouchState(
+                            adaptiveConfig = touchCfg,
+                            offsetX = adaptiveTouchOffsetModel.meanOffsetX,
+                            offsetY = adaptiveTouchOffsetModel.meanOffsetY
+                        )
+                    }
+                }
             } else if (suggestion.isUnknownTypedWord) {
                 val lang = when (_keyboardPredictionConfig.value.language) {
                     PredictionLanguage.ENGLISH_FIRST, PredictionLanguage.ENGLISH_ONLY -> "en"
@@ -3098,6 +3184,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_PERSONAL_DICT_ENABLED = "keyboard_personal_dict_enabled"
         private const val KEY_PERSONAL_DICT_WORDS = "keyboard_personal_dict_words"
         private const val KEY_AUTO_LEARNING_ENABLED = "keyboard_auto_learning_enabled"
+        private const val KEY_ADAPTIVE_TOUCH_ENABLED = "keyboard_adaptive_touch_enabled"
+        private const val KEY_ADAPTIVE_TOUCH_STRENGTH = "keyboard_adaptive_touch_strength"
+        private const val KEY_ADAPTIVE_TOUCH_LEARNING = "keyboard_adaptive_touch_learning"
+        private const val KEY_ADAPTIVE_TOUCH_OFFSETS = "keyboard_adaptive_touch_offsets"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 16L
         private const val CLICK_DEBOUNCE_MS = 100L

@@ -457,4 +457,13 @@
     <string name="kb_edu_close">Close</string>
     <string name="kb_edu_add_unknown_title">Add to personal dictionary</string>
     <string name="kb_edu_add_unknown_body">Save \"%1$s\" locally in your private personal dictionary?</string>
+    <string name="kb_touch_intel_label">Adaptive touch intelligence</string>
+    <string name="kb_touch_intel_desc">Uses nearby-key touch proximity to rank spelling suggestions better. Never auto-replaces typed characters.</string>
+    <string name="kb_touch_strength_label">Touch correction strength</string>
+    <string name="kb_touch_strength_low">Low</string>
+    <string name="kb_touch_strength_medium">Medium</string>
+    <string name="kb_touch_strength_high">High</string>
+    <string name="kb_touch_learn_label">Personalized touch learning</string>
+    <string name="kb_touch_learn_desc">Off by default. Adapts only two bounded touch-offset values locally from confirmed spelling suggestions; never stores typed text.</string>
+    <string name="kb_touch_learn_reset">Reset touch learning</string>
 </resources>

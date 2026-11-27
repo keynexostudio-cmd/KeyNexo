@@ -457,4 +457,13 @@
     <string name="kb_edu_close">Cerrar</string>
     <string name="kb_edu_add_unknown_title">Añadir al diccionario personal</string>
     <string name="kb_edu_add_unknown_body">¿Guardar \"%1$s\" localmente en tu diccionario personal privado?</string>
+    <string name="kb_touch_intel_label">Inteligencia táctil adaptativa</string>
+    <string name="kb_touch_intel_desc">Usa la proximidad del toque entre teclas vecinas para ordenar mejor las sugerencias ortográficas. Nunca reemplaza letras automáticamente.</string>
+    <string name="kb_touch_strength_label">Intensidad de corrección táctil</string>
+    <string name="kb_touch_strength_low">Baja</string>
+    <string name="kb_touch_strength_medium">Media</string>
+    <string name="kb_touch_strength_high">Alta</string>
+    <string name="kb_touch_learn_label">Aprendizaje táctil personalizado</string>
+    <string name="kb_touch_learn_desc">Desactivado por defecto. Adapta solo dos valores numéricos acotados de desplazamiento local tras correcciones confirmadas; nunca guarda texto.</string>
+    <string name="kb_touch_learn_reset">Restablecer aprendizaje táctil</string>
 </resources>

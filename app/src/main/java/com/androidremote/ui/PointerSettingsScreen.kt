@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidremote.R
 import com.androidremote.data.transport.ConnectionChannel
+import com.androidremote.domain.keyboard.TouchCorrectionStrength
 import com.androidremote.domain.model.AppAccentTheme
 import com.androidremote.domain.model.AppAppearanceMode
 import com.androidremote.domain.model.AppLanguage
@@ -457,6 +458,8 @@ fun KeyboardSettingsSection(
     val backspaceRepeatConfig by viewModel.backspaceRepeatConfig.collectAsState()
     val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
     val predictionConfig by viewModel.keyboardPredictionConfig.collectAsState()
+    val adaptiveTouchConfig by viewModel.adaptiveTouchConfig.collectAsState()
+    val adaptiveTouchSampleCount by viewModel.adaptiveTouchSampleCount.collectAsState()
     val personalDictEnabled by viewModel.personalDictionaryEnabled.collectAsState()
     val autoLearningEnabled by viewModel.autoLearningEnabled.collectAsState()
     var newPersonalWordInput by remember { mutableStateOf("") }
@@ -744,6 +747,77 @@ fun KeyboardSettingsSection(
                     checked = predictionConfig.spellingCorrectionEnabled,
                     onCheckedChange = viewModel::updateKeyboardPredictionSpellingEnabled
                 )
+                SettingToggleRow(
+                    label = stringResource(R.string.kb_touch_intel_label),
+                    description = stringResource(R.string.kb_touch_intel_desc),
+                    checked = adaptiveTouchConfig.enabled,
+                    onCheckedChange = viewModel::updateAdaptiveTouchEnabled
+                )
+                if (adaptiveTouchConfig.enabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.kb_touch_strength_label),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TouchCorrectionStrength.entries.forEach { preset ->
+                                val isSelected = preset == adaptiveTouchConfig.strength
+                                val label = when (preset) {
+                                    TouchCorrectionStrength.LOW -> stringResource(R.string.kb_touch_strength_low)
+                                    TouchCorrectionStrength.MEDIUM -> stringResource(R.string.kb_touch_strength_medium)
+                                    TouchCorrectionStrength.HIGH -> stringResource(R.string.kb_touch_strength_high)
+                                }
+                                Button(
+                                    onClick = { viewModel.updateAdaptiveTouchStrength(preset) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                        contentColor = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                ) {
+                                    Text(
+                                        text = if (isSelected) "✓ $label" else label,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    SettingToggleRow(
+                        label = stringResource(R.string.kb_touch_learn_label),
+                        description = stringResource(R.string.kb_touch_learn_desc),
+                        checked = adaptiveTouchConfig.personalizedLearningEnabled,
+                        onCheckedChange = viewModel::updateAdaptiveTouchLearningEnabled
+                    )
+                    if (adaptiveTouchConfig.personalizedLearningEnabled || adaptiveTouchSampleCount > 0) {
+                        OutlinedButton(
+                            onClick = viewModel::resetAdaptiveTouchLearning,
+                            enabled = adaptiveTouchSampleCount > 0,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(R.string.kb_touch_learn_reset))
+                        }
+                    }
+                }
                 SettingToggleRow(
                     label = stringResource(R.string.kb_pred_personal_label),
                     description = stringResource(R.string.kb_pred_personal_desc),

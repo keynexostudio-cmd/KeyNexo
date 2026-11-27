@@ -69,6 +69,8 @@ class KeyboardPredictionCoordinator(
 
     fun snapshotCurrentWordTouches(): List<KeyTouchSample?> = tracker.snapshotCurrentWordTouches()
 
+    fun currentWordSnapshot(): String = tracker.currentWord
+
     fun updateShiftMode(mode: KeyboardShiftMode): List<WordSuggestion> {
         val prevState = tracker.predictionContextState(config)
         val beforeCount = suggestions.size

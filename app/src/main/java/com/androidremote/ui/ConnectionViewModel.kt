@@ -33,6 +33,7 @@ import com.androidremote.data.transport.PingState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.data.transport.RemoteTransport
 import com.androidremote.data.transport.WifiTcpTransport
+import com.androidremote.data.voice.AndroidSpeechRecognizerController
 import com.androidremote.domain.connection.AutoReconnectCoordinator
 import com.androidremote.domain.connection.ReconnectDecision
 import com.androidremote.domain.connection.ReconnectFailureKind
@@ -72,6 +73,12 @@ import com.androidremote.domain.keyboard.RemoteTypingContextTracker
 import com.androidremote.domain.keyboard.SuggestionLifecycleDiagnostic
 import com.androidremote.domain.keyboard.TouchCorrectionStrength
 import com.androidremote.domain.keyboard.WordSuggestion
+import com.androidremote.domain.hid.HidKeyboardLayoutMapper
+import com.androidremote.domain.voice.DictationLanguageMode
+import com.androidremote.domain.voice.VoiceDictationError
+import com.androidremote.domain.voice.VoiceDictationPhase
+import com.androidremote.domain.voice.VoiceDictationStateMachine
+import com.androidremote.domain.voice.VoiceDictationUiState
 import com.androidremote.domain.model.FunctionKeysConfig
 import kotlin.random.Random
 import com.androidremote.domain.model.AppAccentTheme
@@ -301,6 +308,21 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val lastPredictionDiagnostic: StateFlow<SuggestionLifecycleDiagnostic?> = _lastPredictionDiagnostic.asStateFlow()
     private val _wordInspectionDialog = MutableStateFlow<WordInspectionDialogState?>(null)
     val wordInspectionDialog: StateFlow<WordInspectionDialogState?> = _wordInspectionDialog.asStateFlow()
+
+    // Fase D.4.6: dictado por voz accesible (nunca guarda audio ni historial de transcripciones)
+    private val speechRecognizerController = AndroidSpeechRecognizerController(application.applicationContext)
+    private val voiceDictationStateMachine = VoiceDictationStateMachine(
+        initialCapability = speechRecognizerController.detectCapability(),
+        initialLanguageMode = DictationLanguageMode.fromPrefValue(
+            prefs.getString(KEY_DICTATION_LANGUAGE, DictationLanguageMode.DEFAULT.prefValue)
+        ),
+        initialNetworkConsent = prefs.getBoolean(KEY_DICTATION_NETWORK_CONSENT, false)
+    ).apply {
+        updatePunctuationCommandsEnabled(prefs.getBoolean(KEY_DICTATION_PUNCTUATION, true))
+    }
+    private val _voiceDictationState = MutableStateFlow(voiceDictationStateMachine.state)
+    val voiceDictationState: StateFlow<VoiceDictationUiState> = _voiceDictationState.asStateFlow()
+    private var voiceInsertionJob: Job? = null
 
     init {
         // Fases D.4.2 / D.4.3: carga asíncrona en hilo IO de diccionarios offline (48k palabras + educativo)
@@ -1106,6 +1128,222 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         adaptiveTouchOffsetModel.reset()
         _adaptiveTouchSampleCount.value = 0
         syncAdaptiveTouchState()
+    }
+
+    // --- Dictado por voz accesible (Fase D.4.6) ---
+
+    private fun publishVoiceState(next: VoiceDictationUiState) {
+        val withUnsupported = if (_selectedChannel.value == ConnectionChannel.BLUETOOTH && next.draftTranscript.isNotEmpty()) {
+            val layout = _hidKeyboardLayout.value
+            val unsupported = next.draftTranscript
+                .filter { ch -> ch != '\n' && ch != '\r' && HidKeyboardLayoutMapper.mapUnicodeText(ch.toString(), layout).isEmpty() }
+                .toList()
+                .distinct()
+            voiceDictationStateMachine.updateUnsupportedBluetoothChars(unsupported)
+        } else {
+            if (next.unsupportedBluetoothChars.isNotEmpty()) {
+                voiceDictationStateMachine.updateUnsupportedBluetoothChars(emptyList())
+            } else {
+                next
+            }
+        }
+        _voiceDictationState.value = withUnsupported
+    }
+
+    private fun refreshVoiceCapability() {
+        val cap = speechRecognizerController.detectCapability()
+        publishVoiceState(voiceDictationStateMachine.updateCapability(cap))
+    }
+
+    fun updateDictationLanguageMode(mode: DictationLanguageMode) {
+        prefs.edit().putString(KEY_DICTATION_LANGUAGE, mode.prefValue).apply()
+        publishVoiceState(voiceDictationStateMachine.updateLanguageMode(mode))
+    }
+
+    fun updateDictationPunctuationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DICTATION_PUNCTUATION, enabled).apply()
+        publishVoiceState(voiceDictationStateMachine.updatePunctuationCommandsEnabled(enabled))
+    }
+
+    fun onMicrophoneButtonTapped(hasAudioPermission: Boolean) {
+        refreshVoiceCapability()
+        val action = voiceDictationStateMachine.onMicrophoneButtonTapped(hasAudioPermission)
+        publishVoiceState(voiceDictationStateMachine.state)
+        when {
+            action > 0L -> launchSpeechSession(action)
+            action == 0L -> {
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    speechRecognizerController.stopListening()
+                }
+            }
+        }
+    }
+
+    fun onAudioPermissionResult(granted: Boolean) {
+        if (!granted) {
+            publishVoiceState(voiceDictationStateMachine.onPermissionRevoked())
+            // Ensure permission error is visible if idle
+            if (_voiceDictationState.value.phase == VoiceDictationPhase.IDLE) {
+                voiceDictationStateMachine.requestStartRecognition(hasAudioPermission = false)
+                publishVoiceState(voiceDictationStateMachine.state)
+            }
+            return
+        }
+        onMicrophoneButtonTapped(hasAudioPermission = true)
+    }
+
+    fun allowNetworkRecognitionAndStart(hasAudioPermission: Boolean) {
+        prefs.edit().putBoolean(KEY_DICTATION_NETWORK_CONSENT, true).apply()
+        voiceDictationStateMachine.grantNetworkConsent()
+        val sessionId = voiceDictationStateMachine.requestStartRecognition(hasAudioPermission)
+        publishVoiceState(voiceDictationStateMachine.state)
+        if (sessionId > 0L) {
+            launchSpeechSession(sessionId)
+        }
+    }
+
+    fun stopVoiceListening() {
+        if (voiceDictationStateMachine.state.phase == VoiceDictationPhase.LISTENING) {
+            voiceDictationStateMachine.onEndOfSpeech(voiceDictationStateMachine.state.activeSessionId)
+            publishVoiceState(voiceDictationStateMachine.state)
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                speechRecognizerController.stopListening()
+            }
+        }
+    }
+
+    fun cancelVoiceDictation() {
+        voiceInsertionJob?.cancel()
+        voiceInsertionJob = null
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            speechRecognizerController.cancelAndDestroy()
+        }
+        publishVoiceState(voiceDictationStateMachine.discardAndClose())
+    }
+
+    fun retryVoiceDictation(hasAudioPermission: Boolean) {
+        refreshVoiceCapability()
+        val sessionId = voiceDictationStateMachine.requestStartRecognition(hasAudioPermission)
+        publishVoiceState(voiceDictationStateMachine.state)
+        if (sessionId > 0L) {
+            launchSpeechSession(sessionId)
+        }
+    }
+
+    fun updateVoiceDraftTranscript(editedText: String) {
+        publishVoiceState(voiceDictationStateMachine.updateDraftTranscript(editedText))
+    }
+
+    fun removeUnsupportedBluetoothCharsFromDraft() {
+        val current = voiceDictationStateMachine.state.draftTranscript
+        val unsupported = voiceDictationStateMachine.state.unsupportedBluetoothChars.toSet()
+        if (unsupported.isEmpty()) return
+        val cleaned = current.filterNot { it in unsupported }
+        publishVoiceState(voiceDictationStateMachine.updateDraftTranscript(cleaned))
+    }
+
+    fun onAppBackgroundedForVoice() {
+        val phase = voiceDictationStateMachine.state.phase
+        if (phase == VoiceDictationPhase.LISTENING || phase == VoiceDictationPhase.PROCESSING) {
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                speechRecognizerController.cancelAndDestroy()
+            }
+            publishVoiceState(voiceDictationStateMachine.onAppBackgrounded())
+        }
+    }
+
+    private fun launchSpeechSession(sessionId: Long) {
+        val snapshot = voiceDictationStateMachine.state
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            speechRecognizerController.startListening(
+                sessionId = sessionId,
+                capability = snapshot.capability,
+                languageMode = snapshot.languageMode,
+                listener = object : AndroidSpeechRecognizerController.Listener {
+                    override fun onPartialTranscript(sessionId: Long, text: String) {
+                        publishVoiceState(voiceDictationStateMachine.onPartialResult(sessionId, text))
+                    }
+
+                    override fun onEndOfSpeech(sessionId: Long) {
+                        publishVoiceState(voiceDictationStateMachine.onEndOfSpeech(sessionId))
+                    }
+
+                    override fun onFinalTranscript(sessionId: Long, text: String) {
+                        publishVoiceState(voiceDictationStateMachine.onFinalResult(sessionId, text))
+                    }
+
+                    override fun onRecognitionError(sessionId: Long, error: VoiceDictationError) {
+                        publishVoiceState(voiceDictationStateMachine.onRecognitionError(sessionId, error))
+                    }
+                }
+            )
+        }
+    }
+
+    fun sendDictatedTextToWindows() {
+        val transport = transportRef.value ?: run {
+            publishVoiceState(voiceDictationStateMachine.onInsertionFailed(0, 0, VoiceDictationError.DISCONNECTED))
+            return
+        }
+        val connected = _connectionState.value is ConnectionState.Connected
+        if (!voiceDictationStateMachine.beginInsertion(isConnected = connected)) {
+            publishVoiceState(voiceDictationStateMachine.state)
+            return
+        }
+        publishVoiceState(voiceDictationStateMachine.state)
+        val textToSend = voiceDictationStateMachine.state.draftTranscript.trim()
+        val channelAtStart = _selectedChannel.value
+        val total = textToSend.length
+        invalidateTypingPredictionContext()
+        voiceInsertionJob?.cancel()
+        voiceInsertionJob = viewModelScope.launch {
+            var transmitted = 0
+            val chunkSize = if (channelAtStart == ConnectionChannel.BLUETOOTH) 4 else 16
+            val chunkDelayMs = if (channelAtStart == ConnectionChannel.BLUETOOTH) 45L else 15L
+            val lines = textToSend.split('\n')
+            for (lineIdx in lines.indices) {
+                val line = lines[lineIdx]
+                var offset = 0
+                while (offset < line.length) {
+                    if (_connectionState.value !is ConnectionState.Connected || _selectedChannel.value != channelAtStart) {
+                        publishVoiceState(
+                            voiceDictationStateMachine.onInsertionFailed(
+                                transmitted = transmitted,
+                                total = total,
+                                error = VoiceDictationError.DISCONNECTED
+                            )
+                        )
+                        return@launch
+                    }
+                    val end = (offset + chunkSize).coerceAtMost(line.length)
+                    val chunk = line.substring(offset, end)
+                    transport.sendUnicodeText(chunk)
+                    transmitted += chunk.length
+                    publishVoiceState(voiceDictationStateMachine.onInsertionProgress(transmitted, total))
+                    offset = end
+                    if (offset < line.length || lineIdx < lines.lastIndex) {
+                        delay(chunkDelayMs)
+                    }
+                }
+                if (lineIdx < lines.lastIndex) {
+                    if (_connectionState.value !is ConnectionState.Connected || _selectedChannel.value != channelAtStart) {
+                        publishVoiceState(
+                            voiceDictationStateMachine.onInsertionFailed(
+                                transmitted = transmitted,
+                                total = total,
+                                error = VoiceDictationError.DISCONNECTED
+                            )
+                        )
+                        return@launch
+                    }
+                    transport.sendVirtualKey("ENTER", KeyboardModifierMask.NONE)
+                    transmitted += 1
+                    publishVoiceState(voiceDictationStateMachine.onInsertionProgress(transmitted, total))
+                    delay(chunkDelayMs)
+                }
+            }
+            publishVoiceState(voiceDictationStateMachine.onInsertionCompleted(transmitted, total))
+        }
     }
 
     fun updatePersonalDictionaryEnabled(enabled: Boolean) {
@@ -3188,6 +3426,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_ADAPTIVE_TOUCH_STRENGTH = "keyboard_adaptive_touch_strength"
         private const val KEY_ADAPTIVE_TOUCH_LEARNING = "keyboard_adaptive_touch_learning"
         private const val KEY_ADAPTIVE_TOUCH_OFFSETS = "keyboard_adaptive_touch_offsets"
+        private const val KEY_DICTATION_LANGUAGE = "voice_dictation_language"
+        private const val KEY_DICTATION_PUNCTUATION = "voice_dictation_punctuation"
+        private const val KEY_DICTATION_NETWORK_CONSENT = "voice_dictation_network_consent"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 16L
         private const val CLICK_DEBOUNCE_MS = 100L

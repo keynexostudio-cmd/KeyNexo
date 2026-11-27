@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.androidremote.R
 import com.androidremote.domain.model.KeyboardMode
 import com.androidremote.domain.model.ProductivityAction
+import com.androidremote.domain.voice.VoiceDictationPhase
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -72,9 +73,11 @@ fun WorkspaceToolbar(
     keyboardMode: KeyboardMode,
     isWorkspaceSwapped: Boolean,
     swapEnabled: Boolean,
+    voiceDictationPhase: VoiceDictationPhase = VoiceDictationPhase.IDLE,
     onOpenSettings: () -> Unit,
     onProductivityAction: (ProductivityAction) -> Unit,
     onToggleWorkspaceSwap: () -> Unit,
+    onMicrophoneClick: () -> Unit = {},
     onToggleKeyboardMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -189,14 +192,24 @@ fun WorkspaceToolbar(
             modifier = Modifier.weight(1f)
         )
 
-        // 7. Selector compacto de modo de teclado (icono + 123 / ABC)
+        // 7. Dictado por voz accesible (Fase D.4.6: toque corto inicia/detiene, nunca altera el tamaño del trackpad)
+        MicrophoneToolbarButton(
+            phase = voiceDictationPhase,
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onMicrophoneClick()
+            },
+            modifier = Modifier.weight(1f)
+        )
+
+        // 8. Selector compacto de modo de teclado (icono + 123 / ABC)
         CompactKeyboardModeButton(
             keyboardMode = keyboardMode,
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggleKeyboardMode()
             },
-            modifier = Modifier.weight(1.35f)
+            modifier = Modifier.weight(1.30f)
         )
     }
 }
@@ -670,5 +683,137 @@ private fun SettingsGearIcon(
                 cap = StrokeCap.Round
             )
         }
+    }
+}
+
+@Composable
+private fun MicrophoneToolbarButton(
+    phase: VoiceDictationPhase,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extColors = AndroidRemoteThemeTokens.colors
+    val accent = MaterialTheme.colorScheme.primary
+    val isListening = phase == VoiceDictationPhase.LISTENING
+    val isBusy = phase == VoiceDictationPhase.PROCESSING || phase == VoiceDictationPhase.INSERTING
+    val isReview = phase == VoiceDictationPhase.REVIEW || phase == VoiceDictationPhase.NEEDS_NETWORK_CONSENT
+    val isError = phase == VoiceDictationPhase.ERROR
+
+    val description = when {
+        isListening -> stringResource(R.string.cd_toolbar_voice_listening)
+        isBusy -> stringResource(R.string.cd_toolbar_voice_processing)
+        isReview -> stringResource(R.string.cd_toolbar_voice_review)
+        isError -> stringResource(R.string.cd_toolbar_voice_error)
+        else -> stringResource(R.string.cd_toolbar_voice_idle)
+    }
+
+    val containerColor = when {
+        isListening -> extColors.statusError.copy(alpha = 0.22f)
+        isBusy || isReview -> accent.copy(alpha = 0.20f)
+        isError -> extColors.statusWarning.copy(alpha = 0.18f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+
+    val borderColor = when {
+        isListening -> extColors.statusError
+        isBusy || isReview -> accent
+        isError -> extColors.statusWarning
+        else -> accent.copy(alpha = 0.42f)
+    }
+
+    val iconColor = when {
+        isListening -> extColors.statusError
+        isBusy || isReview -> accent
+        isError -> extColors.statusWarning
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .height(48.dp)
+            .semantics { contentDescription = description },
+        shape = RoundedCornerShape(13.dp),
+        color = containerColor,
+        border = BorderStroke(
+            width = if (isListening || isReview) 1.6.dp else 1.dp,
+            color = borderColor
+        )
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            MicrophoneActionIcon(
+                color = iconColor,
+                isActive = isListening,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MicrophoneActionIcon(
+    color: Color,
+    isActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeW = 1.9.dp.toPx()
+
+        // Capsule body
+        val capsuleW = w * 0.34f
+        val capsuleH = h * 0.46f
+        val capsuleLeft = (w - capsuleW) / 2f
+        val capsuleTop = h * 0.10f
+        if (isActive) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(capsuleLeft, capsuleTop),
+                size = Size(capsuleW, capsuleH),
+                cornerRadius = CornerRadius(capsuleW / 2f, capsuleW / 2f)
+            )
+        } else {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(capsuleLeft, capsuleTop),
+                size = Size(capsuleW, capsuleH),
+                cornerRadius = CornerRadius(capsuleW / 2f, capsuleW / 2f),
+                style = Stroke(width = strokeW)
+            )
+        }
+
+        // U-shaped cradle arc
+        val cradleW = w * 0.62f
+        val cradleH = h * 0.42f
+        val cradleLeft = (w - cradleW) / 2f
+        val cradleTop = h * 0.28f
+        drawArc(
+            color = color,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(cradleLeft, cradleTop),
+            size = Size(cradleW, cradleH),
+            style = Stroke(width = strokeW, cap = StrokeCap.Round)
+        )
+
+        // Stem and base
+        val stemTop = cradleTop + cradleH
+        val baseY = h * 0.88f
+        drawLine(
+            color = color,
+            start = Offset(w / 2f, stemTop),
+            end = Offset(w / 2f, baseY),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.32f, baseY),
+            end = Offset(w * 0.68f, baseY),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
+        )
     }
 }

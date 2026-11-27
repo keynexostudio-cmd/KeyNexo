@@ -124,7 +124,9 @@ import com.androidremote.ui.rememberPersistentSettingsScrollState
 import com.androidremote.ui.components.MouseButtonBar
 import com.androidremote.ui.components.RemoteKeyboardPanel
 import com.androidremote.ui.components.TrackpadSurface
+import com.androidremote.ui.components.VoiceDictationOverlayHost
 import com.androidremote.ui.components.WorkspaceToolbar
+import com.androidremote.domain.voice.VoiceDictationPhase
 import com.androidremote.ui.theme.AndroidRemoteTheme
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -153,10 +155,18 @@ private enum class SettingsSection(
 class MainActivity : ComponentActivity() {
 
     private var onBluetoothPermissionsResult: ((Boolean) -> Unit)? = null
+    private var onAudioPermissionResult: ((Boolean) -> Unit)? = null
+    private var activeViewModel: ConnectionViewModel? = null
 
     // Android 13+: necesario para mostrar la notificación persistente de conexión.
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    // Fase D.4.6: permiso de micrófono solicitado únicamente cuando el usuario toca el botón de dictado.
+    private val audioPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            onAudioPermissionResult?.invoke(granted)
+        }
 
     // Android 12+: lanzador seguro alojado directamente en ComponentActivity (nunca depende de localizedContext).
     private val bluetoothPermissionsLauncher =
@@ -174,6 +184,7 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
         setContent {
             val viewModel: ConnectionViewModel = viewModel()
+            activeViewModel = viewModel
             val appearanceMode by viewModel.appearanceMode.collectAsState()
             val accentTheme by viewModel.accentTheme.collectAsState()
             val appLanguage by viewModel.appLanguage.collectAsState()
@@ -212,6 +223,10 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestBluetoothDiscoverable = {
                                 requestBluetoothDiscoverableSafely()
+                            },
+                            hasAudioPermission = { hasRecordAudioPermission() },
+                            onRequestAudioPermission = { onResult ->
+                                requestAudioPermissionSafely(onResult)
                             }
                         )
                     }
@@ -252,6 +267,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun requestAudioPermissionSafely(onResult: (Boolean) -> Unit) {
+        if (hasRecordAudioPermission()) {
+            onResult(true)
+            return
+        }
+        onAudioPermissionResult = onResult
+        try {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } catch (_: Exception) {
+            onResult(false)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        activeViewModel?.onAppBackgroundedForVoice()
+    }
+
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -266,7 +303,9 @@ class MainActivity : ComponentActivity() {
 private fun AndroidRemoteRootScreen(
     viewModel: ConnectionViewModel = viewModel(),
     onRequestBluetoothPermissions: ((Boolean) -> Unit) -> Unit = { it(false) },
-    onRequestBluetoothDiscoverable: () -> Unit = {}
+    onRequestBluetoothDiscoverable: () -> Unit = {},
+    hasAudioPermission: () -> Boolean = { false },
+    onRequestAudioPermission: ((Boolean) -> Unit) -> Unit = { it(false) }
 ) {
     val connectionState by viewModel.connectionState.collectAsState()
     val selectedChannel by viewModel.selectedChannel.collectAsState()
@@ -285,6 +324,7 @@ private fun AndroidRemoteRootScreen(
     val functionKeysConfig by viewModel.functionKeysConfig.collectAsState()
     val wordSuggestions by viewModel.wordSuggestions.collectAsState()
     val wordInspectionDialog by viewModel.wordInspectionDialog.collectAsState()
+    val voiceDictationState by viewModel.voiceDictationState.collectAsState()
     val isConnected = connectionState is ConnectionState.Connected
 
     val activeSettingsSection = SettingsSection.fromTabId(lastSettingsTab)
@@ -359,6 +399,18 @@ private fun AndroidRemoteRootScreen(
                 onNavigateBack = viewModel::onNavigateBack,
                 onNavigateForward = viewModel::onNavigateForward,
                 onProductivityAction = viewModel::onProductivityAction,
+                voiceDictationPhase = voiceDictationState.phase,
+                onMicrophoneClick = {
+                    if (voiceDictationState.isListening || voiceDictationState.isProcessing) {
+                        viewModel.onMicrophoneButtonTapped(hasAudioPermission())
+                    } else if (hasAudioPermission()) {
+                        viewModel.onMicrophoneButtonTapped(true)
+                    } else {
+                        onRequestAudioPermission { granted ->
+                            viewModel.onAudioPermissionResult(granted)
+                        }
+                    }
+                },
                 onOpenSettingsTab = {
                     // Preserva siempre la última pestaña de Ajustes seleccionada (Etapa C5.2-C20)
                     activeScreen = AppScreen.SETTINGS
@@ -508,6 +560,40 @@ private fun AndroidRemoteRootScreen(
         }
         null -> Unit
     }
+
+    // Fase D.4.6: superposición accesible de dictado por voz (nunca redimensiona el trackpad)
+    VoiceDictationOverlayHost(
+        state = voiceDictationState,
+        isConnected = isConnected,
+        activeChannel = selectedChannel,
+        onStopListening = viewModel::stopVoiceListening,
+        onCancel = viewModel::cancelVoiceDictation,
+        onAllowNetworkAndStart = {
+            if (hasAudioPermission()) {
+                viewModel.allowNetworkRecognitionAndStart(true)
+            } else {
+                onRequestAudioPermission { granted ->
+                    if (granted) {
+                        viewModel.allowNetworkRecognitionAndStart(true)
+                    } else {
+                        viewModel.onAudioPermissionResult(false)
+                    }
+                }
+            }
+        },
+        onEditDraft = viewModel::updateVoiceDraftTranscript,
+        onRetry = {
+            if (hasAudioPermission()) {
+                viewModel.retryVoiceDictation(true)
+            } else {
+                onRequestAudioPermission { granted ->
+                    viewModel.onAudioPermissionResult(granted)
+                }
+            }
+        },
+        onSendToWindows = viewModel::sendDictatedTextToWindows,
+        onRemoveUnsupportedBluetoothChars = viewModel::removeUnsupportedBluetoothCharsFromDraft
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -761,6 +847,8 @@ private fun TrackpadWorkspaceView(
     onNavigateBack: () -> Unit,
     onNavigateForward: () -> Unit,
     onProductivityAction: (ProductivityAction) -> Unit,
+    voiceDictationPhase: VoiceDictationPhase = VoiceDictationPhase.IDLE,
+    onMicrophoneClick: () -> Unit = {},
     onOpenSettingsTab: () -> Unit,
     onOpenConnectionTab: () -> Unit,
     modifier: Modifier = Modifier
@@ -834,9 +922,11 @@ private fun TrackpadWorkspaceView(
                 keyboardMode = keyboardMode,
                 isWorkspaceSwapped = isWorkspaceSwapped,
                 swapEnabled = swapEnabled,
+                voiceDictationPhase = voiceDictationPhase,
                 onOpenSettings = onOpenSettingsTab,
                 onProductivityAction = onProductivityAction,
                 onToggleWorkspaceSwap = onToggleWorkspaceSwap,
+                onMicrophoneClick = onMicrophoneClick,
                 onToggleKeyboardMode = onToggleKeyboardMode
             )
 

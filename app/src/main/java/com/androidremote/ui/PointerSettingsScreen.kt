@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.sp
 import com.androidremote.R
 import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.domain.keyboard.TouchCorrectionStrength
+import com.androidremote.domain.voice.DictationLanguageMode
+import com.androidremote.domain.voice.VoiceRecognitionCapability
 import com.androidremote.domain.model.AppAccentTheme
 import com.androidremote.domain.model.AppAppearanceMode
 import com.androidremote.domain.model.AppLanguage
@@ -460,6 +462,7 @@ fun KeyboardSettingsSection(
     val predictionConfig by viewModel.keyboardPredictionConfig.collectAsState()
     val adaptiveTouchConfig by viewModel.adaptiveTouchConfig.collectAsState()
     val adaptiveTouchSampleCount by viewModel.adaptiveTouchSampleCount.collectAsState()
+    val voiceDictationState by viewModel.voiceDictationState.collectAsState()
     val personalDictEnabled by viewModel.personalDictionaryEnabled.collectAsState()
     val autoLearningEnabled by viewModel.autoLearningEnabled.collectAsState()
     var newPersonalWordInput by remember { mutableStateOf("") }
@@ -885,6 +888,87 @@ fun KeyboardSettingsSection(
                         }
                     )
                 }
+            }
+        }
+
+        SettingsGroupCard(title = stringResource(R.string.kb_group_voice)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.voice_lang_label),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.voice_lang_desc),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DictationLanguageMode.entries.forEach { mode ->
+                        val isSelected = mode == voiceDictationState.languageMode
+                        val label = when (mode) {
+                            DictationLanguageMode.SPANISH -> stringResource(R.string.voice_lang_es)
+                            DictationLanguageMode.ENGLISH -> stringResource(R.string.voice_lang_en)
+                            DictationLanguageMode.AUTOMATIC -> stringResource(R.string.voice_lang_auto)
+                        }
+                        Button(
+                            onClick = { viewModel.updateDictationLanguageMode(mode) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        ) {
+                            Text(
+                                text = if (isSelected) "✓ $label" else label,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            SettingToggleRow(
+                label = stringResource(R.string.voice_punct_label),
+                description = stringResource(R.string.voice_punct_desc),
+                checked = voiceDictationState.punctuationCommandsEnabled,
+                onCheckedChange = viewModel::updateDictationPunctuationEnabled
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.voice_cap_label),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = when (voiceDictationState.capability) {
+                        VoiceRecognitionCapability.ON_DEVICE -> stringResource(R.string.voice_cap_on_device)
+                        VoiceRecognitionCapability.NETWORK_OR_SYSTEM -> stringResource(R.string.voice_cap_network_system)
+                        VoiceRecognitionCapability.UNAVAILABLE -> stringResource(R.string.voice_cap_unavailable)
+                    },
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

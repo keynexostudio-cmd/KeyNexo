@@ -113,14 +113,20 @@ class PhaseD42CheckpointBLiveBackspaceTest {
     }
 
     @Test
-    fun backspaceAfterManualSpaceInvalidatesConservatively() {
+    fun backspaceAfterManualSpaceRestoresKnownWordAndInvalidatesPastUnknownBoundary() {
         val tracker = RemoteTypingContextTracker(engine)
         tracker.onTextCommitted("Hola")
         tracker.onVirtualKeySent("SPACE", KeyboardModifierMask.NONE)
         assertFalse(tracker.isAutoSpaceActive)
 
+        // D.4.4.1 Checkpoint B: deleting a known manual space restores "Hola" for word continuation
         tracker.onVirtualKeySent("BACKSPACE", KeyboardModifierMask.NONE)
-        assertFalse("Backspace past manual space must conservatively invalidate context", tracker.isContextSynchronized)
+        assertTrue(tracker.isContextSynchronized)
+        assertEquals("Hola", tracker.currentWord)
+
+        // Deleting past the restored word (4 chars + 1 extra) still conservatively invalidates context
+        repeat(5) { tracker.onVirtualKeySent("BACKSPACE", KeyboardModifierMask.NONE) }
+        assertFalse("Backspace past unknown boundary must conservatively invalidate context", tracker.isContextSynchronized)
     }
 
     @Test

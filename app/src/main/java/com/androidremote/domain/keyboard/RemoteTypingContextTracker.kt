@@ -169,11 +169,12 @@ class RemoteTypingContextTracker(
                     }
                 }
                 ch == ' ' -> {
+                    val committedWord = if (buffer.isNotEmpty()) buffer.toString() else null
                     commitBufferToRecent()
                     hasTrailingSpace = true
                     lastSpaceWasAutoInserted = markTrailingSpaceAsAuto
                     hadTrailingSpaceBeforeCurrentWord = false
-                    lastAcceptedWordForBackspace = null
+                    lastAcceptedWordForBackspace = committedWord
                     transientCorrectionUndo = null
                     lastOpenedPunctuation = null
                     synchronized = true
@@ -259,10 +260,10 @@ class RemoteTypingContextTracker(
                         lastSpaceWasAutoInserted = false
                         hadTrailingSpaceBeforeCurrentWord = false
                     }
-                } else if (synchronized && buffer.isEmpty() && lastSpaceWasAutoInserted && lastAcceptedWordForBackspace != null) {
-                    // Phase D.4.2 Checkpoint B: Backspace immediately after an accepted suggestion
-                    // removes the auto-inserted trailing space and restores the accepted word into buffer
-                    // for live editing while preserving earlier confirmed words.
+                } else if (synchronized && buffer.isEmpty() && hasTrailingSpace && lastAcceptedWordForBackspace != null) {
+                    // Phase D.4.2 B + D.4.4.1 B: Backspace immediately after deleting a known trailing space
+                    // (whether auto-inserted OR manually entered) restores the immediately preceding locally
+                    // tracked word into buffer so the user can continue editing (e.g. "señorita " -> BS -> "s" = "señoritas").
                     val restored = lastAcceptedWordForBackspace!!
                     lastAcceptedWordForBackspace = null
                     transientCorrectionUndo = null
@@ -275,11 +276,12 @@ class RemoteTypingContextTracker(
                     buffer.clear()
                     buffer.append(restored)
                 } else {
-                    // Deleting past tracked local buffer or manual space: caret now sits in unknown Windows text
+                    // Deleting past tracked local buffer or unknown boundary: caret now sits in unknown Windows text
                     invalidateContext("backspace_past_local_buffer")
                 }
             }
             "SPACE" -> {
+                val committedWord = if (synchronized && buffer.isNotEmpty()) buffer.toString() else null
                 if (synchronized) {
                     commitBufferToRecent()
                 } else {
@@ -293,7 +295,7 @@ class RemoteTypingContextTracker(
                 hasTrailingSpace = true
                 lastSpaceWasAutoInserted = false
                 hadTrailingSpaceBeforeCurrentWord = false
-                lastAcceptedWordForBackspace = null
+                lastAcceptedWordForBackspace = committedWord
                 transientCorrectionUndo = null
                 lastOpenedPunctuation = null
             }

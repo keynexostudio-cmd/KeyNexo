@@ -16,12 +16,18 @@ package com.androidremote.domain.voice
 class VoiceDictationStateMachine(
     initialCapability: VoiceRecognitionCapability = VoiceRecognitionCapability.UNAVAILABLE,
     initialLanguageMode: DictationLanguageMode = DictationLanguageMode.DEFAULT,
-    initialNetworkConsent: Boolean = false
+    initialNetworkConsent: Boolean = false,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) {
     private var nextSessionId: Long = 0L
+    private var nextSegmentSequenceId: Long = 0L
     private var finalDeliveredForSession: Long = -1L
     private var lastSegmentTextForSession: String? = null
     private var lastSegmentSessionId: Long = -1L
+    private var lastSegmentTimestampMs: Long = Long.MIN_VALUE
+
+    var diagnostics: VoiceDictationDiagnostics = VoiceDictationDiagnostics()
+        private set
 
     var state: VoiceDictationUiState = VoiceDictationUiState(
         phase = VoiceDictationPhase.IDLE,
@@ -152,21 +158,45 @@ class VoiceDictationStateMachine(
 
     /**
      * Handles a genuinely finalized speech segment during an Android 13+ segmented session.
-     * Returns the normalized segment ready for safe transmission, or `null` if stale/duplicate/empty.
+     *
+     * Phase D.4.6.2 integrity fix:
+     * - Never drops genuine short words (`y`, `a`, `o`, `de`, `en`, `que`, `la`, `el`) or
+     *   intentionally repeated words spoken after a natural pause (> 250 ms).
+     * - Only suppresses immediate duplicate callbacks arriving within [DUPLICATE_CALLBACK_WINDOW_MS]
+     *   for the exact same session and normalized text.
      */
     fun onSegmentFinalized(sessionId: Long, rawSegment: String): String? {
         if (sessionId != state.activeSessionId) return null
+        diagnostics = diagnostics.copy(
+            recognitionSegmentsReceived = diagnostics.recognitionSegmentsReceived + 1
+        )
         val normalized = VoicePunctuationNormalizer.normalize(
             rawText = rawSegment,
             languageMode = state.languageMode,
             enablePunctuationCommands = state.punctuationCommandsEnabled
         )
         if (normalized.isEmpty()) return null
-        if (lastSegmentSessionId == sessionId && lastSegmentTextForSession == normalized) {
+
+        val nowMs = clockMs()
+        val isImmediateDuplicate = lastSegmentSessionId == sessionId &&
+            lastSegmentTextForSession == normalized &&
+            (nowMs - lastSegmentTimestampMs) in 0L..DUPLICATE_CALLBACK_WINDOW_MS
+        if (isImmediateDuplicate) {
+            diagnostics = diagnostics.copy(
+                duplicateCallbacksSuppressed = diagnostics.duplicateCallbacksSuppressed + 1
+            )
             return null
         }
+
         lastSegmentSessionId = sessionId
         lastSegmentTextForSession = normalized
+        lastSegmentTimestampMs = nowMs
+        val seqId = ++nextSegmentSequenceId
+        diagnostics = diagnostics.copy(
+            finalizedSegmentsAccepted = diagnostics.finalizedSegmentsAccepted + 1,
+            lastSegmentSequenceId = seqId,
+            committedChars = diagnostics.committedChars + normalized.length
+        )
         state = state.copy(
             phase = VoiceDictationPhase.STREAMING,
             partialTranscript = "",
@@ -429,5 +459,27 @@ class VoiceDictationStateMachine(
             )
         }
         return state
+    }
+
+    fun recordQueueAndTransmitMetrics(
+        queuedCharsDelta: Int = 0,
+        transmittedCharsDelta: Int = 0,
+        queueDepth: Int = diagnostics.currentQueueDepth,
+        transmissionDurationMs: Long = diagnostics.lastTransmissionDurationMs,
+        errorCode: Int? = diagnostics.lastErrorCode,
+        incrementError: Boolean = false
+    ) {
+        diagnostics = diagnostics.copy(
+            queuedChars = (diagnostics.queuedChars + queuedCharsDelta).coerceAtLeast(0),
+            transmittedChars = (diagnostics.transmittedChars + transmittedCharsDelta).coerceAtLeast(0),
+            currentQueueDepth = queueDepth.coerceAtLeast(0),
+            lastTransmissionDurationMs = transmissionDurationMs.coerceAtLeast(0L),
+            errorCount = if (incrementError) diagnostics.errorCount + 1 else diagnostics.errorCount,
+            lastErrorCode = errorCode
+        )
+    }
+
+    companion object {
+        const val DUPLICATE_CALLBACK_WINDOW_MS: Long = 250L
     }
 }

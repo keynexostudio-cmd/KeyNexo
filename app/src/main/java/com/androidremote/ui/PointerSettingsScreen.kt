@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidremote.R
 import com.androidremote.data.transport.ConnectionChannel
+import com.androidremote.domain.keyboard.SpacebarCaretSensitivity
 import com.androidremote.domain.keyboard.TouchCorrectionStrength
 import com.androidremote.domain.voice.DictationLanguageMode
 import com.androidremote.domain.voice.VoiceRecognitionCapability
@@ -462,6 +463,7 @@ fun KeyboardSettingsSection(
     val predictionConfig by viewModel.keyboardPredictionConfig.collectAsState()
     val adaptiveTouchConfig by viewModel.adaptiveTouchConfig.collectAsState()
     val adaptiveTouchSampleCount by viewModel.adaptiveTouchSampleCount.collectAsState()
+    val spacebarCaretConfig by viewModel.spacebarCaretConfig.collectAsState()
     val voiceDictationState by viewModel.voiceDictationState.collectAsState()
     val personalDictEnabled by viewModel.personalDictionaryEnabled.collectAsState()
     val autoLearningEnabled by viewModel.autoLearningEnabled.collectAsState()
@@ -595,6 +597,63 @@ fun KeyboardSettingsSection(
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            SettingToggleRow(
+                label = stringResource(R.string.kb_spacebar_caret_label),
+                description = stringResource(R.string.kb_spacebar_caret_desc),
+                checked = spacebarCaretConfig.enabled,
+                onCheckedChange = viewModel::updateSpacebarCaretEnabled
+            )
+            if (spacebarCaretConfig.enabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.kb_spacebar_caret_sens_label),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpacebarCaretSensitivity.entries.forEach { preset ->
+                            val isSelected = preset == spacebarCaretConfig.sensitivity
+                            val label = when (preset) {
+                                SpacebarCaretSensitivity.LOW -> stringResource(R.string.kb_spacebar_caret_low)
+                                SpacebarCaretSensitivity.MEDIUM -> stringResource(R.string.kb_spacebar_caret_medium)
+                                SpacebarCaretSensitivity.HIGH -> stringResource(R.string.kb_spacebar_caret_high)
+                            }
+                            Button(
+                                onClick = { viewModel.updateSpacebarCaretSensitivity(preset) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            ) {
+                                Text(
+                                    text = if (isSelected) "✓ $label" else label,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 

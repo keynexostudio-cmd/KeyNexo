@@ -523,4 +523,10 @@
     <string name="voice_inline_streaming">Dictating live…</string>
     <string name="voice_inline_paused">Dictation paused · tap mic to resume</string>
     <string name="voice_inline_sent">Sent to Windows</string>
+    <string name="kb_spacebar_caret_label">Spacebar cursor navigation</string>
+    <string name="kb_spacebar_caret_desc">Slide left or right across the Space key to move the Windows text cursor without inserting spaces.</string>
+    <string name="kb_spacebar_caret_sens_label">Cursor navigation sensitivity</string>
+    <string name="kb_spacebar_caret_low">Low</string>
+    <string name="kb_spacebar_caret_medium">Medium</string>
+    <string name="kb_spacebar_caret_high">High</string>
 </resources>

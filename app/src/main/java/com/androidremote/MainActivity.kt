@@ -86,6 +86,7 @@ import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.domain.keyboard.KeyTouchSample
 import com.androidremote.domain.keyboard.KeyboardShiftMode
+import com.androidremote.domain.keyboard.SpacebarCaretConfig
 import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.data.transport.DiscoveredPc
 import com.androidremote.data.transport.PcDiscoveryState
@@ -326,6 +327,7 @@ private fun AndroidRemoteRootScreen(
     val wordSuggestions by viewModel.wordSuggestions.collectAsState()
     val wordInspectionDialog by viewModel.wordInspectionDialog.collectAsState()
     val voiceDictationState by viewModel.voiceDictationState.collectAsState()
+    val spacebarCaretConfig by viewModel.spacebarCaretConfig.collectAsState()
     val isConnected = connectionState is ConnectionState.Connected
 
     val activeSettingsSection = SettingsSection.fromTabId(lastSettingsTab)
@@ -413,6 +415,8 @@ private fun AndroidRemoteRootScreen(
                     }
                 },
                 onCancelVoiceDictation = viewModel::cancelVoiceDictation,
+                spacebarCaretConfig = spacebarCaretConfig,
+                onSpacebarCaretStep = viewModel::onSpacebarCaretStep,
                 onOpenSettingsTab = {
                     // Preserva siempre la última pestaña de Ajustes seleccionada (Etapa C5.2-C20)
                     activeScreen = AppScreen.SETTINGS
@@ -852,6 +856,8 @@ private fun TrackpadWorkspaceView(
     voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
     onMicrophoneClick: () -> Unit = {},
     onCancelVoiceDictation: () -> Unit = {},
+    spacebarCaretConfig: SpacebarCaretConfig = SpacebarCaretConfig(),
+    onSpacebarCaretStep: (Boolean) -> Unit = {},
     onOpenSettingsTab: () -> Unit,
     onOpenConnectionTab: () -> Unit,
     modifier: Modifier = Modifier
@@ -916,6 +922,8 @@ private fun TrackpadWorkspaceView(
                 voiceDictationState = voiceDictationState,
                 onMicrophoneClick = onMicrophoneClick,
                 onCancelVoiceDictation = onCancelVoiceDictation,
+                spacebarCaretConfig = spacebarCaretConfig,
+                onSpacebarCaretStep = onSpacebarCaretStep,
                 onKeyboardBackgrounded = onKeyboardBackgrounded,
                 onTextInput = onKeyboardTextInput,
                 onVirtualKey = onKeyboardVirtualKey,

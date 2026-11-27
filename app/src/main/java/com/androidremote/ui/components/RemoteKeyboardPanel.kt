@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -76,6 +77,8 @@ import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.keyboard.KeyTouchSample
 import com.androidremote.domain.keyboard.KeyboardShiftMode
 import com.androidremote.domain.keyboard.KeyboardTopRowLayoutSpec
+import com.androidremote.domain.keyboard.SpacebarCaretConfig
+import com.androidremote.domain.keyboard.SpacebarCaretGestureController
 import com.androidremote.domain.keyboard.TopRowBandMode
 import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.voice.VoiceDictationPhase
@@ -215,6 +218,8 @@ fun RemoteKeyboardPanel(
     voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
     onMicrophoneClick: () -> Unit = {},
     onCancelVoiceDictation: () -> Unit = {},
+    spacebarCaretConfig: SpacebarCaretConfig = SpacebarCaretConfig(),
+    onSpacebarCaretStep: (moveRight: Boolean) -> Unit = {},
     onKeyboardBackgrounded: () -> Unit = {},
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
@@ -744,6 +749,12 @@ fun RemoteKeyboardPanel(
                                 onMicrophoneClick()
                             },
                             onCancelVoiceDictation = onCancelVoiceDictation,
+                            spacebarCaretConfig = spacebarCaretConfig,
+                            onSpacebarCaretStep = { moveRight ->
+                                lastShiftTapElapsedMs = 0L
+                                pendingAccent = PendingAccent.NONE
+                                onSpacebarCaretStep(moveRight)
+                            },
                             keyBoundsRegistry = keyBoundsRegistry,
                             showDiagTestInside = showDiagTestInside,
                             onDiagTestInside = triggerDiagTestInside,
@@ -1042,6 +1053,8 @@ private fun SpanishAlphanumericGrid(
     voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
     onMicrophoneClick: () -> Unit = {},
     onCancelVoiceDictation: () -> Unit = {},
+    spacebarCaretConfig: SpacebarCaretConfig = SpacebarCaretConfig(),
+    onSpacebarCaretStep: (moveRight: Boolean) -> Unit = {},
     keyBoundsRegistry: KeyboardKeyBoundsRegistry,
     showDiagTestInside: Boolean = false,
     onDiagTestInside: () -> Unit = {},
@@ -1504,13 +1517,15 @@ private fun SpanishAlphanumericGrid(
                     onClick = { onCharTap(",", null) },
                     modifier = Modifier.weight(0.95f)
                 )
-                KeyboardKeyButton(
+                SpacebarCaretKeyButton(
                     label = stringResource(R.string.key_space),
                     enabled = enabled,
                     height = mainRowH,
                     fontSize = actionFontSp,
+                    caretConfig = spacebarCaretConfig,
                     onPressHaptic = { onPressHaptic("SPACE") },
-                    onClick = onSpace,
+                    onSpaceTap = onSpace,
+                    onCaretStep = onSpacebarCaretStep,
                     modifier = Modifier.weight(3.1f)
                 )
                 KeyboardKeyButton(
@@ -3040,6 +3055,110 @@ private fun InlineStripMicrophoneButton(
                     cap = StrokeCap.Round
                 )
             }
+        }
+    }
+}
+
+/**
+ * Gboard-style Spacebar supporting both normal single-tap Space and horizontal drag text-caret
+ * navigation via atomic LEFT/RIGHT virtual keys (Phase D.4.6.2 Checkpoint D).
+ * Preserves exact Spacebar geometry, height, weight, and visual styling.
+ */
+@Composable
+private fun SpacebarCaretKeyButton(
+    label: String,
+    enabled: Boolean,
+    height: Dp,
+    fontSize: TextUnit,
+    caretConfig: SpacebarCaretConfig,
+    onPressHaptic: () -> Unit,
+    onSpaceTap: () -> Unit,
+    onCaretStep: (moveRight: Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
+    val controller = remember { SpacebarCaretGestureController() }
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentConfig by rememberUpdatedState(caretConfig)
+    val currentOnPressHaptic by rememberUpdatedState(onPressHaptic)
+    val currentOnSpaceTap by rememberUpdatedState(onSpaceTap)
+    val currentOnCaretStep by rememberUpdatedState(onCaretStep)
+
+    var isPressed by remember { mutableStateOf(false) }
+    var isNavigating by remember { mutableStateOf(false) }
+
+    val containerColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        isNavigating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+        isPressed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val borderColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
+        isNavigating -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+    }
+
+    Surface(
+        modifier = modifier
+            .height(height)
+            .semantics { contentDescription = label }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
+                    isPressed = true
+                    isNavigating = false
+                    controller.onTouchDown()
+                    currentOnPressHaptic()
+
+                    var wasCancelled = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                            ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) {
+                            if (change != null && change.isConsumed) {
+                                wasCancelled = true
+                            }
+                            break
+                        }
+                        val dxPx = change.position.x - change.previousPosition.x
+                        if (dxPx != 0f) {
+                            val stepRes = controller.onHorizontalDrag(dxPx / density, currentConfig)
+                            if (stepRes.isNavigating) {
+                                isNavigating = true
+                                change.consume()
+                                val count = kotlin.math.abs(stepRes.steps)
+                                val moveRight = stepRes.steps > 0
+                                repeat(count) {
+                                    currentOnCaretStep(moveRight)
+                                }
+                            }
+                        }
+                    }
+
+                    val shouldEmitSpace = controller.onTouchEnd(wasCancelled)
+                    isPressed = false
+                    isNavigating = false
+                    if (shouldEmitSpace && currentEnabled) {
+                        currentOnSpaceTap()
+                    }
+                }
+            },
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        contentColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        border = BorderStroke(if (isNavigating) 1.5.dp else 1.dp, borderColor)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = if (isNavigating) "◄  $label  ►" else label,
+                fontSize = fontSize,
+                fontWeight = if (isNavigating) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

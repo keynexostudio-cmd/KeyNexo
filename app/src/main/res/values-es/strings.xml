@@ -523,4 +523,10 @@
     <string name="voice_inline_streaming">Dictando en vivo…</string>
     <string name="voice_inline_paused">Dictado en pausa · toca mic para seguir</string>
     <string name="voice_inline_sent">Enviado a Windows</string>
+    <string name="kb_spacebar_caret_label">Navegación de cursor en barra espaciadora</string>
+    <string name="kb_spacebar_caret_desc">Desliza a izquierda o derecha sobre Espacio para mover el cursor de texto en Windows sin insertar espacios.</string>
+    <string name="kb_spacebar_caret_sens_label">Sensibilidad de navegación del cursor</string>
+    <string name="kb_spacebar_caret_low">Baja</string>
+    <string name="kb_spacebar_caret_medium">Media</string>
+    <string name="kb_spacebar_caret_high">Alta</string>
 </resources>

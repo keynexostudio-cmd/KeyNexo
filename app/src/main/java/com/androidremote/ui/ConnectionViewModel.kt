@@ -71,6 +71,8 @@ import com.androidremote.domain.keyboard.OfflineBilingualPredictionEngine
 import com.androidremote.domain.keyboard.PersonalWordEntry
 import com.androidremote.domain.keyboard.PredictionLanguage
 import com.androidremote.domain.keyboard.RemoteTypingContextTracker
+import com.androidremote.domain.keyboard.SpacebarCaretConfig
+import com.androidremote.domain.keyboard.SpacebarCaretSensitivity
 import com.androidremote.domain.keyboard.SuggestionLifecycleDiagnostic
 import com.androidremote.domain.keyboard.TouchCorrectionStrength
 import com.androidremote.domain.keyboard.WordSuggestion
@@ -259,6 +261,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val keyboardPredictionConfig: StateFlow<KeyboardPredictionConfig> = _keyboardPredictionConfig.asStateFlow()
     private val _adaptiveTouchConfig = MutableStateFlow(loadAdaptiveTouchConfigFromPrefs())
     val adaptiveTouchConfig: StateFlow<AdaptiveTouchConfig> = _adaptiveTouchConfig.asStateFlow()
+    private val _spacebarCaretConfig = MutableStateFlow(loadSpacebarCaretConfigFromPrefs())
+    val spacebarCaretConfig: StateFlow<SpacebarCaretConfig> = _spacebarCaretConfig.asStateFlow()
     private val adaptiveTouchOffsetModel = AdaptiveTouchOffsetModel(
         initialSerialized = prefs.getString(KEY_ADAPTIVE_TOUCH_OFFSETS, "").orEmpty(),
         onPersist = { serialized ->
@@ -1201,6 +1205,38 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         adaptiveTouchOffsetModel.reset()
         _adaptiveTouchSampleCount.value = 0
         syncAdaptiveTouchState()
+    }
+
+    private fun loadSpacebarCaretConfigFromPrefs(): SpacebarCaretConfig = SpacebarCaretConfig(
+        enabled = prefs.getBoolean(KEY_SPACEBAR_CARET_ENABLED, SpacebarCaretConfig.DEFAULT_ENABLED),
+        sensitivity = SpacebarCaretSensitivity.fromPrefValue(
+            prefs.getString(KEY_SPACEBAR_CARET_SENSITIVITY, SpacebarCaretSensitivity.DEFAULT.prefValue)
+        )
+    )
+
+    fun updateSpacebarCaretEnabled(enabled: Boolean) {
+        val updated = _spacebarCaretConfig.value.copy(enabled = enabled)
+        _spacebarCaretConfig.value = updated
+        prefs.edit().putBoolean(KEY_SPACEBAR_CARET_ENABLED, enabled).apply()
+    }
+
+    fun updateSpacebarCaretSensitivity(sensitivity: SpacebarCaretSensitivity) {
+        val updated = _spacebarCaretConfig.value.copy(sensitivity = sensitivity)
+        _spacebarCaretConfig.value = updated
+        prefs.edit().putString(KEY_SPACEBAR_CARET_SENSITIVITY, sensitivity.prefValue).apply()
+    }
+
+    /**
+     * Moves the Windows text insertion caret left or right via atomic LEFT/RIGHT virtual keys
+     * (never mouse movement) and immediately invalidates local prediction and voice context
+     * so stale word-replacement assumptions can never corrupt existing Windows text.
+     */
+    fun onSpacebarCaretStep(moveRight: Boolean) {
+        invalidateTypingPredictionContext("spacebar_caret_navigation")
+        val transport = transportRef.value ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+        val keyCode = if (moveRight) "RIGHT" else "LEFT"
+        transport.sendVirtualKey(keyCode, KeyboardModifierMask.NONE)
     }
 
     // --- Dictado por voz accesible (Fase D.4.6) ---
@@ -3609,6 +3645,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_DICTATION_LANGUAGE = "voice_dictation_language"
         private const val KEY_DICTATION_PUNCTUATION = "voice_dictation_punctuation"
         private const val KEY_DICTATION_NETWORK_CONSENT = "voice_dictation_network_consent"
+        private const val KEY_SPACEBAR_CARET_ENABLED = "keyboard_spacebar_caret_enabled"
+        private const val KEY_SPACEBAR_CARET_SENSITIVITY = "keyboard_spacebar_caret_sensitivity"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 16L
         private const val CLICK_DEBOUNCE_MS = 100L

@@ -74,8 +74,10 @@ import com.androidremote.domain.keyboard.SuggestionLifecycleDiagnostic
 import com.androidremote.domain.keyboard.TouchCorrectionStrength
 import com.androidremote.domain.keyboard.WordSuggestion
 import com.androidremote.domain.hid.HidKeyboardLayoutMapper
+import com.androidremote.domain.voice.DictationInsertionStatus
 import com.androidremote.domain.voice.DictationLanguageMode
 import com.androidremote.domain.voice.VoiceDictationError
+import com.androidremote.domain.voice.VoiceDictationInserter
 import com.androidremote.domain.voice.VoiceDictationPhase
 import com.androidremote.domain.voice.VoiceDictationStateMachine
 import com.androidremote.domain.voice.VoiceDictationUiState
@@ -1134,11 +1136,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun publishVoiceState(next: VoiceDictationUiState) {
         val withUnsupported = if (_selectedChannel.value == ConnectionChannel.BLUETOOTH && next.draftTranscript.isNotEmpty()) {
-            val layout = _hidKeyboardLayout.value
-            val unsupported = next.draftTranscript
-                .filter { ch -> ch != '\n' && ch != '\r' && HidKeyboardLayoutMapper.mapUnicodeText(ch.toString(), layout).isEmpty() }
-                .toList()
-                .distinct()
+            val unsupported = VoiceDictationInserter.findUnsupportedBluetoothChars(
+                text = next.draftTranscript,
+                layout = _hidKeyboardLayout.value
+            )
             voiceDictationStateMachine.updateUnsupportedBluetoothChars(unsupported)
         } else {
             if (next.unsupportedBluetoothChars.isNotEmpty()) {
@@ -1291,58 +1292,42 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         publishVoiceState(voiceDictationStateMachine.state)
-        val textToSend = voiceDictationStateMachine.state.draftTranscript.trim()
+        val textToSend = voiceDictationStateMachine.state.draftTranscript
         val channelAtStart = _selectedChannel.value
-        val total = textToSend.length
+        val layoutAtStart = _hidKeyboardLayout.value
         invalidateTypingPredictionContext()
         voiceInsertionJob?.cancel()
         voiceInsertionJob = viewModelScope.launch {
-            var transmitted = 0
-            val chunkSize = if (channelAtStart == ConnectionChannel.BLUETOOTH) 4 else 16
-            val chunkDelayMs = if (channelAtStart == ConnectionChannel.BLUETOOTH) 45L else 15L
-            val lines = textToSend.split('\n')
-            for (lineIdx in lines.indices) {
-                val line = lines[lineIdx]
-                var offset = 0
-                while (offset < line.length) {
-                    if (_connectionState.value !is ConnectionState.Connected || _selectedChannel.value != channelAtStart) {
-                        publishVoiceState(
-                            voiceDictationStateMachine.onInsertionFailed(
-                                transmitted = transmitted,
-                                total = total,
-                                error = VoiceDictationError.DISCONNECTED
-                            )
-                        )
-                        return@launch
-                    }
-                    val end = (offset + chunkSize).coerceAtMost(line.length)
-                    val chunk = line.substring(offset, end)
-                    transport.sendUnicodeText(chunk)
-                    transmitted += chunk.length
+            val result = VoiceDictationInserter.insertConfirmedTranscript(
+                rawText = textToSend,
+                channel = channelAtStart,
+                bluetoothLayout = layoutAtStart,
+                isStillConnectedAndSameTransport = {
+                    _connectionState.value is ConnectionState.Connected &&
+                        _selectedChannel.value == channelAtStart
+                },
+                sendUnicodeText = { chunk -> transport.sendUnicodeText(chunk) },
+                sendVirtualKey = { key, mask -> transport.sendVirtualKey(key, mask) },
+                onProgress = { transmitted, total ->
                     publishVoiceState(voiceDictationStateMachine.onInsertionProgress(transmitted, total))
-                    offset = end
-                    if (offset < line.length || lineIdx < lines.lastIndex) {
-                        delay(chunkDelayMs)
-                    }
                 }
-                if (lineIdx < lines.lastIndex) {
-                    if (_connectionState.value !is ConnectionState.Connected || _selectedChannel.value != channelAtStart) {
-                        publishVoiceState(
-                            voiceDictationStateMachine.onInsertionFailed(
-                                transmitted = transmitted,
-                                total = total,
-                                error = VoiceDictationError.DISCONNECTED
-                            )
-                        )
-                        return@launch
-                    }
-                    transport.sendVirtualKey("ENTER", KeyboardModifierMask.NONE)
-                    transmitted += 1
-                    publishVoiceState(voiceDictationStateMachine.onInsertionProgress(transmitted, total))
-                    delay(chunkDelayMs)
-                }
+            )
+            if (result.status == DictationInsertionStatus.TRANSMITTED) {
+                publishVoiceState(
+                    voiceDictationStateMachine.onInsertionCompleted(
+                        transmitted = result.transmittedChars,
+                        total = result.totalChars
+                    )
+                )
+            } else {
+                publishVoiceState(
+                    voiceDictationStateMachine.onInsertionFailed(
+                        transmitted = result.transmittedChars,
+                        total = result.totalChars,
+                        error = result.error ?: VoiceDictationError.PARTIAL_INSERTION_FAILED
+                    )
+                )
             }
-            publishVoiceState(voiceDictationStateMachine.onInsertionCompleted(transmitted, total))
         }
     }
 

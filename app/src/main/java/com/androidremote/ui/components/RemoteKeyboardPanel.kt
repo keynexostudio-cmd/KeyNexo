@@ -64,6 +64,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.androidremote.R
 import com.androidremote.domain.input.FnLayerState
 import com.androidremote.domain.input.FunctionKeysController
+import com.androidremote.domain.keyboard.KeyTouchSample
 import com.androidremote.domain.keyboard.KeyboardShiftMode
 import com.androidremote.domain.keyboard.KeyboardTopRowLayoutSpec
 import com.androidremote.domain.keyboard.TopRowBandMode
@@ -199,6 +200,7 @@ fun RemoteKeyboardPanel(
     onSelectSuggestion: (WordSuggestion) -> Unit = {},
     onLongPressSuggestion: (WordSuggestion) -> Unit = {},
     onShiftModeChanged: (KeyboardShiftMode) -> Unit = {},
+    onAlphabeticTouchObserved: (KeyTouchSample) -> Unit = {},
     onKeyboardBackgrounded: () -> Unit = {},
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
@@ -223,6 +225,11 @@ fun RemoteKeyboardPanel(
     var fnGeneration by remember { mutableLongStateOf(0L) }
     var symbolsMode by rememberSaveable { mutableStateOf(false) }
     var pendingAccent by rememberSaveable { mutableStateOf(PendingAccent.NONE) }
+    var touchLayoutGeneration by remember { mutableLongStateOf(1L) }
+
+    LaunchedEffect(keyboardSize, isWorkspaceSwapped) {
+        touchLayoutGeneration++
+    }
 
     fun syncFnControllerState() {
         fnState = fnController.fnState
@@ -715,6 +722,8 @@ fun RemoteKeyboardPanel(
                                 )
                                 onLongPressSuggestion(suggestion)
                             },
+                            touchLayoutGeneration = touchLayoutGeneration,
+                            onAlphabeticTouchObserved = onAlphabeticTouchObserved,
                             keyBoundsRegistry = keyBoundsRegistry,
                             showDiagTestInside = showDiagTestInside,
                             onDiagTestInside = triggerDiagTestInside,
@@ -1008,6 +1017,8 @@ private fun SpanishAlphanumericGrid(
     wordSuggestions: List<WordSuggestion>,
     onSelectSuggestion: (WordSuggestion) -> Unit,
     onLongPressSuggestion: (WordSuggestion) -> Unit,
+    touchLayoutGeneration: Long,
+    onAlphabeticTouchObserved: (KeyTouchSample) -> Unit,
     keyBoundsRegistry: KeyboardKeyBoundsRegistry,
     showDiagTestInside: Boolean = false,
     onDiagTestInside: () -> Unit = {},
@@ -1285,6 +1296,13 @@ private fun SpanishAlphanumericGrid(
                         height = mainRowH,
                         fontSize = letterFontSp,
                         onPressHaptic = { onPressHaptic(charDiagTag(ch)) },
+                        onTouchSample = if (!symbolsMode && ch.length == 1) {
+                            { xNorm, yNorm, wPx, hPx ->
+                                onAlphabeticTouchObserved(
+                                    KeyTouchSample(ch[0], xNorm, yNorm, wPx, hPx, touchLayoutGeneration)
+                                )
+                            }
+                        } else null,
                         onClick = {
                             val vk = if (!symbolsMode) ch.uppercase(Locale.ROOT) else null
                             onCharTap(ch, vk)
@@ -1314,6 +1332,13 @@ private fun SpanishAlphanumericGrid(
                         height = mainRowH,
                         fontSize = letterFontSp,
                         onPressHaptic = { onPressHaptic(charDiagTag(ch)) },
+                        onTouchSample = if (!symbolsMode && ch.length == 1) {
+                            { xNorm, yNorm, wPx, hPx ->
+                                onAlphabeticTouchObserved(
+                                    KeyTouchSample(ch[0], xNorm, yNorm, wPx, hPx, touchLayoutGeneration)
+                                )
+                            }
+                        } else null,
                         onClick = {
                             val vk = if (!symbolsMode && ch != "ñ") ch.uppercase(Locale.ROOT) else null
                             onCharTap(ch, vk)
@@ -1366,6 +1391,13 @@ private fun SpanishAlphanumericGrid(
                         height = mainRowH,
                         fontSize = letterFontSp,
                         onPressHaptic = { onPressHaptic(charDiagTag(ch)) },
+                        onTouchSample = if (!symbolsMode && ch.length == 1) {
+                            { xNorm, yNorm, wPx, hPx ->
+                                onAlphabeticTouchObserved(
+                                    KeyTouchSample(ch[0], xNorm, yNorm, wPx, hPx, touchLayoutGeneration)
+                                )
+                            }
+                        } else null,
                         onClick = {
                             val vk = if (!symbolsMode) ch.uppercase(Locale.ROOT) else null
                             onCharTap(ch, vk)
@@ -2429,22 +2461,30 @@ private fun KeyboardKeyButton(
     cornerRadius: Dp = 9.dp,
     customContainerColor: Color? = null,
     customContentColor: Color? = null,
-    onPressHaptic: (() -> Unit)? = null
+    onPressHaptic: (() -> Unit)? = null,
+    onTouchSample: ((xNormalized: Float, yNormalized: Float, widthPx: Float, heightPx: Float) -> Unit)? = null
 ) {
     val currentEnabled by rememberUpdatedState(enabled)
     val currentOnPressHaptic by rememberUpdatedState(onPressHaptic)
-    val pressHapticModifier = if (onPressHaptic != null) {
+    val currentOnTouchSample by rememberUpdatedState(onTouchSample)
+    val pressHapticModifier = if (onPressHaptic != null || onTouchSample != null) {
         // Observador pasivo (no consume eventos) en PointerEventPass.Initial:
-        // dispara la vibración en ACTION_DOWN (cuando el modo ON_PRESS está activo)
+        // dispara la vibración en ACTION_DOWN y captura coordenadas normalizadas en teclas alfabéticas
         // sin interferir con el observador de SWAP ni con la detección/cancelación de onClick.
         Modifier.pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     if (currentEnabled && event.type == PointerEventType.Press) {
-                        val isFreshDown = event.changes.any { it.pressed && !it.previousPressed }
-                        if (isFreshDown) {
+                        val firstDown = event.changes.firstOrNull { it.pressed && !it.previousPressed }
+                        if (firstDown != null) {
                             currentOnPressHaptic?.invoke()
+                            val sampleCb = currentOnTouchSample
+                            if (sampleCb != null && size.width > 0 && size.height > 0) {
+                                val xNorm = (firstDown.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                val yNorm = (firstDown.position.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                sampleCb(xNorm, yNorm, size.width.toFloat(), size.height.toFloat())
+                            }
                         }
                     }
                 }

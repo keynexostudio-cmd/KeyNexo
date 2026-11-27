@@ -24,6 +24,15 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Permite solicitar la exención de optimización de batería (diálogo del sistema) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Dictado por voz accesible (Fase D.4.6): solicitado en tiempo de ejecución solo al tocar el micrófono -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Android 11+: visibilidad de servicios estándar de reconocimiento de voz -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="true"

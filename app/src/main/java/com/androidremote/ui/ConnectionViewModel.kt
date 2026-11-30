@@ -213,13 +213,16 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
     private var isServiceBound = false
     private val lanDiscovery = LanPcDiscovery(application.applicationContext, viewModelScope)
-    private val usbDiscovery = UsbPcDiscovery(viewModelScope)
-    val usbDiscoveryState: StateFlow<PcDiscoveryState> = usbDiscovery.discoveryState
-    val usbInterfaceSnapshot: StateFlow<UsbInterfaceSnapshot> = usbDiscovery.usbInterface
     private val _usbIpAddress = MutableStateFlow(prefs.getString(KEY_USB_IP, "").orEmpty())
     val usbIpAddress: StateFlow<String> = _usbIpAddress.asStateFlow()
     private val _usbPortText = MutableStateFlow(prefs.getString(KEY_USB_PORT, DEFAULT_PORT).orEmpty())
     val usbPortText: StateFlow<String> = _usbPortText.asStateFlow()
+    private val usbDiscovery = UsbPcDiscovery(
+        scope = viewModelScope,
+        cachedUsbIpProvider = { _usbIpAddress.value.trim().takeIf { it.isNotEmpty() } }
+    )
+    val usbDiscoveryState: StateFlow<PcDiscoveryState> = usbDiscovery.discoveryState
+    val usbInterfaceSnapshot: StateFlow<UsbInterfaceSnapshot> = usbDiscovery.usbInterface
 
     private val initialPointerConfig = loadPointerConfigFromPrefs()
     private val pointerProcessor = PointerMovementProcessor(initialPointerConfig)

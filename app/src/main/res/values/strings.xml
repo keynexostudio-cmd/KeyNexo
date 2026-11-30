@@ -529,4 +529,17 @@
     <string name="kb_spacebar_caret_low">Low</string>
     <string name="kb_spacebar_caret_medium">Medium</string>
     <string name="kb_spacebar_caret_high">High</string>
+    <string name="conn_transport_usb_ready_desc">Wired USB tethering (no root, no ADB). Reuses the existing Windows receiver with TLS encryption.</string>
+    <string name="usb_section_title">Wired USB connection (USB tethering)</string>
+    <string name="usb_section_desc">Connect a USB-C data cable to Windows 11 and enable USB tethering in Android Settings. No root or USB debugging required.</string>
+    <string name="usb_iface_detected">USB interface active: %1$s (%2$s)</string>
+    <string name="usb_iface_not_detected">USB tethering interface not detected yet.</string>
+    <string name="usb_btn_open_tethering_settings">USB Tethering Settings</string>
+    <string name="usb_btn_refresh">Refresh</string>
+    <string name="usb_discovery_title">Discover Windows PC over USB</string>
+    <string name="usb_btn_search">Search PC over USB</string>
+    <string name="usb_btn_searching">Searching USB…</string>
+    <string name="usb_discovery_empty">No Windows receiver replied on the USB subnet. Ensure AndroidRemote Receiver is running and allow TCP 45678 / UDP 45679 in Windows Firewall, or enter the Windows USB IP below.</string>
+    <string name="usb_manual_title">Manual USB IP fallback</string>
+    <string name="usb_btn_connect">Connect over USB</string>
 </resources>

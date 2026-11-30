@@ -1,0 +1,316 @@
+package com.androidremote.ui
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.androidremote.R
+import com.androidremote.data.transport.ConnectionState
+import com.androidremote.data.transport.PcDiscoveryState
+import com.androidremote.ui.theme.AndroidRemoteThemeTokens
+
+/**
+ * Wired USB Tethering (RNDIS/NCM) connection panel inside Settings -> Connection (Phase D.5.0).
+ * Reuses the authenticated TLS/TCP protocol and existing Windows receiver without requiring root or ADB.
+ */
+@Composable
+fun UsbConnectionSettingsSection(
+    viewModel: ConnectionViewModel
+) {
+    val context = LocalContext.current
+    val connectionState by viewModel.connectionState.collectAsState()
+    val usbInterface by viewModel.usbInterfaceSnapshot.collectAsState()
+    val usbDiscoveryState by viewModel.usbDiscoveryState.collectAsState()
+    val usbIpAddress by viewModel.usbIpAddress.collectAsState()
+    val usbPortText by viewModel.usbPortText.collectAsState()
+
+    val isConnected = connectionState is ConnectionState.Connected
+    val isBusy = connectionState is ConnectionState.Connecting
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshUsbInterfaceStatus()
+    }
+
+    // 1. Estado de interfaz USB y acceso rápido a Ajustes de Anclaje USB de Android
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.usb_section_title),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.usb_section_desc),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            val statusText = if (usbInterface.isDetected) {
+                stringResource(
+                    R.string.usb_iface_detected,
+                    usbInterface.interfaceName,
+                    usbInterface.localIpv4
+                )
+            } else {
+                stringResource(R.string.usb_iface_not_detected)
+            }
+            Text(
+                text = statusText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (usbInterface.isDetected) {
+                    AndroidRemoteThemeTokens.colors.statusConnected
+                } else {
+                    AndroidRemoteThemeTokens.colors.statusWarning
+                }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val opened = try {
+                            context.startActivity(
+                                Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                            true
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!opened) {
+                            try {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            } catch (_: Exception) {
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.usb_btn_open_tethering_settings),
+                        fontSize = 13.sp
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = viewModel::refreshUsbInterfaceStatus,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.usb_btn_refresh),
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+    }
+
+    // 2. Búsqueda acotada exclusivamente a la interfaz USB
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.usb_discovery_title),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Button(
+                onClick = viewModel::searchPcsOverUsb,
+                enabled = !isConnected && usbDiscoveryState !is PcDiscoveryState.Searching,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text(
+                    text = stringResource(
+                        if (usbDiscoveryState is PcDiscoveryState.Searching) {
+                            R.string.usb_btn_searching
+                        } else {
+                            R.string.usb_btn_search
+                        }
+                    ),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            when (val st = usbDiscoveryState) {
+                is PcDiscoveryState.Idle -> Unit
+                is PcDiscoveryState.Searching -> {
+                    st.partialResults.forEach { pc ->
+                        OutlinedButton(
+                            onClick = { viewModel.selectAndConnectUsbPc(pc) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("${pc.pcName} · ${pc.ipAddress}:${pc.tcpPort}")
+                        }
+                    }
+                }
+                is PcDiscoveryState.Results -> {
+                    st.devices.forEach { pc ->
+                        Button(
+                            onClick = { viewModel.selectAndConnectUsbPc(pc) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("${pc.pcName} · ${pc.ipAddress}:${pc.tcpPort}")
+                        }
+                    }
+                }
+                is PcDiscoveryState.Empty -> {
+                    Text(
+                        text = stringResource(R.string.usb_discovery_empty),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                is PcDiscoveryState.Error -> {
+                    Text(
+                        text = st.message,
+                        fontSize = 13.sp,
+                        color = AndroidRemoteThemeTokens.colors.statusError
+                    )
+                }
+            }
+        }
+    }
+
+    // 3. Respaldo manual IP/Puerto USB (por si el Firewall de Windows bloquea UDP 45679 pero permite TCP 45678)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.usb_manual_title),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            OutlinedTextField(
+                value = usbIpAddress,
+                onValueChange = viewModel::updateUsbIpAddress,
+                enabled = !isConnected && !isBusy,
+                label = { Text(stringResource(R.string.conn_manual_ip_label)) },
+                placeholder = { Text("192.168.42.10") },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = usbPortText,
+                onValueChange = viewModel::updateUsbPortText,
+                enabled = !isConnected && !isBusy,
+                label = { Text(stringResource(R.string.conn_manual_port_label)) },
+                placeholder = { Text("45678") },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    if (!isConnected && !isBusy) {
+        Button(
+            onClick = viewModel::connectUsb,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+        ) {
+            Text(
+                text = stringResource(R.string.usb_btn_connect),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    } else {
+        OutlinedButton(
+            onClick = viewModel::disconnectUsb,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = AndroidRemoteThemeTokens.colors.statusError
+            )
+        ) {
+            Text(
+                text = stringResource(if (isConnected) R.string.conn_btn_disconnect else R.string.conn_btn_cancel),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}

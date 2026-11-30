@@ -105,10 +105,10 @@ fun ConnectionTransportSelectorCard(
 
             TransportOptionRow(
                 title = stringResource(R.string.conn_transport_usb_title),
-                description = stringResource(R.string.conn_transport_usb_unavailable_desc),
-                selected = false,
-                enabled = false,
-                onClick = {}
+                description = stringResource(R.string.conn_transport_usb_ready_desc),
+                selected = selectedChannel == ConnectionChannel.USB_WINDOWS_RECEIVER,
+                enabled = true,
+                onClick = { onSelectChannel(ConnectionChannel.USB_WINDOWS_RECEIVER) }
             )
         }
     }

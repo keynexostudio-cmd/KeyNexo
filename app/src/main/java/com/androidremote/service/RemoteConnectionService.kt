@@ -51,6 +51,7 @@ class RemoteConnectionService : Service() {
         val transport: RemoteTransport get() = this@RemoteConnectionService.router
         val router: ActiveTransportRouter get() = this@RemoteConnectionService.router
         val wifiTransport: WifiTcpTransport get() = this@RemoteConnectionService.wifiTransport
+        val usbTransport: WifiTcpTransport get() = this@RemoteConnectionService.usbTransport
         val bluetoothTransport: BluetoothHidTransport get() = this@RemoteConnectionService.bluetoothTransport
     }
 
@@ -59,6 +60,7 @@ class RemoteConnectionService : Service() {
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private lateinit var wifiTransport: WifiTcpTransport
+    private lateinit var usbTransport: WifiTcpTransport
     private lateinit var bluetoothTransport: BluetoothHidTransport
     private lateinit var router: ActiveTransportRouter
 
@@ -95,7 +97,8 @@ class RemoteConnectionService : Service() {
         super.onCreate()
         val keystoreManager = DeviceKeystoreManager()
         val trustStore = TrustedReceiverStore(applicationContext, keystoreManager)
-        wifiTransport = WifiTcpTransport(ioScope, keystoreManager, trustStore)
+        wifiTransport = WifiTcpTransport(ioScope, keystoreManager, trustStore, transportChannel = ConnectionChannel.WIFI)
+        usbTransport = WifiTcpTransport(ioScope, keystoreManager, trustStore, transportChannel = ConnectionChannel.USB_WINDOWS_RECEIVER)
 
         val btGateway = AndroidBluetoothHidGateway(applicationContext)
         val btTrustStore = TrustedBluetoothHostStore(applicationContext)
@@ -109,7 +112,8 @@ class RemoteConnectionService : Service() {
             wifiTransport = wifiTransport,
             bluetoothTransport = bluetoothTransport,
             scope = mainScope,
-            initialChannel = ConnectionChannel.WIFI
+            initialChannel = ConnectionChannel.WIFI,
+            usbTransport = usbTransport
         )
 
         createNotificationChannel()

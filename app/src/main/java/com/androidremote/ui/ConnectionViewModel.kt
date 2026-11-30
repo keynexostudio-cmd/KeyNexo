@@ -32,6 +32,8 @@ import com.androidremote.data.transport.PcDiscoveryState
 import com.androidremote.data.transport.PingState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.data.transport.RemoteTransport
+import com.androidremote.data.transport.UsbInterfaceSnapshot
+import com.androidremote.data.transport.UsbPcDiscovery
 import com.androidremote.data.transport.WifiTcpTransport
 import com.androidremote.data.voice.AndroidSpeechRecognizerController
 import com.androidremote.data.voice.ResolvedSpeechEnginePlan
@@ -159,6 +161,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val transportRef = MutableStateFlow<RemoteTransport?>(null)
     private val routerRef = MutableStateFlow<ActiveTransportRouter?>(null)
     private val wifiTransportRef = MutableStateFlow<WifiTcpTransport?>(null)
+    private val usbTransportRef = MutableStateFlow<WifiTcpTransport?>(null)
     private val bluetoothTransportRef = MutableStateFlow<BluetoothHidTransport?>(null)
     private val touchProcTelemetry = TouchAndProcessorTelemetry()
     private val scrollGestureTelemetry = ScrollPipelineTelemetry()
@@ -194,6 +197,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             val bt = binder?.bluetoothTransport
             routerRef.value = router
             wifiTransportRef.value = binder?.wifiTransport
+            usbTransportRef.value = binder?.usbTransport
             bluetoothTransportRef.value = bt
             router?.switchChannelSafely(_selectedChannel.value)
             bt?.refreshDiagnostics()
@@ -202,12 +206,20 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
         override fun onServiceDisconnected(name: ComponentName?) {
             routerRef.value = null
+            usbTransportRef.value = null
             bluetoothTransportRef.value = null
             transportRef.value = null
         }
     }
     private var isServiceBound = false
     private val lanDiscovery = LanPcDiscovery(application.applicationContext, viewModelScope)
+    private val usbDiscovery = UsbPcDiscovery(viewModelScope)
+    val usbDiscoveryState: StateFlow<PcDiscoveryState> = usbDiscovery.discoveryState
+    val usbInterfaceSnapshot: StateFlow<UsbInterfaceSnapshot> = usbDiscovery.usbInterface
+    private val _usbIpAddress = MutableStateFlow(prefs.getString(KEY_USB_IP, "").orEmpty())
+    val usbIpAddress: StateFlow<String> = _usbIpAddress.asStateFlow()
+    private val _usbPortText = MutableStateFlow(prefs.getString(KEY_USB_PORT, DEFAULT_PORT).orEmpty())
+    val usbPortText: StateFlow<String> = _usbPortText.asStateFlow()
 
     private val initialPointerConfig = loadPointerConfigFromPrefs()
     private val pointerProcessor = PointerMovementProcessor(initialPointerConfig)
@@ -642,7 +654,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      * pending batches/reconnection, disconnects outgoing transport, and persists selection.
      */
     fun selectConnectionChannel(channel: ConnectionChannel) {
-        if (channel != ConnectionChannel.WIFI && channel != ConnectionChannel.BLUETOOTH) return
+        if (channel != ConnectionChannel.WIFI &&
+            channel != ConnectionChannel.BLUETOOTH &&
+            channel != ConnectionChannel.USB_WINDOWS_RECEIVER
+        ) return
         if (_selectedChannel.value == channel) return
 
         cancelActiveInertia()
@@ -869,6 +884,90 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val filtered = value.filter { it.isDigit() }.take(5)
         _portText.value = filtered
         prefs.edit().putString(KEY_PORT, filtered).apply()
+    }
+
+    // --- Conexión por cable USB (Anclaje USB RNDIS/NCM, Fase D.5.0) ---
+
+    fun refreshUsbInterfaceStatus() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            usbDiscovery.refreshUsbInterface()
+        }
+    }
+
+    fun searchPcsOverUsb() {
+        usbDiscovery.startSearch()
+    }
+
+    fun updateUsbIpAddress(value: String) {
+        _usbIpAddress.value = value
+        prefs.edit().putString(KEY_USB_IP, value.trim()).apply()
+    }
+
+    fun updateUsbPortText(value: String) {
+        val filtered = value.filter { it.isDigit() }.take(5)
+        _usbPortText.value = filtered
+        prefs.edit().putString(KEY_USB_PORT, filtered).apply()
+    }
+
+    fun selectAndConnectUsbPc(pc: DiscoveredPc) {
+        usbDiscovery.stopSearch()
+        updateUsbIpAddress(pc.ipAddress)
+        updateUsbPortText(pc.tcpPort.toString())
+        val expectedId = pc.receiverId.takeIf { it.isNotBlank() }
+        val pinnedSpki = expectedId?.let { id ->
+            trustStore.getAllTrustedReceivers()
+                .firstOrNull { it.receiverId.equals(id, ignoreCase = true) }
+                ?.pinnedServerSpkiSha256
+        }
+        connectUsbInternal(
+            host = pc.ipAddress,
+            port = pc.tcpPort,
+            expectedReceiverId = expectedId,
+            pinnedServerSpkiSha256 = pinnedSpki
+        )
+    }
+
+    fun connectUsb() {
+        val host = _usbIpAddress.value.trim()
+        val port = _usbPortText.value.toIntOrNull() ?: DEFAULT_PORT.toInt()
+        if (host.isEmpty()) return
+        val singleTrusted = trustStore.getAllTrustedReceivers().singleOrNull()
+        connectUsbInternal(
+            host = host,
+            port = port,
+            expectedReceiverId = singleTrusted?.receiverId,
+            pinnedServerSpkiSha256 = singleTrusted?.pinnedServerSpkiSha256
+        )
+    }
+
+    private fun connectUsbInternal(
+        host: String,
+        port: Int,
+        expectedReceiverId: String?,
+        pinnedServerSpkiSha256: String?
+    ) {
+        if (_selectedChannel.value != ConnectionChannel.USB_WINDOWS_RECEIVER) {
+            selectConnectionChannel(ConnectionChannel.USB_WINDOWS_RECEIVER)
+        }
+        val usb = usbTransportRef.value ?: routerRef.value ?: return
+        usb.connect(
+            host = host,
+            port = port,
+            autoReconnect = _autoReconnect.value,
+            expectedReceiverId = expectedReceiverId,
+            maxInitialAttempts = 2,
+            connectTimeoutMs = MANUAL_CONNECT_SOCKET_TIMEOUT_MS,
+            pinnedServerSpkiSha256 = pinnedServerSpkiSha256
+        )
+    }
+
+    fun disconnectUsb() {
+        usbDiscovery.stopSearch()
+        cancelActiveInertia()
+        invalidateTypingPredictionContext("usb_disconnect")
+        _mouseHoldState.value = MouseHoldState()
+        usbTransportRef.value?.disconnect(isUserInitiated = true)
+            ?: routerRef.value?.disconnect(isUserInitiated = true)
     }
 
     fun updateAutoReconnect(enabled: Boolean) {
@@ -3611,10 +3710,13 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
         fun parsePersistedChannel(raw: String?): ConnectionChannel = when (raw?.trim()?.uppercase()) {
             ConnectionChannel.BLUETOOTH.name -> ConnectionChannel.BLUETOOTH
+            ConnectionChannel.USB_WINDOWS_RECEIVER.name -> ConnectionChannel.USB_WINDOWS_RECEIVER
             else -> ConnectionChannel.WIFI
         }
         private const val KEY_IP = "wifi_ip"
         private const val KEY_PORT = "wifi_port"
+        private const val KEY_USB_IP = "usb_ip"
+        private const val KEY_USB_PORT = "usb_port"
         private const val KEY_AUTO_RECONNECT = "wifi_auto_reconnect"
         private const val DEFAULT_IP = "192.168.1.100"
         private const val DEFAULT_PORT = "45678"

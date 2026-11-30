@@ -120,6 +120,7 @@ import com.androidremote.ui.KeyboardSettingsSection
 import com.androidremote.ui.LocalSettingsSliderInteraction
 import com.androidremote.ui.MouseTrackpadSettingsSection
 import com.androidremote.ui.ThreeDigitPairingDialog
+import com.androidremote.ui.UsbConnectionSettingsSection
 import com.androidremote.ui.labelRes
 import com.androidremote.ui.rememberPersistentSettingsScrollState
 import com.androidremote.ui.components.MouseButtonBar
@@ -1167,6 +1168,9 @@ private fun WifiConnectionScreen(
                 onRequestBluetoothDiscoverable = onRequestBluetoothDiscoverable
             )
             ConstantSpeedDiagnosticCard(viewModel = viewModel)
+            BackgroundExecutionCard()
+        } else if (selectedChannel == ConnectionChannel.USB_WINDOWS_RECEIVER) {
+            UsbConnectionSettingsSection(viewModel = viewModel)
             BackgroundExecutionCard()
         } else {
         // Sección de descubrimiento automático en la red local ("BUSCAR PC")

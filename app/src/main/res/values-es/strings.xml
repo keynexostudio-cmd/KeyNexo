@@ -529,4 +529,17 @@
     <string name="kb_spacebar_caret_low">Baja</string>
     <string name="kb_spacebar_caret_medium">Media</string>
     <string name="kb_spacebar_caret_high">Alta</string>
+    <string name="conn_transport_usb_ready_desc">Cable USB mediante Anclaje USB (sin root ni ADB). Reutiliza el receptor de Windows con cifrado TLS.</string>
+    <string name="usb_section_title">Conexión por cable USB (Anclaje USB)</string>
+    <string name="usb_section_desc">Conecta el cable USB-C a Windows 11 y activa «Conexión mediante USB» en Ajustes de Android. No requiere root ni Depuración USB.</string>
+    <string name="usb_iface_detected">Interfaz USB activa: %1$s (%2$s)</string>
+    <string name="usb_iface_not_detected">Aún no se detecta la interfaz de Anclaje USB.</string>
+    <string name="usb_btn_open_tethering_settings">Ajustes de Anclaje USB</string>
+    <string name="usb_btn_refresh">Actualizar</string>
+    <string name="usb_discovery_title">Buscar PC Windows por USB</string>
+    <string name="usb_btn_search">Buscar PC por USB</string>
+    <string name="usb_btn_searching">Buscando por USB…</string>
+    <string name="usb_discovery_empty">Ningún receptor Windows respondió en la subred USB. Verifica que AndroidRemote Receiver esté abierto y permita TCP 45678 / UDP 45679 en el Firewall de Windows, o ingresa la IP USB manualmente.</string>
+    <string name="usb_manual_title">IP USB manual (respaldo)</string>
+    <string name="usb_btn_connect">Conectar por USB</string>
 </resources>

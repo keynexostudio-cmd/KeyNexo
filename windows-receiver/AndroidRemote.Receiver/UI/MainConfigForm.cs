@@ -844,28 +844,33 @@ public sealed class MainConfigForm : Form, IMessageFilter
         langLayout.Controls.Add(_languageSelector);
         langCard.Controls.Add(langLayout);
 
-        // Card 3: Startup placeholders (Phase E)
+        // Card 3: Optional Windows sign-in auto-start (Phase D.5.1.1 Checkpoint E)
         var startupCard = CreateCard();
         var startupLayout = CreateCardStack();
         _startupHeading = CreateSectionHeading(VectorIconKind.Info);
         startupLayout.Controls.Add(_startupHeading);
 
+        bool startupEnabled = _hostService.StartupManager.IsEnabled();
+        bool startupMinimized = _hostService.StartupManager.IsMinimizedConfigured();
+
         _tglStartWithWindows = new FluentToggleSwitch
         {
             Width = 540,
-            Checked = false,
-            IsInteractive = false,
+            Checked = startupEnabled,
+            IsInteractive = true,
             Font = UiTypography.Create(9.25f, FontStyle.Regular),
             Margin = new Padding(0, 2, 0, 4)
         };
         _tglStartMinimized = new FluentToggleSwitch
         {
             Width = 540,
-            Checked = false,
-            IsInteractive = false,
+            Checked = startupMinimized,
+            IsInteractive = startupEnabled,
             Font = UiTypography.Create(9.25f, FontStyle.Regular),
             Margin = new Padding(0, 2, 0, 8)
         };
+        _tglStartWithWindows.CheckedChanged += (_, _) => HandleStartupToggleChanged();
+        _tglStartMinimized.CheckedChanged += (_, _) => HandleStartupToggleChanged();
         _toggles.Add(_tglStartWithWindows);
         _toggles.Add(_tglStartMinimized);
 
@@ -948,6 +953,36 @@ public sealed class MainConfigForm : Form, IMessageFilter
         page.AddCard(startupCard);
         page.AddCard(usbRouteCard);
         RefreshUsbRouteStatusUi();
+    }
+
+    private bool _updatingStartupToggles;
+
+    private void HandleStartupToggleChanged()
+    {
+        if (_updatingStartupToggles) return;
+        _updatingStartupToggles = true;
+        try
+        {
+            bool enabled = _tglStartWithWindows.Checked;
+            bool minimized = _tglStartMinimized.Checked;
+            var (ok, err) = _hostService.StartupManager.SetEnabled(enabled, minimized);
+            if (!ok)
+            {
+                _tglStartWithWindows.Checked = _hostService.StartupManager.IsEnabled();
+                _tglStartMinimized.Checked = _hostService.StartupManager.IsMinimizedConfigured();
+                MessageBox.Show(
+                    this,
+                    err ?? "No se pudo actualizar el inicio automático con Windows.",
+                    "AndroidRemote",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            _tglStartMinimized.IsInteractive = _tglStartWithWindows.Checked;
+        }
+        finally
+        {
+            _updatingStartupToggles = false;
+        }
     }
 
     private void RefreshUsbRouteStatusUi()

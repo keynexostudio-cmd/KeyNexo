@@ -1,4 +1,5 @@
 using System.Windows.Forms;
+using AndroidRemote.Receiver.Services;
 using AndroidRemote.Receiver.UI;
 
 namespace AndroidRemote.Receiver;
@@ -22,11 +23,7 @@ internal static class Program
 
         try
         {
-            int port = DefaultPort;
-            if (args.Length > 0 && int.TryParse(args[0], out int customPort) && customPort is > 0 and <= 65535)
-            {
-                port = customPort;
-            }
+            (int port, bool startMinimized) = WindowsStartupManager.ParseLaunchArguments(args, DefaultPort);
 
             ApplicationConfiguration.Initialize();
 
@@ -35,7 +32,7 @@ internal static class Program
                 mode: EventResetMode.AutoReset,
                 name: ShowWindowEventName);
 
-            using var trayContext = new TrayApplicationContext(port, showWindowEvent);
+            using var trayContext = new TrayApplicationContext(port, showWindowEvent, startMinimized);
             Application.Run(trayContext);
         }
         finally

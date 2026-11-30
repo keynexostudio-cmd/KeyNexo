@@ -37,7 +37,7 @@ public sealed class TrayApplicationContext : ApplicationContext
     private UiLanguage _language;
     private int _isExiting;
 
-    public TrayApplicationContext(int tcpPort, EventWaitHandle showWindowEvent)
+    public TrayApplicationContext(int tcpPort, EventWaitHandle showWindowEvent, bool startMinimized = false)
     {
         _showWindowEvent = showWindowEvent;
         _language = UiStrings.GetDefaultLanguage();
@@ -108,8 +108,12 @@ public sealed class TrayApplicationContext : ApplicationContext
         };
         _activationListenerThread.Start();
 
-        // Show the configuration window on initial launch and start TCP/UDP automatically.
-        _mainForm.ShowAndFocus();
+        // Show the configuration window on initial launch (unless started minimized to tray at Windows sign-in)
+        // and start TCP/UDP automatically.
+        if (!startMinimized)
+        {
+            _mainForm.ShowAndFocus();
+        }
         _ = StartReceiverOnStartupAsync();
     }
 

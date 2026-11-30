@@ -76,6 +76,11 @@ internal static class Program
         await RunTestAsync("D511-R5: Admin UAC cancellation aborts and rolls back partial metric change", TestD511_R5_AdminDenialRollbackAsync);
         await RunTestAsync("D511-R6: Netsh arguments strictly allowlist integer interface index and metric", TestD511_R6_SafeNetshArgumentsAsync);
 
+        // Phase D.5.1.1 Checkpoint E — Windows Receiver Auto-Start tests
+        await RunTestAsync("D511-S1: Startup manager enable/disable uses per-user HKCU store with exact quoting", TestD511_S1_StartupEnableDisableAsync);
+        await RunTestAsync("D511-S2: Startup manager --minimized flag toggles cleanly without duplicate entries", TestD511_S2_StartupMinimizedToggleAsync);
+        await RunTestAsync("D511-S3: Launch argument parser handles --minimized and custom TCP port cleanly", TestD511_S3_LaunchArgumentParserAsync);
+
         Console.WriteLine();
         Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -1436,6 +1441,63 @@ internal static class Program
         bool threw = false;
         try { WindowsInternetPriorityManager.BuildSafeNetshArguments(0, 10); } catch (ArgumentOutOfRangeException) { threw = true; }
         AssertTrue(threw, "Non-positive interface index must be rejected");
+        return Task.CompletedTask;
+    }
+
+    private sealed class InMemoryStartupRegistryStore : IStartupRegistryStore
+    {
+        public Dictionary<string, string> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public string? ReadRunValue(string valueName) => Values.TryGetValue(valueName, out var v) ? v : null;
+        public void WriteRunValue(string valueName, string commandLine) => Values[valueName] = commandLine;
+        public void DeleteRunValue(string valueName) => Values.Remove(valueName);
+    }
+
+    private static Task TestD511_S1_StartupEnableDisableAsync()
+    {
+        var store = new InMemoryStartupRegistryStore();
+        var mgr = new WindowsStartupManager(store, () => @"C:\Program Files\AndroidRemote\AndroidRemote.Receiver.exe");
+
+        AssertTrue(!mgr.IsEnabled(), "Auto-start must be disabled by default");
+
+        var enableRes = mgr.SetEnabled(enabled: true, startMinimized: false);
+        AssertTrue(enableRes.Succeeded, "Enable auto-start should succeed");
+        AssertTrue(mgr.IsEnabled(), "Auto-start should report enabled");
+        AssertTrue(!mgr.IsMinimizedConfigured(), "Minimized should be false when not requested");
+        AssertEqual("\"C:\\Program Files\\AndroidRemote\\AndroidRemote.Receiver.exe\"", store.Values[WindowsStartupManager.DefaultValueName], "Path with spaces must be quoted");
+
+        var disableRes = mgr.SetEnabled(enabled: false, startMinimized: false);
+        AssertTrue(disableRes.Succeeded, "Disable auto-start should succeed");
+        AssertTrue(!mgr.IsEnabled(), "Auto-start must be disabled after removal");
+        AssertEqual(0, store.Values.Count, "Registry entry must be cleanly removed");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD511_S2_StartupMinimizedToggleAsync()
+    {
+        var store = new InMemoryStartupRegistryStore();
+        var mgr = new WindowsStartupManager(store, () => @"D:\AndroidRemote\AndroidRemote.Receiver.exe");
+
+        AssertTrue(mgr.SetEnabled(enabled: true, startMinimized: true).Succeeded, "Enable minimized should succeed");
+        AssertTrue(mgr.IsEnabled(), "Auto-start enabled");
+        AssertTrue(mgr.IsMinimizedConfigured(), "Minimized flag must be detected");
+        AssertEqual("\"D:\\AndroidRemote\\AndroidRemote.Receiver.exe\" --minimized", store.Values[WindowsStartupManager.DefaultValueName], "Command must include --minimized");
+        AssertEqual(1, store.Values.Count, "Single registry value prevents duplicate entries");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD511_S3_LaunchArgumentParserAsync()
+    {
+        var (p1, m1) = WindowsStartupManager.ParseLaunchArguments(Array.Empty<string>(), 45678);
+        AssertEqual(45678, p1, "Default port");
+        AssertTrue(!m1, "Default visible window");
+
+        var (p2, m2) = WindowsStartupManager.ParseLaunchArguments(new[] { "--minimized" }, 45678);
+        AssertEqual(45678, p2, "Default port with --minimized");
+        AssertTrue(m2, "Minimized flag parsed");
+
+        var (p3, m3) = WindowsStartupManager.ParseLaunchArguments(new[] { "45690", "--minimized" }, 45678);
+        AssertEqual(45690, p3, "Custom port parsed");
+        AssertTrue(m3, "Minimized flag parsed alongside custom port");
         return Task.CompletedTask;
     }
 }

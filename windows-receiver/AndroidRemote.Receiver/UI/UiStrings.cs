@@ -291,20 +291,20 @@ public static class UiStrings
         : "Changes apply immediately to this window and the system tray menu.";
 
     public static string SettingsStartupTitle(UiLanguage lang) => lang == UiLanguage.Spanish
-        ? "Inicio con Windows (Instalador — Fase E)"
-        : "Windows startup (Installer — Phase E)";
+        ? "Inicio con Windows (Opcional)"
+        : "Windows startup (Optional)";
 
     public static string SettingsStartWithWindows(UiLanguage lang) => lang == UiLanguage.Spanish
-        ? "Iniciar automáticamente con Windows (no disponible aún)"
-        : "Start automatically with Windows (not yet available)";
+        ? "Iniciar AndroidRemote Receiver al iniciar sesión en Windows"
+        : "Start AndroidRemote Receiver when I sign in to Windows";
 
     public static string SettingsStartMinimized(UiLanguage lang) => lang == UiLanguage.Spanish
-        ? "Iniciar minimizado en la bandeja del sistema (no disponible aún)"
-        : "Start minimized in the system tray (not yet available)";
+        ? "Iniciar minimizado en la bandeja del sistema"
+        : "Start minimized in the system tray";
 
     public static string SettingsStartupHint(UiLanguage lang) => lang == UiLanguage.Spanish
-        ? "Estas opciones se habilitarán cuando se implemente el instalador oficial de Windows en la Fase E."
-        : "These options will become available when the official Windows installer is implemented in Phase E.";
+        ? "Usa el registro estándar del usuario actual (HKCU\\...\\Run), sin derechos de administrador y totalmente controlable desde aquí o el Administrador de tareas."
+        : "Uses the standard current-user Windows Startup entry (HKCU\\...\\Run), requiring no administrator rights and fully controllable here or in Task Manager.";
 
     public static string DiagSummaryTitle(UiLanguage lang) => lang == UiLanguage.Spanish
         ? "Resumen en tiempo real"

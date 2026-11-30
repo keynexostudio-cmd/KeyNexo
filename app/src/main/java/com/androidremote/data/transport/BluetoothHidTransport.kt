@@ -8,8 +8,11 @@ import com.androidremote.domain.hid.HidCapabilityStatus
 import com.androidremote.domain.hid.HidDescriptor
 import com.androidremote.domain.hid.HidDiagnosticRow
 import com.androidremote.domain.hid.HidInputStateManager
+import com.androidremote.domain.hid.HidKeyboardCadencePreset
 import com.androidremote.domain.hid.HidKeyboardLayout
 import com.androidremote.domain.hid.HidKeyboardLayoutMapper
+import com.androidremote.domain.hid.HidKeyboardReliabilityDiagnostic
+import com.androidremote.domain.hid.HidKeyboardTransmissionMetrics
 import com.androidremote.domain.hid.HidLifecycleDiagnostics
 import com.androidremote.domain.hid.HidQosMode
 import com.androidremote.domain.hid.HidRegistrationLifecycleState
@@ -125,7 +128,23 @@ class BluetoothHidTransport(
     private val jobLock = Any()
     private var proxyWaitJob: Job? = null
     private var workerJob: Job? = null
+    private var keyboardWorkerJob: Job? = null
     private val moveSignal = Channel<Unit>(Channel.CONFLATED)
+
+    private data class QueuedKeyboardBatch(
+        val host: String,
+        val packets: List<HidReportPacket>,
+        val charsSubmitted: Int
+    )
+
+    private val keyboardQueue = Channel<QueuedKeyboardBatch>(capacity = 128)
+    private val keyboardQueueDepth = java.util.concurrent.atomic.AtomicInteger(0)
+
+    @Volatile
+    private var keyboardCadencePreset: HidKeyboardCadencePreset = HidKeyboardCadencePreset.DEFAULT
+
+    private val _lastKeyboardMetrics = MutableStateFlow(HidKeyboardTransmissionMetrics())
+    val lastKeyboardMetrics: StateFlow<HidKeyboardTransmissionMetrics> = _lastKeyboardMetrics.asStateFlow()
 
     // Tracks pending-movement metadata for Stage C instrumentation
     private val pendingMetaLock = Any()
@@ -158,6 +177,30 @@ class BluetoothHidTransport(
     fun getSchedulingMode(): HidSchedulingMode = schedulingMode
 
     fun getQosMode(): HidQosMode = qosMode
+
+    fun getKeyboardCadencePreset(): HidKeyboardCadencePreset = keyboardCadencePreset
+
+    fun setKeyboardCadencePreset(preset: HidKeyboardCadencePreset) {
+        keyboardCadencePreset = preset
+    }
+
+    /**
+     * Development-only deterministic Bluetooth HID keyboard test without microphone (Phase D.4.6.4).
+     */
+    fun runDeterministicKeyboardDiagnostic(repeatedChars: Boolean = false): Boolean {
+        val host = _diagnostics.value.connectedHostAddress ?: return false
+        if (_connectionState.value !is ConnectionState.Connected) return false
+        val text = if (repeatedChars) {
+            HidKeyboardReliabilityDiagnostic.REPEATED_CHARS_TEXT
+        } else {
+            HidKeyboardReliabilityDiagnostic.STANDARD_TEST_TEXT
+        }
+        val strokes = HidKeyboardLayoutMapper.mapUnicodeText(text, trustRepo.getKeyboardLayout())
+        val packets = inputState.enqueueKeyStrokes(strokes)
+        if (packets.isEmpty()) return false
+        enqueueKeyboardPacketsPaced(host, packets, charsSubmitted = text.length)
+        return true
+    }
 
     /**
      * Switches experimental Bluetooth HID L2CAP QoS mode using an explicit serialized lifecycle:
@@ -725,21 +768,21 @@ class BluetoothHidTransport(
         val host = _diagnostics.value.connectedHostAddress ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         val stroke = HidKeyboardLayoutMapper.mapProductivityAction(action)
-        submitPacketsAsync(host, inputState.enqueueKeyStrokes(listOf(stroke)), isMovementBatch = false)
+        enqueueKeyboardPacketsPaced(host, inputState.enqueueKeyStrokes(listOf(stroke)), charsSubmitted = 1)
     }
 
     override fun sendUnicodeText(text: String) {
         val host = _diagnostics.value.connectedHostAddress ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         val strokes = HidKeyboardLayoutMapper.mapUnicodeText(text, trustRepo.getKeyboardLayout())
-        submitPacketsAsync(host, inputState.enqueueKeyStrokes(strokes), isMovementBatch = false)
+        enqueueKeyboardPacketsPaced(host, inputState.enqueueKeyStrokes(strokes), charsSubmitted = text.length)
     }
 
     override fun sendVirtualKey(keyCode: String, modifierMask: Int) {
         val host = _diagnostics.value.connectedHostAddress ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
         val strokes = HidKeyboardLayoutMapper.mapVirtualKey(keyCode, modifierMask)
-        submitPacketsAsync(host, inputState.enqueueKeyStrokes(strokes), isMovementBatch = false)
+        enqueueKeyboardPacketsPaced(host, inputState.enqueueKeyStrokes(strokes), charsSubmitted = 1)
     }
 
     // --- BluetoothHidGatewayListener ---
@@ -1416,10 +1459,164 @@ class BluetoothHidTransport(
         }
     }
 
+    private fun enqueueKeyboardPacketsPaced(
+        host: String,
+        packets: List<HidReportPacket>,
+        charsSubmitted: Int
+    ) {
+        if (packets.isEmpty()) return
+        ensureKeyboardWorkerRunning()
+        keyboardQueueDepth.incrementAndGet()
+        val res = keyboardQueue.trySend(QueuedKeyboardBatch(host, packets, charsSubmitted))
+        if (!res.isSuccess) {
+            keyboardQueueDepth.decrementAndGet().coerceAtLeast(0)
+            // Bounded backpressure fallback: launch suspending send on reportDispatcher without dropping keys
+            scope.launch(reportDispatcher) {
+                keyboardQueueDepth.incrementAndGet()
+                keyboardQueue.send(QueuedKeyboardBatch(host, packets, charsSubmitted))
+            }
+        }
+    }
+
+    /**
+     * Serialized, per-report paced keyboard worker on [reportDispatcher] (Phase D.4.6.4 Checkpoint B/D).
+     * Because `delay(interReportDelayMs)` suspends rather than blocking the single-threaded dispatcher,
+     * coalesced mouse movement and button transitions interleave cleanly between keyboard reports
+     * while preventing L2CAP HID TX buffer overflows and character loss.
+     */
+    private fun ensureKeyboardWorkerRunning() {
+        synchronized(jobLock) {
+            if (keyboardWorkerJob?.isActive == true) return
+            keyboardWorkerJob = scope.launch(reportDispatcher) {
+                for (batch in keyboardQueue) {
+                    val depthNow = keyboardQueueDepth.decrementAndGet().coerceAtLeast(0)
+                    if (!isActive || _connectionState.value !is ConnectionState.Connected) continue
+                    submitKeyboardBatchPaced(batch, queueDepthAtStart = depthNow + 1)
+                }
+            }
+        }
+    }
+
+    private suspend fun submitKeyboardBatchPaced(
+        batch: QueuedKeyboardBatch,
+        queueDepthAtStart: Int
+    ) {
+        val interReportMs = keyboardCadencePreset.interReportDelayMs.coerceAtLeast(1L)
+        val batchStartNs = clockNs()
+        val submitTimestamps = ArrayList<Long>(batch.packets.size)
+        var pressCount = 0
+        var releaseCount = 0
+        var succeeded = 0
+        var failed = 0
+        var hasUnreleasedKey = false
+        var abortedByDisconnect = false
+
+        try {
+            for (i in batch.packets.indices) {
+                val pkt = batch.packets[i]
+                if (!inputState.isPacketValidForCurrentSession(pkt) || _connectionState.value !is ConnectionState.Connected) {
+                    abortedByDisconnect = true
+                    break
+                }
+                if (!HidDescriptor.validateReport(pkt.reportId, pkt.payload)) {
+                    failed++
+                    continue
+                }
+                val isKeyboardReport = pkt.reportId == HidDescriptor.REPORT_ID_KEYBOARD
+                val isNeutralRelease = isKeyboardReport &&
+                    pkt.payload.contentEquals(HidDescriptor.NEUTRAL_KEYBOARD_REPORT)
+                if (isKeyboardReport) {
+                    if (isNeutralRelease) releaseCount++ else pressCount++
+                }
+
+                var ok = gateway.sendInputReport(batch.host, pkt.reportId, pkt.payload)
+                if (!ok && isKeyboardReport) {
+                    // Bounded retry with brief backoff for transient L2CAP backpressure
+                    repeat(2) {
+                        if (!ok && inputState.isPacketValidForCurrentSession(pkt)) {
+                            delay(interReportMs)
+                            ok = gateway.sendInputReport(batch.host, pkt.reportId, pkt.payload)
+                        }
+                    }
+                }
+                submitTimestamps.add(clockNs())
+
+                if (ok) {
+                    succeeded++
+                    if (isKeyboardReport) {
+                        hasUnreleasedKey = !isNeutralRelease
+                    }
+                    stageCDTelemetry.recordNonMoveSubmission(accepted = true)
+                } else {
+                    failed++
+                    stageCDTelemetry.recordNonMoveSubmission(accepted = false)
+                }
+
+                // Pace EVERY keyboard HID report for multi-character bursts or queued sequences
+                // using suspending delay so L2CAP TX never overflows and mouse movement interleaves.
+                // Single-key atomic shortcuts (2 reports, empty queue) remain zero-latency.
+                val needsInterReportPacing = batch.packets.size > 2 || keyboardQueueDepth.get() > 0
+                if (isKeyboardReport && needsInterReportPacing && (i < batch.packets.lastIndex || keyboardQueueDepth.get() > 0)) {
+                    delay(interReportMs)
+                }
+            }
+        } finally {
+            if (hasUnreleasedKey && _connectionState.value is ConnectionState.Connected) {
+                gateway.sendInputReport(
+                    batch.host,
+                    HidDescriptor.REPORT_ID_KEYBOARD,
+                    HidDescriptor.NEUTRAL_KEYBOARD_REPORT
+                )
+            }
+        }
+
+        val totalDurationNs = (clockNs() - batchStartNs).coerceAtLeast(0L)
+        _lastKeyboardMetrics.value = HidKeyboardReliabilityDiagnostic.buildMetrics(
+            charsSubmitted = batch.charsSubmitted,
+            pressReports = pressCount,
+            releaseReports = releaseCount,
+            reportsSucceeded = succeeded,
+            reportsFailed = failed,
+            submitTimestampsNs = submitTimestamps,
+            totalDurationNs = totalDurationNs,
+            maxQueueDepth = queueDepthAtStart,
+            abortedByDisconnect = abortedByDisconnect
+        )
+
+        if (succeeded > 0 || failed > 0) {
+            val snap = inputState.snapshot()
+            _diagnostics.update { cur ->
+                val okTotal = cur.reportsAccepted + succeeded
+                val errTotal = cur.reportsFailed + failed
+                perfTracker.updateCounters(
+                    coalesced = snap.coalescedMoveEvents,
+                    splits = snap.movementSplitCount,
+                    dropped = snap.droppedPacketCount,
+                    failed = errTotal
+                )
+                cur.copy(
+                    reportsAccepted = okTotal,
+                    reportsFailed = errTotal,
+                    perfSnapshot = perfTracker.snapshot(),
+                    stageCDSnapshot = stageCDTelemetry.snapshot(),
+                    reportSubmission = HidDiagnosticRow(
+                        if (errTotal == 0L) HidCapabilityStatus.OK else HidCapabilityStatus.WARNING,
+                        "OK=$okTotal, Failed=$errTotal"
+                    )
+                )
+            }
+        }
+    }
+
     private fun stopPersistentWorker() {
         synchronized(jobLock) {
             workerJob?.cancel()
             workerJob = null
+            keyboardWorkerJob?.cancel()
+            keyboardWorkerJob = null
+        }
+        while (keyboardQueue.tryReceive().isSuccess) {
+            keyboardQueueDepth.decrementAndGet().coerceAtLeast(0)
         }
     }
 

@@ -36,8 +36,8 @@ data class VoiceInsertionResult(
 object VoiceDictationInserter {
     const val WIFI_CHUNK_SIZE = 96
     const val WIFI_CHUNK_DELAY_MS = 4L
-    const val BT_CHUNK_SIZE = 8
-    const val BT_CHUNK_DELAY_MS = 18L
+    const val BT_CHUNK_SIZE = 4
+    const val BT_CHUNK_DELAY_MS = 100L
 
     /**
      * Returns distinct characters in [text] that cannot be directly typed via Bluetooth HID

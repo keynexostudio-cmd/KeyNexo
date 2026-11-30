@@ -1423,14 +1423,14 @@ class BluetoothHidTransport(
                     if (!isActive || _connectionState.value !is ConnectionState.Connected) break
                     while (isActive && _connectionState.value is ConnectionState.Connected && inputState.hasPendingMovementOrScroll()) {
                         if (schedulingMode == HidSchedulingMode.HYBRID) {
-                            // Deadline-based monotonic pacing: wait ONLY remaining time from last dispatch START,
-                            // eliminating cumulative drift from sendReport() Binder IPC duration.
+                            // Phase-locked monotonic deadline pacing (Phase D.4.6.4 Checkpoint C):
+                            // avoids cumulative rounding drift while firing immediately after idle pauses.
                             val minIntervalNs = targetFrequency.minIntervalNs
                             val lastStart = synchronized(pendingMetaLock) { lastHybridDispatchStartNs }
                             if (lastStart > 0L) {
                                 val remainingNs = (lastStart + minIntervalNs) - clockNs()
-                                if (remainingNs > 500_000L) {
-                                    delay((remainingNs + 500_000L) / 1_000_000L)
+                                if (remainingNs >= 1_000_000L) {
+                                    delay(remainingNs / 1_000_000L)
                                 }
                             }
                         }
@@ -1445,7 +1445,16 @@ class BluetoothHidTransport(
                         val packets = inputState.flushPendingMovementAndScroll()
                         if (packets.isEmpty()) break
 
-                        synchronized(pendingMetaLock) { lastHybridDispatchStartNs = clockNs() }
+                        val dispatchNowNs = clockNs()
+                        synchronized(pendingMetaLock) {
+                            val prev = lastHybridDispatchStartNs
+                            val minInt = targetFrequency.minIntervalNs
+                            lastHybridDispatchStartNs = if (prev == 0L || dispatchNowNs - prev > minInt * 2L) {
+                                dispatchNowNs
+                            } else {
+                                prev + minInt
+                            }
+                        }
                         submitPacketsSync(
                             host = host,
                             packets = packets,

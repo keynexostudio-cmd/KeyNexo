@@ -3542,11 +3542,25 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         inertiaJob?.cancel()
-        inertiaJob = viewModelScope.launch {
-            val startTimeMs = System.currentTimeMillis()
+        // Fase D.4.6.4 Checkpoint C: ejecutar inercia fuera del hilo UI (Dispatchers.Default)
+        // con cadencia monotónica por deadline a 8 ms (125 Hz) para eliminar deriva y aliasing
+        // contra el worker Bluetooth HID.
+        inertiaJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            val startNs = SystemClock.elapsedRealtimeNanos()
+            var nextDeadlineNs = startNs + INERTIA_FRAME_INTERVAL_NS
             while (isActive) {
-                delay(INERTIA_FRAME_INTERVAL_MS)
-                val elapsedMs = System.currentTimeMillis() - startTimeMs
+                val nowNs = SystemClock.elapsedRealtimeNanos()
+                val remainingNs = nextDeadlineNs - nowNs
+                if (remainingNs >= 1_000_000L) {
+                    delay(remainingNs / 1_000_000L)
+                }
+                val tickNs = SystemClock.elapsedRealtimeNanos()
+                nextDeadlineNs = if (tickNs - nextDeadlineNs > INERTIA_FRAME_INTERVAL_NS * 2L) {
+                    tickNs + INERTIA_FRAME_INTERVAL_NS
+                } else {
+                    nextDeadlineNs + INERTIA_FRAME_INTERVAL_NS
+                }
+                val elapsedMs = ((tickNs - startNs) / 1_000_000L).coerceAtLeast(1L)
                 val step = pointerProcessor.nextInertiaStep(elapsedMs) ?: break
                 if (step.first != 0 || step.second != 0) {
                     transportRef.value?.sendPointerDelta(step.first, step.second)
@@ -3685,7 +3699,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_SPACEBAR_CARET_ENABLED = "keyboard_spacebar_caret_enabled"
         private const val KEY_SPACEBAR_CARET_SENSITIVITY = "keyboard_spacebar_caret_sensitivity"
 
-        private const val INERTIA_FRAME_INTERVAL_MS = 16L
+        private const val INERTIA_FRAME_INTERVAL_MS = 8L
+        private const val INERTIA_FRAME_INTERVAL_NS = 8_000_000L
         private const val CLICK_DEBOUNCE_MS = 100L
         private const val PRODUCTIVITY_ACTION_DEBOUNCE_MS = 280L
         private const val NAVIGATION_ACTION_DEBOUNCE_MS = 180L

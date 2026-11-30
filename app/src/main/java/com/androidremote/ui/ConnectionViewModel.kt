@@ -32,7 +32,10 @@ import com.androidremote.data.transport.PcDiscoveryState
 import com.androidremote.data.transport.PingState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.data.transport.RemoteTransport
+import com.androidremote.data.transport.UsbAutoReconnectController
+import com.androidremote.data.transport.UsbAutoReconnectStatus
 import com.androidremote.data.transport.UsbInterfaceSnapshot
+import com.androidremote.data.transport.UsbNetworkDetector
 import com.androidremote.data.transport.UsbPcDiscovery
 import com.androidremote.data.transport.WifiTcpTransport
 import com.androidremote.data.voice.AndroidSpeechRecognizerController
@@ -223,6 +226,27 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     )
     val usbDiscoveryState: StateFlow<PcDiscoveryState> = usbDiscovery.discoveryState
     val usbInterfaceSnapshot: StateFlow<UsbInterfaceSnapshot> = usbDiscovery.usbInterface
+    private val _usbAutoReconnect = MutableStateFlow(prefs.getBoolean(KEY_USB_AUTO_RECONNECT, true))
+    val usbAutoReconnect: StateFlow<Boolean> = _usbAutoReconnect.asStateFlow()
+    private val usbAutoReconnectController = UsbAutoReconnectController(
+        scope = viewModelScope,
+        interfaceDetector = { usbDiscovery.refreshUsbInterface() },
+        discoverReceiver = { expectedId -> usbDiscovery.findUsbReceiver(expectedReceiverId = expectedId) },
+        expectedReceiverIdProvider = {
+            trustStore.getAllTrustedReceivers().singleOrNull()?.receiverId
+        },
+        connectAction = { pc -> selectAndConnectUsbPc(pc) },
+        isConnected = {
+            _selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER &&
+                _connectionState.value is ConnectionState.Connected
+        },
+        isConnecting = {
+            _selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER &&
+                _connectionState.value is ConnectionState.Connecting
+        }
+    )
+    val usbAutoReconnectStatus: StateFlow<UsbAutoReconnectStatus> = usbAutoReconnectController.status
+    private var usbSystemReceiver: android.content.BroadcastReceiver? = null
 
     private val initialPointerConfig = loadPointerConfigFromPrefs()
     private val pointerProcessor = PointerMovementProcessor(initialPointerConfig)
@@ -569,10 +593,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                             }
                                             state.isCertificateMismatch || state.isIdentityMismatch -> {
                                                 cancelPendingAutoConnect()
+                                                usbAutoReconnectController.onManualDisconnect()
                                                 _autoConnectStatus.value = AutoConnectStatus.IdentityMismatch
                                             }
                                             state.isAuthRequired -> {
                                                 cancelPendingAutoConnect()
+                                                usbAutoReconnectController.onManualDisconnect()
                                                 val pendingRid = _savedComputerProfile.value?.receiverId?.trim().orEmpty()
                                                 if (pendingRid.isNotEmpty() && trustStore.getTrustedReceiver(pendingRid)?.isPendingCommit == true) {
                                                     trustStore.removeTrustedReceiver(pendingRid)
@@ -589,7 +615,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                                 _autoConnectStatus.value = AutoConnectStatus.Reconnecting
                                             }
                                             else -> {
-                                                if (droppedFromConnected || (autoConnectJob?.isActive != true && !lastAttemptWasAutoConnect)) {
+                                                if (_selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER) {
+                                                    usbAutoReconnectController.onUnexpectedDisconnect()
+                                                } else if (droppedFromConnected || (autoConnectJob?.isActive != true && !lastAttemptWasAutoConnect)) {
                                                     startReconnectSupervisorIfEligible(
                                                         transport = transport,
                                                         initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
@@ -598,10 +626,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                             }
                                         }
                                     } else if (state is ConnectionState.Disconnected && droppedFromConnected) {
-                                        startReconnectSupervisorIfEligible(
-                                            transport = transport,
-                                            initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
-                                        )
+                                        if (_selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER) {
+                                            usbAutoReconnectController.onUnexpectedDisconnect()
+                                        } else {
+                                            startReconnectSupervisorIfEligible(
+                                                transport = transport,
+                                                initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
+                                            )
+                                        }
                                     }
                                 } else {
                                     wasConnectedInObserver = true
@@ -640,6 +672,37 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             false
         }
         registerNetworkCallback()
+        registerUsbSystemReceiver()
+        usbAutoReconnectController.setChannelAndAutoReconnect(
+            isUsbActive = _selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER,
+            autoReconnectEnabled = _usbAutoReconnect.value
+        )
+    }
+
+    private fun registerUsbSystemReceiver() {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                refreshUsbInterfaceStatus()
+                if (_selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER) {
+                    usbAutoReconnectController.onNetworkSignal()
+                }
+            }
+        }
+        val filter = android.content.IntentFilter().apply {
+            addAction("android.hardware.usb.action.USB_STATE")
+            addAction("android.net.conn.TETHER_STATE_CHANGED")
+        }
+        try {
+            ContextCompat.registerReceiver(
+                appContext,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            usbSystemReceiver = receiver
+        } catch (_: Exception) {
+            usbSystemReceiver = null
+        }
     }
 
     private fun loadSelectedChannelFromPrefs(): ConnectionChannel {
@@ -685,6 +748,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (channel == ConnectionChannel.BLUETOOTH) {
             bluetoothTransportRef.value?.refreshDiagnostics()
             _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
+        }
+        usbAutoReconnectController.setChannelAndAutoReconnect(
+            isUsbActive = channel == ConnectionChannel.USB_WINDOWS_RECEIVER,
+            autoReconnectEnabled = _usbAutoReconnect.value
+        )
+        if (channel == ConnectionChannel.USB_WINDOWS_RECEIVER) {
+            refreshUsbInterfaceStatus()
+            usbAutoReconnectController.onNetworkSignal()
         }
     }
 
@@ -889,15 +960,31 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         prefs.edit().putString(KEY_PORT, filtered).apply()
     }
 
-    // --- Conexión por cable USB (Anclaje USB RNDIS/NCM, Fase D.5.0) ---
+    // --- Conexión por cable USB (Anclaje USB RNDIS/NCM, Fase D.5.0 / D.5.1.1) ---
 
     fun refreshUsbInterfaceStatus() {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            usbDiscovery.refreshUsbInterface()
+            val snap = usbDiscovery.refreshUsbInterface()
+            if (snap.isDetected && _selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER) {
+                usbAutoReconnectController.onNetworkSignal()
+            }
         }
     }
 
+    fun updateUsbAutoReconnect(enabled: Boolean) {
+        _usbAutoReconnect.value = enabled
+        prefs.edit().putBoolean(KEY_USB_AUTO_RECONNECT, enabled).apply()
+        if (enabled) {
+            usbAutoReconnectController.clearManualDisconnectAndResume()
+        }
+        usbAutoReconnectController.setChannelAndAutoReconnect(
+            isUsbActive = _selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER,
+            autoReconnectEnabled = enabled
+        )
+    }
+
     fun searchPcsOverUsb() {
+        usbAutoReconnectController.clearManualDisconnectAndResume()
         usbDiscovery.startSearch()
     }
 
@@ -914,6 +1001,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
 
     fun selectAndConnectUsbPc(pc: DiscoveredPc) {
         usbDiscovery.stopSearch()
+        usbAutoReconnectController.clearManualDisconnectAndResume()
         updateUsbIpAddress(pc.ipAddress)
         updateUsbPortText(pc.tcpPort.toString())
         val expectedId = pc.receiverId.takeIf { it.isNotBlank() }
@@ -925,6 +1013,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         connectUsbInternal(
             host = pc.ipAddress,
             port = pc.tcpPort,
+            pcName = pc.pcName,
             expectedReceiverId = expectedId,
             pinnedServerSpkiSha256 = pinnedSpki
         )
@@ -934,10 +1023,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         val host = _usbIpAddress.value.trim()
         val port = _usbPortText.value.toIntOrNull() ?: DEFAULT_PORT.toInt()
         if (host.isEmpty()) return
+        usbAutoReconnectController.clearManualDisconnectAndResume()
         val singleTrusted = trustStore.getAllTrustedReceivers().singleOrNull()
         connectUsbInternal(
             host = host,
             port = port,
+            pcName = singleTrusted?.displayName,
             expectedReceiverId = singleTrusted?.receiverId,
             pinnedServerSpkiSha256 = singleTrusted?.pinnedServerSpkiSha256
         )
@@ -946,25 +1037,42 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private fun connectUsbInternal(
         host: String,
         port: Int,
+        pcName: String? = null,
         expectedReceiverId: String?,
         pinnedServerSpkiSha256: String?
     ) {
         if (_selectedChannel.value != ConnectionChannel.USB_WINDOWS_RECEIVER) {
             selectConnectionChannel(ConnectionChannel.USB_WINDOWS_RECEIVER)
         }
-        val usb = usbTransportRef.value ?: routerRef.value ?: return
-        usb.connect(
+        val intent = RemoteConnectionService.connectUsbIntent(
+            context = appContext,
             host = host,
             port = port,
-            autoReconnect = _autoReconnect.value,
+            autoReconnect = _usbAutoReconnect.value,
+            pcName = pcName,
             expectedReceiverId = expectedReceiverId,
             maxInitialAttempts = 2,
             connectTimeoutMs = MANUAL_CONNECT_SOCKET_TIMEOUT_MS,
             pinnedServerSpkiSha256 = pinnedServerSpkiSha256
         )
+        try {
+            ContextCompat.startForegroundService(appContext, intent)
+        } catch (_: Exception) {
+            val usb = usbTransportRef.value ?: routerRef.value ?: return
+            usb.connect(
+                host = host,
+                port = port,
+                autoReconnect = _usbAutoReconnect.value,
+                expectedReceiverId = expectedReceiverId,
+                maxInitialAttempts = 2,
+                connectTimeoutMs = MANUAL_CONNECT_SOCKET_TIMEOUT_MS,
+                pinnedServerSpkiSha256 = pinnedServerSpkiSha256
+            )
+        }
     }
 
     fun disconnectUsb() {
+        usbAutoReconnectController.onManualDisconnect()
         usbDiscovery.stopSearch()
         cancelActiveInertia()
         invalidateTypingPredictionContext("usb_disconnect")
@@ -3682,6 +3790,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         stopConstantSpeedMotionTest()
         invalidateTypingPredictionContext()
         cancelPendingAutoConnect()
+        usbAutoReconnectController.stop()
+        usbSystemReceiver?.let { receiver ->
+            try {
+                appContext.unregisterReceiver(receiver)
+            } catch (_: Exception) {
+            }
+            usbSystemReceiver = null
+        }
         networkCallback?.let { cb ->
             try {
                 val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -3720,6 +3836,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_PORT = "wifi_port"
         private const val KEY_USB_IP = "usb_ip"
         private const val KEY_USB_PORT = "usb_port"
+        private const val KEY_USB_AUTO_RECONNECT = "usb_auto_reconnect"
         private const val KEY_AUTO_RECONNECT = "wifi_auto_reconnect"
         private const val DEFAULT_IP = "192.168.1.100"
         private const val DEFAULT_PORT = "45678"

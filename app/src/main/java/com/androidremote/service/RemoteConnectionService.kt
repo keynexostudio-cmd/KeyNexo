@@ -125,6 +125,7 @@ class RemoteConnectionService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CONNECT -> handleConnectWifi(intent)
+            ACTION_CONNECT_USB -> handleConnectUsb(intent)
             ACTION_CONNECT_BLUETOOTH -> handleConnectBluetooth(intent)
             ACTION_PREPARE_BLUETOOTH -> handlePrepareBluetooth()
             ACTION_DISCONNECT -> {
@@ -231,6 +232,57 @@ class RemoteConnectionService : Service() {
         startObserving(ignoreInitial = current)
     }
 
+    private fun handleConnectUsb(intent: Intent) {
+        val host = intent.getStringExtra(EXTRA_HOST).orEmpty().trim()
+        val port = intent.getIntExtra(EXTRA_PORT, 0)
+        val autoReconnect = intent.getBooleanExtra(EXTRA_AUTO_RECONNECT, true)
+        val expectedReceiverId = intent.getStringExtra(EXTRA_EXPECTED_RECEIVER_ID)?.takeIf { it.isNotBlank() }
+        val pinnedSpki = intent.getStringExtra(EXTRA_PINNED_SERVER_SPKI)?.takeIf { it.isNotBlank() }
+        val maxInitialAttempts = intent.getIntExtra(EXTRA_MAX_INITIAL_ATTEMPTS, 2)
+        val connectTimeoutMs = intent.getIntExtra(EXTRA_CONNECT_TIMEOUT_MS, 5000)
+        pcName = intent.getStringExtra(EXTRA_PC_NAME)?.takeIf { it.isNotBlank() }
+        val target = "$host:$port"
+        val locCtx = AppLocaleHelper.localizedContext(this)
+
+        isPreparingBluetooth = false
+        router.switchChannelSafely(ConnectionChannel.USB_WINDOWS_RECEIVER)
+
+        if (!promoteToForeground(buildNotification(locCtx.getString(R.string.notif_connecting, labelFor(target))))) {
+            stopSelf()
+            return
+        }
+
+        if (host.isEmpty() || port !in 1..65535) {
+            shutdown()
+            return
+        }
+
+        releaseWifiLock()
+        val current = usbTransport.connectionState.value
+        val alreadyActive = when (current) {
+            is ConnectionState.Connected -> current.target == target
+            is ConnectionState.Connecting -> current.target == target
+            else -> false
+        }
+
+        if (alreadyActive) {
+            if (observeJob?.isActive != true) startObserving(ignoreInitial = null)
+            updateNotificationFor(current)
+            return
+        }
+
+        usbTransport.connect(
+            host = host,
+            port = port,
+            autoReconnect = autoReconnect,
+            expectedReceiverId = expectedReceiverId,
+            maxInitialAttempts = maxInitialAttempts,
+            connectTimeoutMs = connectTimeoutMs,
+            pinnedServerSpkiSha256 = pinnedSpki
+        )
+        startObserving(ignoreInitial = current)
+    }
+
     private fun startObserving(ignoreInitial: ConnectionState?) {
         observeJob?.cancel()
         var skipping = ignoreInitial != null
@@ -246,17 +298,19 @@ class RemoteConnectionService : Service() {
     }
 
     private fun handleState(state: ConnectionState) {
-        val isBt = router.activeChannel.value == ConnectionChannel.BLUETOOTH
+        val channel = router.activeChannel.value
+        val isBt = channel == ConnectionChannel.BLUETOOTH
+        val isWifi = channel == ConnectionChannel.WIFI
         when (state) {
             is ConnectionState.Connecting -> {
-                if (!isBt) acquireWifiLock() else releaseWifiLock()
+                if (isWifi) acquireWifiLock() else releaseWifiLock()
                 updateNotificationFor(state)
             }
             is ConnectionState.Connected -> {
                 if (state.pcName.isNotBlank()) {
                     pcName = state.pcName
                 }
-                if (!isBt) acquireWifiLock() else releaseWifiLock()
+                if (isWifi) acquireWifiLock() else releaseWifiLock()
                 updateNotificationFor(state)
             }
             is ConnectionState.Error -> {
@@ -433,6 +487,7 @@ class RemoteConnectionService : Service() {
         mainScope.cancel()
         releaseWifiLock()
         wifiTransport.disconnect(isUserInitiated = false)
+        usbTransport.disconnect(isUserInitiated = false)
         bluetoothTransport.shutdown()
         ioScope.launch {
             delay(1000L)
@@ -447,6 +502,7 @@ class RemoteConnectionService : Service() {
         private const val NOTIFICATION_ID = 4501
 
         const val ACTION_CONNECT = "com.androidremote.action.CONNECT"
+        const val ACTION_CONNECT_USB = "com.androidremote.action.CONNECT_USB"
         const val ACTION_CONNECT_BLUETOOTH = "com.androidremote.action.CONNECT_BLUETOOTH"
         const val ACTION_PREPARE_BLUETOOTH = "com.androidremote.action.PREPARE_BLUETOOTH"
         const val ACTION_DISCONNECT = "com.androidremote.action.DISCONNECT"
@@ -493,6 +549,28 @@ class RemoteConnectionService : Service() {
             pinnedServerSpkiSha256: String? = null
         ): Intent = Intent(context, RemoteConnectionService::class.java).apply {
             action = ACTION_CONNECT
+            putExtra(EXTRA_HOST, host)
+            putExtra(EXTRA_PORT, port)
+            putExtra(EXTRA_AUTO_RECONNECT, autoReconnect)
+            putExtra(EXTRA_PC_NAME, pcName)
+            putExtra(EXTRA_EXPECTED_RECEIVER_ID, expectedReceiverId)
+            putExtra(EXTRA_PINNED_SERVER_SPKI, pinnedServerSpkiSha256)
+            putExtra(EXTRA_MAX_INITIAL_ATTEMPTS, maxInitialAttempts)
+            putExtra(EXTRA_CONNECT_TIMEOUT_MS, connectTimeoutMs)
+        }
+
+        fun connectUsbIntent(
+            context: Context,
+            host: String,
+            port: Int,
+            autoReconnect: Boolean,
+            pcName: String?,
+            expectedReceiverId: String? = null,
+            maxInitialAttempts: Int = 2,
+            connectTimeoutMs: Int = 5000,
+            pinnedServerSpkiSha256: String? = null
+        ): Intent = Intent(context, RemoteConnectionService::class.java).apply {
+            action = ACTION_CONNECT_USB
             putExtra(EXTRA_HOST, host)
             putExtra(EXTRA_PORT, port)
             putExtra(EXTRA_AUTO_RECONNECT, autoReconnect)

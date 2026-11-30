@@ -542,4 +542,14 @@
     <string name="usb_discovery_empty">Ningún receptor Windows respondió en la subred USB. Verifica que AndroidRemote Receiver esté abierto y permita TCP 45678 / UDP 45679 en el Firewall de Windows, o ingresa la IP USB manualmente.</string>
     <string name="usb_manual_title">IP USB manual (respaldo)</string>
     <string name="usb_btn_connect">Conectar por USB</string>
+    <string name="usb_hyperos_hint">En Xiaomi / HyperOS: Ajustes → Punto de acceso portátil → Compartir internet vía USB.</string>
+    <string name="usb_auto_reconnect_title">Reconectar automáticamente por USB</string>
+    <string name="usb_auto_reconnect_desc">Busca y reconecta automáticamente con tu receptor Windows aprobado cuando el anclaje USB vuelva a estar disponible.</string>
+    <string name="usb_auto_status_waiting">Esperando interfaz de anclaje USB…</string>
+    <string name="usb_auto_status_searching">Buscando receptor Windows por USB (intento %1$d)…</string>
+    <string name="usb_auto_status_connecting">Conectando con %1$s (%2$s)…</string>
+    <string name="usb_auto_status_backoff">Reintentando descubrimiento USB en breve (intento %1$d)…</string>
+    <string name="usb_auto_status_paused">Reconexión automática pausada tras desconexión manual.</string>
+    <string name="usb_win_routing_info_title">Preferencia de internet e inicio en Windows</string>
+    <string name="usb_win_routing_info_desc">Configura la prioridad del Wi-Fi del hogar (con USB como respaldo) y el inicio automático con Windows directamente en el receptor de Windows. Android no modifica rutas de Windows sin aprobación local en el PC.</string>
 </resources>

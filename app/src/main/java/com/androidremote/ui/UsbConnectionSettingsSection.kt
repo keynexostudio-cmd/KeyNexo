@@ -1,5 +1,6 @@
 package com.androidremote.ui
 
+import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
@@ -18,11 +19,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -34,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.androidremote.R
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.PcDiscoveryState
+import com.androidremote.data.transport.UsbAutoReconnectPhase
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 
 /**
@@ -48,6 +52,8 @@ fun UsbConnectionSettingsSection(
     val connectionState by viewModel.connectionState.collectAsState()
     val usbInterface by viewModel.usbInterfaceSnapshot.collectAsState()
     val usbDiscoveryState by viewModel.usbDiscoveryState.collectAsState()
+    val usbAutoReconnect by viewModel.usbAutoReconnect.collectAsState()
+    val usbAutoReconnectStatus by viewModel.usbAutoReconnectStatus.collectAsState()
     val usbIpAddress by viewModel.usbIpAddress.collectAsState()
     val usbPortText by viewModel.usbPortText.collectAsState()
 
@@ -81,6 +87,11 @@ fun UsbConnectionSettingsSection(
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Text(
+                text = stringResource(R.string.usb_hyperos_hint),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             val statusText = if (usbInterface.isDetected) {
                 stringResource(
@@ -108,25 +119,29 @@ fun UsbConnectionSettingsSection(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val opened = try {
-                            context.startActivity(
-                                Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                            )
-                            true
-                        } catch (_: Exception) {
-                            false
-                        }
-                        if (!opened) {
-                            try {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_SETTINGS).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
+                        val intents = listOf(
+                            Intent(Intent.ACTION_MAIN).apply {
+                                component = ComponentName(
+                                    "com.android.settings",
+                                    "com.android.settings.TetherSettings"
                                 )
-                            } catch (_: Exception) {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                            Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                            Intent(Settings.ACTION_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
+                        )
+                        for (candidate in intents) {
+                            val opened = try {
+                                context.startActivity(candidate)
+                                true
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (opened) break
                         }
                     },
                     modifier = Modifier
@@ -148,6 +163,55 @@ fun UsbConnectionSettingsSection(
                         fontSize = 13.sp
                     )
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.usb_auto_reconnect_title),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.usb_auto_reconnect_desc),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = usbAutoReconnect,
+                    onCheckedChange = viewModel::updateUsbAutoReconnect
+                )
+            }
+
+            val autoStatusLabel = when (usbAutoReconnectStatus.phase) {
+                UsbAutoReconnectPhase.WAITING_FOR_USB_INTERFACE ->
+                    stringResource(R.string.usb_auto_status_waiting)
+                UsbAutoReconnectPhase.SEARCHING_RECEIVER ->
+                    stringResource(R.string.usb_auto_status_searching, usbAutoReconnectStatus.attempt)
+                UsbAutoReconnectPhase.CONNECTING ->
+                    stringResource(
+                        R.string.usb_auto_status_connecting,
+                        usbAutoReconnectStatus.lastFoundPcName.ifBlank { "Windows PC" },
+                        usbAutoReconnectStatus.lastFoundPcIp
+                    )
+                UsbAutoReconnectPhase.BACKOFF_WAIT ->
+                    stringResource(R.string.usb_auto_status_backoff, usbAutoReconnectStatus.attempt)
+                UsbAutoReconnectPhase.PAUSED_MANUAL_DISCONNECT ->
+                    stringResource(R.string.usb_auto_status_paused)
+                UsbAutoReconnectPhase.IDLE -> null
+            }
+            if (autoStatusLabel != null && !isConnected) {
+                Text(
+                    text = autoStatusLabel,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -276,6 +340,32 @@ fun UsbConnectionSettingsSection(
                 textStyle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+
+    // 4. Información sobre prioridad de internet e inicio automático en Windows
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.usb_win_routing_info_title),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.usb_win_routing_info_desc),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

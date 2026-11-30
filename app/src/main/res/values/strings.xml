@@ -542,4 +542,14 @@
     <string name="usb_discovery_empty">No Windows receiver replied on the USB subnet. Ensure AndroidRemote Receiver is running and allow TCP 45678 / UDP 45679 in Windows Firewall, or enter the Windows USB IP below.</string>
     <string name="usb_manual_title">Manual USB IP fallback</string>
     <string name="usb_btn_connect">Connect over USB</string>
+    <string name="usb_hyperos_hint">On Xiaomi / HyperOS: Settings → Portable hotspot → USB tethering.</string>
+    <string name="usb_auto_reconnect_title">Reconnect automatically over USB</string>
+    <string name="usb_auto_reconnect_desc">Automatically finds and reconnects to your approved Windows receiver when USB tethering becomes available.</string>
+    <string name="usb_auto_status_waiting">Waiting for USB tethering interface…</string>
+    <string name="usb_auto_status_searching">Searching Windows receiver over USB (attempt %1$d)…</string>
+    <string name="usb_auto_status_connecting">Connecting to %1$s (%2$s)…</string>
+    <string name="usb_auto_status_backoff">Retrying USB discovery soon (attempt %1$d)…</string>
+    <string name="usb_auto_status_paused">Auto-reconnect paused after manual disconnect.</string>
+    <string name="usb_win_routing_info_title">Windows Internet preference &amp; auto-start</string>
+    <string name="usb_win_routing_info_desc">Configure home Wi-Fi Internet priority (with USB fallback) and Windows sign-in auto-start directly inside the Windows receiver. Android cannot modify Windows routes without local approval on the PC.</string>
 </resources>

@@ -244,6 +244,6 @@ class PhaseD34BluetoothHidAndTransportTest {
 
         assertEquals(404, wifiTrackpadHeight)
         assertEquals("Bluetooth HID must not reduce usable trackpad or keyboard area", wifiTrackpadHeight, btTrackpadHeight)
-        assertFalse(ActiveTransportRouter.sanitizeChannel(ConnectionChannel.USB_WINDOWS_RECEIVER) == ConnectionChannel.USB_WINDOWS_RECEIVER)
+        assertFalse(ActiveTransportRouter.sanitizeChannel(ConnectionChannel.USB_ROOT_HID) == ConnectionChannel.USB_ROOT_HID)
     }
 }

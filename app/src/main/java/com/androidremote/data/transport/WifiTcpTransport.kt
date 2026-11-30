@@ -60,7 +60,8 @@ import javax.net.ssl.X509TrustManager
 class WifiTcpTransport(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val keystoreManager: DeviceKeystoreManager? = null,
-    private val trustStore: TrustedReceiverStore? = null
+    private val trustStore: TrustedReceiverStore? = null,
+    private val transportChannel: ConnectionChannel = ConnectionChannel.WIFI
 ) : RemoteTransport {
 
     private sealed interface OutboundEvent {
@@ -468,7 +469,7 @@ class WifiTcpTransport(
 
             while (isActive && !manualDisconnectRequested.get()) {
                 _connectionState.value = ConnectionState.Connecting(
-                    channel = ConnectionChannel.WIFI,
+                    channel = transportChannel,
                     target = targetLabel,
                     attempt = attempt
                 )
@@ -1002,7 +1003,7 @@ class WifiTcpTransport(
             if (stillOwnedAtConnect) {
                 _remoteInputStatus.value = RemoteInputStatus.NORMAL
                 _connectionState.value = ConnectionState.Connected(
-                    channel = ConnectionChannel.WIFI,
+                    channel = transportChannel,
                     target = targetLabel,
                     serverInfo = "TLS",
                     host = host,

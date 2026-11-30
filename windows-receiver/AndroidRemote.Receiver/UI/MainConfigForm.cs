@@ -129,6 +129,11 @@ public sealed class MainConfigForm : Form, IMessageFilter
     private FluentToggleSwitch _tglStartWithWindows = null!;
     private FluentToggleSwitch _tglStartMinimized = null!;
     private Label _lblStartupHint = null!;
+    private FluentSectionHeading _usbRouteHeading = null!;
+    private Label _lblUsbRouteDesc = null!;
+    private Label _lblUsbRouteStatus = null!;
+    private FluentButton _btnApplyUsbRoute = null!;
+    private FluentButton _btnRestoreUsbRoute = null!;
 
     // Page 5: Diagnostics
     private FluentSectionHeading _diagSummaryHeading = null!;
@@ -877,9 +882,174 @@ public sealed class MainConfigForm : Form, IMessageFilter
         startupLayout.Controls.Add(_lblStartupHint);
         startupCard.Controls.Add(startupLayout);
 
+        // Card 4: Optional Windows Internet Route Priority (Phase D.5.1.1 Checkpoint D)
+        var usbRouteCard = CreateCard();
+        var usbRouteLayout = CreateCardStack();
+        _usbRouteHeading = CreateSectionHeading(VectorIconKind.Settings);
+        usbRouteLayout.Controls.Add(_usbRouteHeading);
+
+        _lblUsbRouteDesc = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            Font = UiTypography.Create(9.0f, FontStyle.Regular),
+            Margin = new Padding(0, 0, 0, 8),
+            BackColor = Color.Transparent
+        };
+        _secondaryLabels.Add(_lblUsbRouteDesc);
+        usbRouteLayout.Controls.Add(_lblUsbRouteDesc);
+
+        _lblUsbRouteStatus = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            Font = UiTypography.Create(8.75f, FontStyle.Bold),
+            Margin = new Padding(0, 0, 0, 10),
+            BackColor = Color.Transparent
+        };
+        _secondaryLabels.Add(_lblUsbRouteStatus);
+        usbRouteLayout.Controls.Add(_lblUsbRouteStatus);
+
+        var usbRouteBtnRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0)
+        };
+        _btnApplyUsbRoute = new FluentButton
+        {
+            Kind = FluentButtonKind.Primary,
+            AutoSize = true,
+            MinimumSize = new Size(210, 34),
+            Margin = new Padding(0, 0, 8, 4)
+        };
+        _btnApplyUsbRoute.Click += async (_, _) => await HandleApplyUsbRoutePriorityAsync();
+        _buttons.Add(_btnApplyUsbRoute);
+
+        _btnRestoreUsbRoute = new FluentButton
+        {
+            Kind = FluentButtonKind.Secondary,
+            AutoSize = true,
+            MinimumSize = new Size(190, 34),
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        _btnRestoreUsbRoute.Click += async (_, _) => await HandleRestoreUsbRoutePriorityAsync();
+        _buttons.Add(_btnRestoreUsbRoute);
+
+        usbRouteBtnRow.Controls.Add(_btnApplyUsbRoute);
+        usbRouteBtnRow.Controls.Add(_btnRestoreUsbRoute);
+        usbRouteLayout.Controls.Add(usbRouteBtnRow);
+        usbRouteCard.Controls.Add(usbRouteLayout);
+
         page.AddCard(appearanceCard);
         page.AddCard(langCard);
         page.AddCard(startupCard);
+        page.AddCard(usbRouteCard);
+        RefreshUsbRouteStatusUi();
+    }
+
+    private void RefreshUsbRouteStatusUi()
+    {
+        if (_lblUsbRouteStatus is null) return;
+        RoutePolicyPlan plan = _hostService.InternetPriorityManager.BuildPolicyPlan();
+        WindowsRouteBackupRecord? backup = _hostService.InternetPriorityManager.LoadBackup();
+
+        _btnRestoreUsbRoute.Enabled = backup is not null;
+
+        if (backup is not null)
+        {
+            _lblUsbRouteStatus.Text = _language == UiLanguage.Spanish
+                ? $"Política aplicada: {backup.PrimaryAdapter.Name} preferido sobre {backup.UsbAdapter.Name}. Copia previa guardada."
+                : $"Policy active: {backup.PrimaryAdapter.Name} preferred over {backup.UsbAdapter.Name}. Backup saved.";
+        }
+        else if (plan.CanApply && plan.PrimaryAdapter is not null && plan.UsbAdapter is not null)
+        {
+            _lblUsbRouteStatus.Text = _language == UiLanguage.Spanish
+                ? $"Listo: Principal = {plan.PrimaryAdapter.Name} (idx {plan.PrimaryAdapter.Ipv4InterfaceIndex}) | USB = {plan.UsbAdapter.Name} (idx {plan.UsbAdapter.Ipv4InterfaceIndex})."
+                : $"Ready: Primary = {plan.PrimaryAdapter.Name} (idx {plan.PrimaryAdapter.Ipv4InterfaceIndex}) | USB = {plan.UsbAdapter.Name} (idx {plan.UsbAdapter.Ipv4InterfaceIndex}).";
+        }
+        else
+        {
+            _lblUsbRouteStatus.Text = _language == UiLanguage.Spanish
+                ? $"Sin cambios activos ({plan.ReasonCode}). Conecta el anclaje USB y tu Wi-Fi/Ethernet para aplicar."
+                : $"No active changes ({plan.ReasonCode}). Connect USB tethering and home Wi-Fi/Ethernet to apply.";
+        }
+    }
+
+    private async Task HandleApplyUsbRoutePriorityAsync()
+    {
+        RoutePolicyPlan plan = _hostService.InternetPriorityManager.BuildPolicyPlan();
+        if (!plan.CanApply || plan.PrimaryAdapter is null || plan.UsbAdapter is null)
+        {
+            RefreshUsbRouteStatusUi();
+            MessageBox.Show(
+                this,
+                _language == UiLanguage.Spanish
+                    ? $"No se detectaron ambos adaptadores activos ({plan.ReasonCode}). La configuración de red permanece sin cambios."
+                    : $"Both active adapters were not detected ({plan.ReasonCode}). Network configuration remains unchanged.",
+                "AndroidRemote",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        string confirmText = _language == UiLanguage.Spanish
+            ? $"Se solicitará permiso de administrador (UAC) únicamente para ajustar la métrica IPv4 de:\n\n" +
+              $"• Principal: {plan.PrimaryAdapter.Name} (índice {plan.PrimaryAdapter.Ipv4InterfaceIndex}) → métrica {plan.TargetPrimaryMetric}\n" +
+              $"• Respaldo USB: {plan.UsbAdapter.Name} (índice {plan.UsbAdapter.Ipv4InterfaceIndex}) → métrica {plan.TargetUsbMetric}\n\n" +
+              $"No se modificarán IPs, DNS, Firewall ni rutas VPN. Podrás restaurar los valores anteriores en cualquier momento.\n\n¿Deseas continuar?"
+            : $"Windows administrator approval (UAC) will be requested solely to adjust the IPv4 metric of:\n\n" +
+              $"• Primary: {plan.PrimaryAdapter.Name} (index {plan.PrimaryAdapter.Ipv4InterfaceIndex}) → metric {plan.TargetPrimaryMetric}\n" +
+              $"• USB Backup: {plan.UsbAdapter.Name} (index {plan.UsbAdapter.Ipv4InterfaceIndex}) → metric {plan.TargetUsbMetric}\n\n" +
+              $"IPs, DNS, Firewall and VPN routes will not be modified. You can restore the previous settings at any time.\n\nContinue?";
+
+        if (MessageBox.Show(this, confirmText, "AndroidRemote", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        _btnApplyUsbRoute.Enabled = false;
+        _btnRestoreUsbRoute.Enabled = false;
+        try
+        {
+            RouteOperationResult result = await _hostService.InternetPriorityManager.ApplyPreferHomeInternetAsync();
+            RefreshUsbRouteStatusUi();
+            MessageBox.Show(
+                this,
+                result.DetailMessage,
+                "AndroidRemote",
+                MessageBoxButtons.OK,
+                result.Succeeded ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _btnApplyUsbRoute.Enabled = true;
+            RefreshUsbRouteStatusUi();
+        }
+    }
+
+    private async Task HandleRestoreUsbRoutePriorityAsync()
+    {
+        _btnApplyUsbRoute.Enabled = false;
+        _btnRestoreUsbRoute.Enabled = false;
+        try
+        {
+            RouteOperationResult result = await _hostService.InternetPriorityManager.RestorePreviousPolicyAsync();
+            RefreshUsbRouteStatusUi();
+            MessageBox.Show(
+                this,
+                result.DetailMessage,
+                "AndroidRemote",
+                MessageBoxButtons.OK,
+                result.Succeeded ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _btnApplyUsbRoute.Enabled = true;
+            RefreshUsbRouteStatusUi();
+        }
     }
 
     // ==================== PAGE 5: DIAGNOSTICS ====================
@@ -1274,6 +1444,12 @@ public sealed class MainConfigForm : Form, IMessageFilter
         _tglStartMinimized.Text = UiStrings.SettingsStartMinimized(_language);
         _tglStartMinimized.AccessibleName = _tglStartMinimized.Text;
         _lblStartupHint.Text = UiStrings.SettingsStartupHint(_language);
+
+        _usbRouteHeading.Text = UiStrings.SettingsUsbRouteTitle(_language);
+        _lblUsbRouteDesc.Text = UiStrings.SettingsUsbRouteDesc(_language);
+        _btnApplyUsbRoute.Text = UiStrings.SettingsUsbRouteApplyBtn(_language);
+        _btnRestoreUsbRoute.Text = UiStrings.SettingsUsbRouteRestoreBtn(_language);
+        RefreshUsbRouteStatusUi();
 
         // Page 5: Diagnostics
         _diagSummaryHeading.Text = UiStrings.DiagSummaryTitle(_language);

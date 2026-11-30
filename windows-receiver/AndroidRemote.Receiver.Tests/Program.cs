@@ -68,6 +68,14 @@ internal static class Program
         await RunTestAsync("R26: Delayed cleanup from obsolete replaced session does not affect newer authenticated session", TestR26_DelayedObsoleteCleanupDoesNotAffectNewSessionAsync);
         await RunTestAsync("R27: Wi-Fi loss during persistent drag releases LEFT cleanly with zero stale input replay", TestR27_WifiLossDuringPersistentDragReleasesButtonAsync);
 
+        // Phase D.5.1.1 Checkpoint D — Windows Internet Route Priority tests
+        await RunTestAsync("D511-R1: Wi-Fi preferred over USB RNDIS, VPN preserved, backup & rollback exact", TestD511_R1_WifiPreferredOverUsbAndRollbackAsync);
+        await RunTestAsync("D511-R2: Ethernet preferred over USB when Ethernet is home router", TestD511_R2_EthernetPreferredOverUsbAsync);
+        await RunTestAsync("D511-R3: Missing default gateway or disconnected adapters safely refused", TestD511_R3_MissingGatewaySafelyRefusedAsync);
+        await RunTestAsync("D511-R4: Multiple adapters select active primary deterministically", TestD511_R4_MultipleAdaptersDeterministicAsync);
+        await RunTestAsync("D511-R5: Admin UAC cancellation aborts and rolls back partial metric change", TestD511_R5_AdminDenialRollbackAsync);
+        await RunTestAsync("D511-R6: Netsh arguments strictly allowlist integer interface index and metric", TestD511_R6_SafeNetshArgumentsAsync);
+
         Console.WriteLine();
         Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -1287,5 +1295,147 @@ internal static class Program
                 AssertEqual("PONG|clean", await s2.Conn!.ReadLineAsync(), "Clean session verified");
             }
         }
+    }
+
+    private sealed class FakeAdapterProvider : INetworkAdapterSnapshotProvider
+    {
+        private readonly IReadOnlyList<NetworkAdapterDescriptor> _adapters;
+        public FakeAdapterProvider(params NetworkAdapterDescriptor[] adapters) => _adapters = adapters;
+        public IReadOnlyList<NetworkAdapterDescriptor> GetAdapters() => _adapters;
+    }
+
+    private sealed class FakeMetricExecutor : IMetricCommandExecutor
+    {
+        public List<(int Index, int? Metric)> Calls { get; } = new();
+        public int? CancelOnCallNumber { get; set; }
+
+        public Task<(bool Succeeded, bool WasCancelledByUser, string ErrorDetail)> SetInterfaceMetricAsync(
+            int ipv4InterfaceIndex,
+            int? metricOrNullForAutomatic,
+            CancellationToken cancellationToken)
+        {
+            int callNo = Calls.Count + 1;
+            Calls.Add((ipv4InterfaceIndex, metricOrNullForAutomatic));
+            if (CancelOnCallNumber == callNo)
+            {
+                return Task.FromResult((false, true, "Permiso de administrador cancelado por el usuario."));
+            }
+            return Task.FromResult((true, false, string.Empty));
+        }
+    }
+
+    private static async Task TestD511_R1_WifiPreferredOverUsbAndRollbackAsync()
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), "AndroidRemote-D511-R1-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var provider = new FakeAdapterProvider(
+                new NetworkAdapterDescriptor("{wifi-1}", 12, "Wi-Fi", "Intel Wi-Fi 6E AX211", System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, true, true, "192.168.1.50", 25, false),
+                new NetworkAdapterDescriptor("{usb-1}", 18, "Ethernet 3", "Remote NDIS based Internet Sharing Device", System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, true, true, "10.223.195.21", null, true),
+                new NetworkAdapterDescriptor("{vpn-1}", 22, "WireGuard Tunnel", "WireGuard Tunnel Adapter", System.Net.NetworkInformation.NetworkInterfaceType.Tunnel, true, true, "10.8.0.2", 5, false)
+            );
+            var exec = new FakeMetricExecutor();
+            var mgr = new WindowsInternetPriorityManager(tmpDir, provider, exec);
+
+            RoutePolicyPlan plan = mgr.BuildPolicyPlan();
+            AssertTrue(plan.CanApply, "Plan should be ready when Wi-Fi and USB RNDIS are active");
+            AssertEqual(12, plan.PrimaryAdapter!.Ipv4InterfaceIndex, "Wi-Fi should be selected as primary");
+            AssertEqual(18, plan.UsbAdapter!.Ipv4InterfaceIndex, "USB RNDIS should be selected as secondary fallback");
+            AssertEqual(1, plan.PreservedVpnAdapters.Count, "VPN adapter must be detected and preserved untouched");
+
+            RouteOperationResult applyRes = await mgr.ApplyPreferHomeInternetAsync();
+            AssertTrue(applyRes.Succeeded, "Apply should succeed");
+            AssertEqual(2, exec.Calls.Count, "Exactly 2 interfaces should be updated (never VPN)");
+            AssertEqual((12, WindowsInternetPriorityManager.PreferredPrimaryMetric), exec.Calls[0], "Primary Wi-Fi metric should be 10");
+            AssertEqual((18, WindowsInternetPriorityManager.SecondaryUsbFallbackMetric), exec.Calls[1], "USB fallback metric should be 250");
+            AssertTrue(mgr.LoadBackup() is not null, "Backup must be persisted");
+
+            RouteOperationResult restoreRes = await mgr.RestorePreviousPolicyAsync();
+            AssertTrue(restoreRes.Succeeded, "Restore should succeed");
+            AssertEqual(4, exec.Calls.Count, "Restore should revert both interfaces");
+            AssertEqual((12, 25), exec.Calls[2], "Wi-Fi must restore exact previous metric 25");
+            AssertEqual((18, null), exec.Calls[3], "USB must restore automatic metric");
+            AssertTrue(mgr.LoadBackup() is null, "Backup should be removed after clean restore");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+        }
+    }
+
+    private static Task TestD511_R2_EthernetPreferredOverUsbAsync()
+    {
+        var provider = new FakeAdapterProvider(
+            new NetworkAdapterDescriptor("{eth-1}", 7, "Ethernet", "Realtek PCIe GbE Family Controller", System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, true, true, "192.168.1.10", 15, false),
+            new NetworkAdapterDescriptor("{usb-1}", 19, "Ethernet 4", "Remote NDIS Compatible Device", System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, true, true, "10.223.195.21", null, true)
+        );
+        var mgr = new WindowsInternetPriorityManager(Path.GetTempPath(), provider, new FakeMetricExecutor());
+        RoutePolicyPlan plan = mgr.BuildPolicyPlan();
+        AssertTrue(plan.CanApply, "Ethernet + USB RNDIS plan should be ready");
+        AssertEqual(7, plan.PrimaryAdapter!.Ipv4InterfaceIndex, "Ethernet should be selected as home router primary");
+        AssertEqual(19, plan.UsbAdapter!.Ipv4InterfaceIndex, "USB RNDIS should be secondary");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD511_R3_MissingGatewaySafelyRefusedAsync()
+    {
+        var provider = new FakeAdapterProvider(
+            new NetworkAdapterDescriptor("{wifi-down}", 12, "Wi-Fi", "Intel Wi-Fi", System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, false, false, null, null, true),
+            new NetworkAdapterDescriptor("{wifi-nogw}", 13, "Wi-Fi 2", "USB Wi-Fi", System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, true, false, "169.254.1.2", null, true),
+            new NetworkAdapterDescriptor("{usb-1}", 18, "Ethernet 3", "Remote NDIS based Internet Sharing Device", System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, true, true, "10.223.195.21", null, true)
+        );
+        var mgr = new WindowsInternetPriorityManager(Path.GetTempPath(), provider, new FakeMetricExecutor());
+        RoutePolicyPlan plan = mgr.BuildPolicyPlan();
+        AssertTrue(!plan.CanApply, "Must refuse applying when no primary home adapter has a default gateway");
+        AssertEqual("NO_PRIMARY_HOME_ADAPTER_WITH_GATEWAY", plan.ReasonCode, "Reason code should report missing primary gateway");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD511_R4_MultipleAdaptersDeterministicAsync()
+    {
+        var provider = new FakeAdapterProvider(
+            new NetworkAdapterDescriptor("{wifi-a}", 15, "Wi-Fi 2", "USB Wi-Fi Adapter", System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, true, true, "192.168.1.90", 40, false),
+            new NetworkAdapterDescriptor("{wifi-b}", 9, "Wi-Fi", "Intel Wi-Fi 6E", System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, true, true, "192.168.1.50", 20, false),
+            new NetworkAdapterDescriptor("{usb-1}", 21, "Ethernet 5", "Android USB NCM", System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, true, true, "10.223.195.21", null, true)
+        );
+        var mgr = new WindowsInternetPriorityManager(Path.GetTempPath(), provider, new FakeMetricExecutor());
+        RoutePolicyPlan plan = mgr.BuildPolicyPlan();
+        AssertTrue(plan.CanApply, "Plan should resolve deterministically with multiple Wi-Fi adapters");
+        AssertEqual(9, plan.PrimaryAdapter!.Ipv4InterfaceIndex, "Lower-metric active Wi-Fi should be chosen deterministically");
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestD511_R5_AdminDenialRollbackAsync()
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), "AndroidRemote-D511-R5-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var provider = new FakeAdapterProvider(
+                new NetworkAdapterDescriptor("{wifi-1}", 12, "Wi-Fi", "Intel Wi-Fi", System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211, true, true, "192.168.1.50", 30, false),
+                new NetworkAdapterDescriptor("{usb-1}", 18, "Ethernet 3", "Remote NDIS based Internet Sharing Device", System.Net.NetworkInformation.NetworkInterfaceType.Ethernet, true, true, "10.223.195.21", null, true)
+            );
+            var exec = new FakeMetricExecutor { CancelOnCallNumber = 2 };
+            var mgr = new WindowsInternetPriorityManager(tmpDir, provider, exec);
+
+            RouteOperationResult res = await mgr.ApplyPreferHomeInternetAsync();
+            AssertTrue(!res.Succeeded, "Should fail when 2nd UAC prompt is cancelled");
+            AssertEqual("ADMIN_ELEVATION_DECLINED", res.ReasonCode, "Should report UAC denial clearly");
+            AssertEqual(3, exec.Calls.Count, "Should immediately roll back primary adapter metric on partial failure");
+            AssertEqual((12, 30), exec.Calls[2], "Rollback should restore primary adapter metric 30");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true);
+        }
+    }
+
+    private static Task TestD511_R6_SafeNetshArgumentsAsync()
+    {
+        AssertEqual("interface ipv4 set interface 12 metric=10", WindowsInternetPriorityManager.BuildSafeNetshArguments(12, 10), "Metric args must be strictly integer");
+        AssertEqual("interface ipv4 set interface 18 metric=automatic", WindowsInternetPriorityManager.BuildSafeNetshArguments(18, null), "Automatic metric args");
+        bool threw = false;
+        try { WindowsInternetPriorityManager.BuildSafeNetshArguments(0, 10); } catch (ArgumentOutOfRangeException) { threw = true; }
+        AssertTrue(threw, "Non-positive interface index must be rejected");
+        return Task.CompletedTask;
     }
 }

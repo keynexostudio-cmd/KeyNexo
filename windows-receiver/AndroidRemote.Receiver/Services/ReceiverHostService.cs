@@ -59,6 +59,7 @@ public sealed class ReceiverHostService : IDisposable
     private readonly ReceiverCertificateStore _certificateStore;
     private readonly AuthorizedDeviceStore _authorizedDeviceStore;
     private readonly PairingSessionManager _pairingManager;
+    private readonly WindowsInternetPriorityManager _internetPriorityManager;
 
     private CancellationTokenSource? _cts;
     private TcpRemoteServer? _tcpServer;
@@ -85,6 +86,7 @@ public sealed class ReceiverHostService : IDisposable
         _certificateStore = new ReceiverCertificateStore(customStorageDir, _logs.Append);
         _authorizedDeviceStore = new AuthorizedDeviceStore(customStorageDir, _logs.Append);
         _pairingManager = new PairingSessionManager(_logs.Append);
+        _internetPriorityManager = new WindowsInternetPriorityManager(customStorageDir, logSink: _logs.Append);
 
         string prefsBase = string.IsNullOrWhiteSpace(customStorageDir)
             ? Path.Combine(
@@ -113,6 +115,7 @@ public sealed class ReceiverHostService : IDisposable
     public PairingSessionManager PairingManager => _pairingManager;
     public AuthorizedDeviceStore AuthorizedDevices => _authorizedDeviceStore;
     public ReceiverCertificateStore CertificateStore => _certificateStore;
+    public WindowsInternetPriorityManager InternetPriorityManager => _internetPriorityManager;
 
     public PairingStatusSnapshot StartPairing() => _pairingManager.StartNewPairingSession();
 

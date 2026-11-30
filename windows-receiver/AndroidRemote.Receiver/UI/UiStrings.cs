@@ -403,4 +403,21 @@ public static class UiStrings
     public static string DiagBuildIdLabel(UiLanguage lang) => lang == UiLanguage.Spanish ? "Compilación:" : "Build ID:";
     public static string DiagBuildDateLabel(UiLanguage lang) => lang == UiLanguage.Spanish ? "Fecha:" : "Build date:";
     public static string DiagExePathLabel(UiLanguage lang) => lang == UiLanguage.Spanish ? "Ejecutable:" : "Executable:";
+
+    // Phase D.5.1.1 — Windows Internet Priority Policy (Checkpoint D)
+    public static string SettingsUsbRouteTitle(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Prioridad de internet con cable USB (Opcional)"
+        : "USB Internet route priority (Optional)";
+
+    public static string SettingsUsbRouteDesc(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Prefiere tu Wi-Fi/Ethernet del hogar para internet y deja el anclaje USB como respaldo secundario, manteniendo el control de AndroidRemote por USB. Solo modifica métricas IPv4 tras tu aprobación UAC; nunca toca VPN ni Firewall."
+        : "Prefers your home Wi-Fi/Ethernet for Internet while keeping USB tethering as secondary fallback and AndroidRemote control over USB. Adjusts only IPv4 metrics after UAC approval; never touches VPN or Firewall.";
+
+    public static string SettingsUsbRouteApplyBtn(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Preferir Wi-Fi del hogar (USB como respaldo)"
+        : "Prefer home Wi-Fi (USB as backup)";
+
+    public static string SettingsUsbRouteRestoreBtn(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Restaurar métricas anteriores"
+        : "Restore previous metrics";
 }

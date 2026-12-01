@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Security;
@@ -7,6 +8,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using AndroidRemote.InputCore.Input;
 using AndroidRemote.InputCore.Ipc;
 using AndroidRemote.Receiver.Input;
 using AndroidRemote.Receiver.Services;
@@ -139,7 +141,8 @@ public sealed class TcpRemoteServer
         bool enableInputInjection = true,
         IInputInjector? inputInjector = null,
         InputRecoveryCoordinator? inputCoordinator = null,
-        TimeSpan? inactivityTimeout = null)
+        TimeSpan? inactivityTimeout = null,
+        IEsp32MouseMovementRouter? esp32MovementRouter = null)
     {
         _port = port;
         _certificateStore = certificateStore;
@@ -151,7 +154,10 @@ public sealed class TcpRemoteServer
         _inactivityTimeout = inactivityTimeout is { TotalMilliseconds: >= 100 }
             ? inactivityTimeout.Value
             : DefaultInactivityTimeout;
-        _inputAdapter = new BrokerFallbackInputAdapter(inputInjector ?? Win32InputInjector.Instance, logSink);
+        _inputAdapter = new BrokerFallbackInputAdapter(
+            inputInjector ?? Win32InputInjector.Instance,
+            logSink,
+            esp32MovementRouter);
         if (inputCoordinator is not null)
         {
             _inputCoordinator = inputCoordinator;
@@ -1179,7 +1185,9 @@ public sealed class TcpRemoteServer
                     if (interArrivalUs <= 500_000) UpdateAtomicMax(ref _diagMaxInterArrivalUs, interArrivalUs);
                 }
 
-                if (parts.Length >= 3 && int.TryParse(parts[1], out int dx) && int.TryParse(parts[2], out int dy))
+                if (parts.Length >= 3 &&
+                    TryParseMoveDelta(parts[1], out double dx) &&
+                    TryParseMoveDelta(parts[2], out double dy))
                 {
                     Interlocked.Increment(ref _diagMoveRecvCount);
                     long sendStartTs = Stopwatch.GetTimestamp();
@@ -1464,6 +1472,25 @@ public sealed class TcpRemoteServer
             }
         }
         if (toEmit is not null) Log(toEmit);
+    }
+
+    private static bool TryParseMoveDelta(string raw, out double value)
+    {
+        if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int intVal))
+        {
+            value = intVal;
+            return true;
+        }
+
+        if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double dblVal) &&
+            double.IsFinite(dblVal))
+        {
+            value = dblVal;
+            return true;
+        }
+
+        value = 0;
+        return false;
     }
 
     private static long TicksToMicroseconds(long ticks) => (ticks * 1_000_000L) / Stopwatch.Frequency;

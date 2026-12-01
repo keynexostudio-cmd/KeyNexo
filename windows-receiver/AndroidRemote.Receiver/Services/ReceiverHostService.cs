@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AndroidRemote.InputCore.Input;
 using AndroidRemote.InputCore.Ipc;
 using AndroidRemote.Receiver.Networking;
 
@@ -61,6 +62,7 @@ public sealed class ReceiverHostService : IDisposable
     private readonly PairingSessionManager _pairingManager;
     private readonly WindowsInternetPriorityManager _internetPriorityManager;
     private readonly WindowsStartupManager _startupManager;
+    private readonly Esp32MouseMovementBackend _esp32MovementBackend;
 
     private CancellationTokenSource? _cts;
     private TcpRemoteServer? _tcpServer;
@@ -89,6 +91,7 @@ public sealed class ReceiverHostService : IDisposable
         _pairingManager = new PairingSessionManager(_logs.Append);
         _internetPriorityManager = new WindowsInternetPriorityManager(customStorageDir, logSink: _logs.Append);
         _startupManager = new WindowsStartupManager(logSink: _logs.Append);
+        _esp32MovementBackend = new Esp32MouseMovementBackend(logSink: _logs.Append);
 
         string prefsBase = string.IsNullOrWhiteSpace(customStorageDir)
             ? Path.Combine(
@@ -119,6 +122,7 @@ public sealed class ReceiverHostService : IDisposable
     public ReceiverCertificateStore CertificateStore => _certificateStore;
     public WindowsInternetPriorityManager InternetPriorityManager => _internetPriorityManager;
     public WindowsStartupManager StartupManager => _startupManager;
+    public Esp32MouseMovementBackend Esp32MovementBackend => _esp32MovementBackend;
 
     public PairingStatusSnapshot StartPairing() => _pairingManager.StartNewPairingSession();
 
@@ -296,7 +300,8 @@ public sealed class ReceiverHostService : IDisposable
                 authorizedDeviceStore: _authorizedDeviceStore,
                 pairingManager: _pairingManager,
                 logSink: _logs.Append,
-                receiverId: _receiverId);
+                receiverId: _receiverId,
+                esp32MovementRouter: _esp32MovementBackend);
             var udpResponder = new UdpDiscoveryResponder(_tcpPort, _udpDiscoveryPort, _logs.Append, _receiverId);
 
             _cts = cts;
@@ -482,6 +487,7 @@ public sealed class ReceiverHostService : IDisposable
         }
         finally
         {
+            _esp32MovementBackend.Dispose();
             _certificateStore.Dispose();
             _lifecycleLock.Dispose();
         }

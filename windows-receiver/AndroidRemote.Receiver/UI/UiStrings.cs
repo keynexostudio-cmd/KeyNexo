@@ -434,18 +434,18 @@ public static class UiStrings
         ? "Actualizar estado"
         : "Refresh status";
 
-    // Phase D.5.2.3 Stage A — Opt-in ESP32-S3 Serial Discovery & Diagnostic Client (read-only)
+    // Phase D.5.2.3 Stage A & B — ESP32-S3 Serial Discovery & Experimental HID Mouse Movement
     public static string DiagEsp32Title(UiLanguage lang) => lang == UiLanguage.Spanish
-        ? "Puente USB HID ESP32-S3 (diagnóstico opcional)"
-        : "ESP32-S3 USB HID bridge (optional diagnostic)";
+        ? "Puente USB HID ESP32-S3 (diagnóstico y movimiento experimental)"
+        : "ESP32-S3 USB HID bridge (diagnostic & experimental movement)";
 
     public static string DiagEsp32Desc(UiLanguage lang) => lang == UiLanguage.Spanish
-        ? "Solo lectura (PING/STATUS). No abre puertos COM al iniciar ni envía eventos de teclado o mouse."
-        : "Read-only (PING/STATUS). Never opens COM ports at startup and never sends keyboard or mouse events.";
+        ? "Predeterminado: movimiento Estándar de Windows. Opcionalmente puedes activar movimiento de cursor por ESP32-S3 HID (los botones, scroll, teclado y modificadores Ctrl/Shift/Alt/Win se mantienen en Estándar). Si el puerto falla, vuelve automáticamente a Estándar."
+        : "Default: Standard Windows mouse movement. Optionally enable ESP32-S3 HID cursor movement (buttons, scroll, keyboard and latched Ctrl/Shift/Alt/Win remain on Standard). Falls back immediately to Standard on serial failure.";
 
     public static string DiagEsp32IdleStatus(UiLanguage lang) => lang == UiLanguage.Spanish
-        ? "Inactivo — pulsa el botón para descubrir puertos CH343 (VID 1A86 / PID 55D3)."
-        : "Idle — click the button to discover CH343 ports (VID 1A86 / PID 55D3).";
+        ? "Diagnóstico inactivo — pulsa el botón para descubrir puertos CH343 (VID 1A86 / PID 55D3)."
+        : "Diagnostic idle — click the button to discover CH343 ports (VID 1A86 / PID 55D3).";
 
     public static string DiagEsp32ProbeBtn(UiLanguage lang) => lang == UiLanguage.Spanish
         ? "Diagnosticar ESP32-S3 (solo lectura)"
@@ -454,4 +454,16 @@ public static class UiStrings
     public static string DiagEsp32Probing(UiLanguage lang) => lang == UiLanguage.Spanish
         ? "Sondeando puertos CH343 activos (PING / STATUS)..."
         : "Probing active CH343 ports (PING / STATUS)...";
+
+    public static string DiagEsp32EnableMoveBtn(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Activar movimiento HID ESP32-S3"
+        : "Enable ESP32-S3 HID movement";
+
+    public static string DiagEsp32ReturnStandardBtn(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Volver a Estándar"
+        : "Return to Standard";
+
+    public static string DiagEsp32MoveModeLabel(UiLanguage lang, string stateText) => lang == UiLanguage.Spanish
+        ? $"Modo de movimiento: {stateText}"
+        : $"Movement mode: {stateText}";
 }

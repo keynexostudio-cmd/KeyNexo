@@ -1,3 +1,4 @@
+using AndroidRemote.InputCore.Input;
 using AndroidRemote.Receiver.Input;
 
 namespace AndroidRemote.InputCore.Ipc;
@@ -29,6 +30,7 @@ public enum RemoteInputStatus
 public sealed class BrokerFallbackInputAdapter : IDisposable
 {
     private readonly InputRecoveryCoordinator _standardCoordinator;
+    private readonly IEsp32MouseMovementRouter? _esp32MovementRouter;
     private readonly Action<string>? _logSink;
     private readonly object _backendGate = new();
 
@@ -43,9 +45,11 @@ public sealed class BrokerFallbackInputAdapter : IDisposable
 
     public BrokerFallbackInputAdapter(
         IInputInjector? standardInjector = null,
-        Action<string>? logSink = null)
+        Action<string>? logSink = null,
+        IEsp32MouseMovementRouter? esp32MovementRouter = null)
     {
         _standardCoordinator = new InputRecoveryCoordinator(standardInjector ?? Win32InputInjector.Instance, logSink);
+        _esp32MovementRouter = esp32MovementRouter;
         _logSink = logSink;
     }
 
@@ -179,6 +183,8 @@ public sealed class BrokerFallbackInputAdapter : IDisposable
                 _activeSessionId = 0;
                 _activeDeviceId = string.Empty;
             }
+
+            _esp32MovementRouter?.ResetPendingMovement();
         }
     }
 
@@ -191,13 +197,18 @@ public sealed class BrokerFallbackInputAdapter : IDisposable
         }
     }
 
-    public InputInjectionResult MoveCursorRelative(long sessionId, int dx, int dy)
+    public InputInjectionResult MoveCursorRelative(long sessionId, int dx, int dy) =>
+        MoveCursorRelative(sessionId, (double)dx, (double)dy);
+
+    public InputInjectionResult MoveCursorRelative(long sessionId, double dx, double dy)
     {
         lock (_backendGate)
         {
             if (_activeBackend == ActiveInputBackend.ElevatedBroker && _brokerClient is not null)
             {
-                BrokerCallResult res = _brokerClient.MoveCursorRelative(sessionId, dx, dy);
+                int intDx = (int)Math.Truncate(dx);
+                int intDy = (int)Math.Truncate(dy);
+                BrokerCallResult res = _brokerClient.MoveCursorRelative(sessionId, intDx, intDy);
                 if (res.Outcome == BrokerCallOutcome.Succeeded)
                     return new InputInjectionResult(res.AcceptedCount, res.ExpectedCount, 0);
                 if (res.Outcome == BrokerCallOutcome.ConfirmedRejected)
@@ -209,7 +220,15 @@ public sealed class BrokerFallbackInputAdapter : IDisposable
                     return new InputInjectionResult(0, 1, 0);
             }
 
-            return _standardCoordinator.MoveCursorRelative(sessionId, dx, dy);
+            // Optional Phase D.5.2.3 Stage B: exclusive ESP32-S3 physical HID mouse movement routing.
+            // If accepted by the active ESP32 backend, Standard SendInput is NOT called (zero duplicate movement).
+            // If inactive or in fallback, immediately falls through to Standard (zero dropped movement).
+            if (_esp32MovementRouter is not null && _esp32MovementRouter.TryEnqueueMove(dx, dy))
+            {
+                return new InputInjectionResult(1, 1, 0);
+            }
+
+            return _standardCoordinator.MoveCursorRelative(sessionId, (int)Math.Truncate(dx), (int)Math.Truncate(dy));
         }
     }
 

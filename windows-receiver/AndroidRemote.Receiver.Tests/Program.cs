@@ -107,6 +107,14 @@ internal static class Program
         await RunTestAsync("D523A-5: CancellationToken aborts in-flight probe cleanly and disposes serial channel", TestD523A_5_CancellationAndDisposeAsync);
         await RunTestAsync("D523A-6: Stage A sends strictly PING/STATUS (zero HID input) and sorts COM ports numerically", TestD523A_6_ReadOnlyCommandsAndComOrderingAsync);
 
+        // Phase D.5.2.3 Stage B — Optional ESP32-S3 Physical HID Mouse Movement Backend tests (100% simulated)
+        await RunTestAsync("D523B-1: Movement fragmentation stays within [-127,+127] and conserves exact displacement", TestD523B_1_FragmentationAndConservationAsync);
+        await RunTestAsync("D523B-2: Fractional delta accumulation preserves sub-pixel remainders accurately", TestD523B_2_FractionalAccumulationAsync);
+        await RunTestAsync("D523B-3: Bounded coalescing prevents unbounded queues and Reset clears stale deltas", TestD523B_3_BoundedCoalescingAndResetAsync);
+        await RunTestAsync("D523B-4: Exclusive movement ownership (zero duplicate/drop) while preserving Standard buttons, scroll & latched modifiers", TestD523B_4_ExclusiveOwnershipAndLatchedInputAsync);
+        await RunTestAsync("D523B-5: Serial disconnect, timeout and ERR trigger immediate safe fallback to Standard", TestD523B_5_SerialFailureAndFallbackAsync);
+        await RunTestAsync("D523B-6: Unmounted ESP32-S3 (mounted=0) refuses activation and keeps Standard default", TestD523B_6_UnmountedRefusesActivationAsync);
+
         Console.WriteLine();
         Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -1950,6 +1958,322 @@ internal static class Program
 
             cancellationToken.ThrowIfCancellationRequested();
             return _rxLines.Count > 0 ? _rxLines.Dequeue() : null;
+        }
+
+        public void Dispose() => Disposed = true;
+    }
+
+    // ==================== PHASE D.5.2.3 STAGE B TESTS ====================
+
+    private static Task TestD523B_1_FragmentationAndConservationAsync()
+    {
+        var packets = AndroidRemote.InputCore.Input.Esp32MouseMoveCoalescer.FragmentDelta(300, -260);
+        AssertEqual(3, packets.Count, "300,-260 should fragment into 3 packets");
+
+        int sumX = 0, sumY = 0;
+        foreach (var (dx, dy) in packets)
+        {
+            AssertTrue(dx >= -127 && dx <= 127, $"dx out of range: {dx}");
+            AssertTrue(dy >= -127 && dy <= 127, $"dy out of range: {dy}");
+            sumX += dx;
+            sumY += dy;
+        }
+        AssertEqual(300, sumX, "Exact X displacement conservation");
+        AssertEqual(-260, sumY, "Exact Y displacement conservation");
+
+        var negPackets = AndroidRemote.InputCore.Input.Esp32MouseMoveCoalescer.FragmentDelta(-500, 128);
+        int negSumX = 0, negSumY = 0;
+        foreach (var (dx, dy) in negPackets)
+        {
+            AssertTrue(dx >= -127 && dx <= 127, "neg dx in range");
+            AssertTrue(dy >= -127 && dy <= 127, "neg dy in range");
+            negSumX += dx;
+            negSumY += dy;
+        }
+        AssertEqual(-500, negSumX, "Exact negative X conservation");
+        AssertEqual(128, negSumY, "Exact positive Y conservation");
+        AssertEqual(0, AndroidRemote.InputCore.Input.Esp32MouseMoveCoalescer.FragmentDelta(0, 0).Count, "Zero delta emits 0 packets");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD523B_2_FractionalAccumulationAsync()
+    {
+        var coalescer = new AndroidRemote.InputCore.Input.Esp32MouseMoveCoalescer();
+
+        // Positive sub-pixel accumulation: 0.4 * 3 = 1.2 -> emits 1, retains 0.2
+        AssertTrue(!coalescer.AddDelta(0.4, -0.4), "0.4,-0.4 has no integer step yet");
+        AssertTrue(!coalescer.AddDelta(0.4, -0.4), "0.8,-0.8 has no integer step yet");
+        AssertTrue(coalescer.AddDelta(0.4, -0.4), "1.2,-1.2 crosses integer threshold");
+
+        AssertTrue(coalescer.TryDequeuePacket(out sbyte sx1, out sbyte sy1), "Must dequeue (1, -1)");
+        AssertEqual((sbyte)1, sx1, "Emitted X=1");
+        AssertEqual((sbyte)-1, sy1, "Emitted Y=-1");
+        AssertTrue(!coalescer.TryDequeuePacket(out _, out _), "Remainder (0.2, -0.2) must not dequeue yet");
+
+        // Add 0.85, -0.85 -> 1.05, -1.05 -> emits another (1, -1)
+        AssertTrue(coalescer.AddDelta(0.85, -0.85), "Remainder + 0.85 crosses 1.0");
+        AssertTrue(coalescer.TryDequeuePacket(out sbyte sx2, out sbyte sy2), "Must dequeue second (1, -1)");
+        AssertEqual((sbyte)1, sx2, "Second X=1");
+        AssertEqual((sbyte)-1, sy2, "Second Y=-1");
+
+        // Verify NaN/Infinity safely ignored
+        AssertTrue(!coalescer.AddDelta(double.NaN, 1.0), "NaN rejected");
+        AssertTrue(!coalescer.AddDelta(double.PositiveInfinity, 0.0), "Infinity rejected");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD523B_3_BoundedCoalescingAndResetAsync()
+    {
+        var coalescer = new AndroidRemote.InputCore.Input.Esp32MouseMoveCoalescer(maxPendingMagnitude: 500.0);
+
+        for (int i = 0; i < 10_000; i++)
+        {
+            coalescer.AddDelta(2.0, -3.0);
+        }
+
+        AssertEqual(10_000L, coalescer.CoalescedInputCount, "All 10,000 events counted");
+        var (remX, remY) = coalescer.GetPendingRemainder();
+        AssertTrue(remX <= 500.0 && remX >= -500.0, $"X must be bounded at 500, got {remX}");
+        AssertTrue(remY <= 500.0 && remY >= -500.0, $"Y must be bounded at -500, got {remY}");
+
+        // Drain bounded remainder and verify max packet count is strictly bounded (ceil(500/127) = 4 packets)
+        int packetCount = 0;
+        while (coalescer.TryDequeuePacket(out sbyte dx, out sbyte dy))
+        {
+            AssertTrue(dx >= -127 && dx <= 127, "Packet X bounded");
+            AssertTrue(dy >= -127 && dy <= 127, "Packet Y bounded");
+            packetCount++;
+        }
+        AssertEqual(4, packetCount, "Bounded 500px backlog drains in exactly 4 HID packets");
+
+        coalescer.AddDelta(99.5, -44.25);
+        coalescer.Reset();
+        AssertTrue(!coalescer.TryDequeuePacket(out _, out _), "Reset must clear all pending deltas");
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestD523B_4_ExclusiveOwnershipAndLatchedInputAsync()
+    {
+        var candidates = new[]
+        {
+            new AndroidRemote.InputCore.Input.Esp32SerialPortCandidate("COM5", "VID_1A86&PID_55D3", "INST5", "CH343 (COM5)", true)
+        };
+
+        var espChannel = new InteractiveEsp32SerialChannel("COM5", mounted: true);
+        using var espBackend = new AndroidRemote.InputCore.Input.Esp32MouseMovementBackend(
+            new StaticEsp32PortEnumerator(candidates),
+            new SimulatedEsp32SerialChannelFactory(_ => espChannel),
+            options: new AndroidRemote.InputCore.Input.Esp32MovementBackendOptions
+            {
+                MinPacketInterval = TimeSpan.Zero,
+                CommandIoTimeout = TimeSpan.FromMilliseconds(500)
+            });
+
+        var simStandard = new SimulatedInputInjector();
+        using var adapter = new AndroidRemote.InputCore.Ipc.BrokerFallbackInputAdapter(simStandard, esp32MovementRouter: espBackend);
+        adapter.BeginSession(1001, "dev-esp32");
+
+        // 1. Default is Standard (ESP32 disabled)
+        AssertTrue(!espBackend.IsMovementActive, "ESP32 movement must be disabled by default");
+        adapter.MoveCursorRelative(1001, 15, -10);
+        AssertEqual(1, simStandard.MoveCount, "Default movement must go to Standard");
+
+        // 2. Enable ESP32 movement -> exclusive ownership, zero duplicate to Standard
+        bool enabled = await espBackend.EnableAsync();
+        AssertTrue(enabled, "ESP32 movement backend must enable cleanly");
+        AssertTrue(espBackend.IsMovementActive, "Backend must be Active");
+
+        adapter.MoveCursorRelative(1001, 300, -150);
+        AssertEqual(1, simStandard.MoveCount, "Standard MoveCount must NOT increment while ESP32 owns movement (zero duplicate)");
+
+        // 3. Mouse buttons, scroll, latched modifiers & text still work on Standard seamlessly
+        AssertTrue(adapter.MouseButtonOperation(1001, MouseButton.Left, AndroidRemote.InputCore.Ipc.BrokerButtonOp.Down, out _), "Left DOWN on Standard");
+        AssertTrue(adapter.SetHeldModifiers(1001, 0x05, out _), "Latched Ctrl+Shift on Standard");
+        AssertTrue(adapter.ScrollVertical(1001, 120).FullSuccess, "Scroll on Standard");
+        AssertTrue(adapter.SendUnicodeText(1001, "ok", out _), "Unicode text on Standard");
+        AssertTrue(adapter.SetHeldModifiers(1001, 0x00, out _), "Release latched modifiers on Standard");
+        AssertTrue(adapter.MouseButtonOperation(1001, MouseButton.Left, AndroidRemote.InputCore.Ipc.BrokerButtonOp.Up, out _), "Left UP on Standard");
+
+        // Wait for async ESP32 worker to flush all 3 fragmented packets (300, -150)
+        await WaitUntilAsync(() => espChannel.ReceivedMoveSum == (300, -150), TimeSpan.FromSeconds(2));
+        AssertEqual((300, -150), espChannel.ReceivedMoveSum, "ESP32 must receive exact fragmented sum (300, -150)");
+        AssertEqual(3, espChannel.MovePackets.Count, "300,-150 fragments into 3 packets");
+        AssertEqual(3L, espBackend.GetSnapshot().UartAcknowledgedPackets, "3 UART ACK packets recorded");
+
+        // 4. Manual return to Standard -> subsequent moves go immediately to Standard without drop/duplication
+        espBackend.Disable();
+        AssertTrue(!espBackend.IsMovementActive, "Backend disabled");
+        AssertTrue(espChannel.Disposed, "Serial channel disposed on Disable");
+
+        adapter.MoveCursorRelative(1001, 20, 25);
+        AssertEqual(2, simStandard.MoveCount, "Movement immediately returns to Standard after Disable");
+    }
+
+    private static async Task TestD523B_5_SerialFailureAndFallbackAsync()
+    {
+        var candidates = new[]
+        {
+            new AndroidRemote.InputCore.Input.Esp32SerialPortCandidate("COM5", "VID_1A86&PID_55D3", "INST5", "CH343 (COM5)", true)
+        };
+
+        var failingChannel = new InteractiveEsp32SerialChannel("COM5", mounted: true, failOnMoveNumber: 2, failWithDisconnect: true);
+        using var espBackend = new AndroidRemote.InputCore.Input.Esp32MouseMovementBackend(
+            new StaticEsp32PortEnumerator(candidates),
+            new SimulatedEsp32SerialChannelFactory(_ => failingChannel),
+            options: new AndroidRemote.InputCore.Input.Esp32MovementBackendOptions
+            {
+                MinPacketInterval = TimeSpan.Zero,
+                CommandIoTimeout = TimeSpan.FromMilliseconds(200)
+            });
+
+        var simStandard = new SimulatedInputInjector();
+        using var adapter = new AndroidRemote.InputCore.Ipc.BrokerFallbackInputAdapter(simStandard, esp32MovementRouter: espBackend);
+        adapter.BeginSession(2001, "dev-fallback");
+
+        AssertTrue(await espBackend.EnableAsync(), "Backend activates");
+        // Send 200px so it produces 2 packets -> packet 1 succeeds, packet 2 triggers IOException disconnect
+        adapter.MoveCursorRelative(2001, 200, 0);
+
+        await WaitUntilAsync(
+            () => espBackend.GetSnapshot().State == AndroidRemote.InputCore.Input.Esp32MovementBackendState.FallbackToStandard,
+            TimeSpan.FromSeconds(2));
+
+        var snap = espBackend.GetSnapshot();
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32MovementBackendState.FallbackToStandard, snap.State, "Must transition to FallbackToStandard");
+        AssertTrue(!string.IsNullOrWhiteSpace(snap.LastError), "Fallback must record error detail");
+        AssertTrue(failingChannel.Disposed, "Disconnected serial channel must be disposed");
+
+        // Next movement immediately falls back to Standard without throwing
+        int movesBefore = simStandard.MoveCount;
+        adapter.MoveCursorRelative(2001, 12, -8);
+        AssertEqual(movesBefore + 1, simStandard.MoveCount, "Movement immediately routes to Standard after fallback");
+
+        // Also test timeout fallback (silent reply)
+        var timeoutChannel = new InteractiveEsp32SerialChannel("COM5", mounted: true, failOnMoveNumber: 1, failWithTimeout: true);
+        using var espTimeout = new AndroidRemote.InputCore.Input.Esp32MouseMovementBackend(
+            new StaticEsp32PortEnumerator(candidates),
+            new SimulatedEsp32SerialChannelFactory(_ => timeoutChannel),
+            options: new AndroidRemote.InputCore.Input.Esp32MovementBackendOptions
+            {
+                MinPacketInterval = TimeSpan.Zero,
+                CommandIoTimeout = TimeSpan.FromMilliseconds(50)
+            });
+
+        AssertTrue(await espTimeout.EnableAsync(), "Timeout backend activates");
+        AssertTrue(espTimeout.TryEnqueueMove(10, 10), "Enqueues move");
+        await WaitUntilAsync(
+            () => espTimeout.GetSnapshot().State == AndroidRemote.InputCore.Input.Esp32MovementBackendState.FallbackToStandard,
+            TimeSpan.FromSeconds(2));
+        AssertTrue(timeoutChannel.Disposed, "Timed-out channel disposed on fallback");
+    }
+
+    private static async Task TestD523B_6_UnmountedRefusesActivationAsync()
+    {
+        var candidates = new[]
+        {
+            new AndroidRemote.InputCore.Input.Esp32SerialPortCandidate("COM5", "VID_1A86&PID_55D3", "INST5", "CH343 (COM5)", true)
+        };
+
+        var unmountedChannel = new InteractiveEsp32SerialChannel("COM5", mounted: false);
+        using var espBackend = new AndroidRemote.InputCore.Input.Esp32MouseMovementBackend(
+            new StaticEsp32PortEnumerator(candidates),
+            new SimulatedEsp32SerialChannelFactory(_ => unmountedChannel));
+
+        bool ok = await espBackend.EnableAsync();
+        AssertTrue(!ok, "Unmounted ESP32-S3 (mounted=0) must refuse activation");
+        AssertTrue(!espBackend.IsMovementActive, "Movement must remain inactive");
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32MovementBackendState.FallbackToStandard, espBackend.GetSnapshot().State, "State reflects refusal");
+        AssertTrue(unmountedChannel.Disposed, "Channel must be closed on refusal");
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> predicate, TimeSpan timeout)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!predicate() && sw.Elapsed < timeout)
+        {
+            await Task.Delay(10);
+        }
+    }
+
+    private sealed class InteractiveEsp32SerialChannel : AndroidRemote.InputCore.Input.IEsp32SerialChannel
+    {
+        private readonly bool _mounted;
+        private readonly int _failOnMoveNumber;
+        private readonly bool _failWithDisconnect;
+        private readonly bool _failWithTimeout;
+        private readonly Queue<string?> _pendingReplies = new();
+        private readonly object _lock = new();
+        private int _moveCounter;
+        private int _sumX;
+        private int _sumY;
+
+        public string PortName { get; }
+        public bool Disposed { get; private set; }
+        public List<(int Dx, int Dy)> MovePackets { get; } = new();
+        public (int X, int Y) ReceivedMoveSum { get { lock (_lock) return (_sumX, _sumY); } }
+
+        public InteractiveEsp32SerialChannel(
+            string portName,
+            bool mounted,
+            int failOnMoveNumber = -1,
+            bool failWithDisconnect = false,
+            bool failWithTimeout = false)
+        {
+            PortName = portName;
+            _mounted = mounted;
+            _failOnMoveNumber = failOnMoveNumber;
+            _failWithDisconnect = failWithDisconnect;
+            _failWithTimeout = failWithTimeout;
+        }
+
+        public Task WriteLineAsync(string line, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_lock)
+            {
+                if (line == "PING")
+                {
+                    _pendingReplies.Enqueue("PONG");
+                }
+                else if (line == "STATUS")
+                {
+                    _pendingReplies.Enqueue($"STATUS|fw=D5.2.1|mounted={(_mounted ? 1 : 0)}|mod=0x00|keys=0|btns=0x00");
+                }
+                else if (line.StartsWith("MOUSE_MOVE|", StringComparison.Ordinal))
+                {
+                    _moveCounter++;
+                    if (_failOnMoveNumber > 0 && _moveCounter >= _failOnMoveNumber)
+                    {
+                        if (_failWithDisconnect)
+                            throw new IOException("Simulated USB CH343 disconnect");
+                        if (_failWithTimeout)
+                        {
+                            _pendingReplies.Enqueue(null);
+                            return Task.CompletedTask;
+                        }
+                        _pendingReplies.Enqueue("ERR|INVALID_MOVE");
+                        return Task.CompletedTask;
+                    }
+
+                    string[] parts = line.Split('|');
+                    int dx = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
+                    int dy = int.Parse(parts[2], System.Globalization.CultureInfo.InvariantCulture);
+                    MovePackets.Add((dx, dy));
+                    _sumX += dx;
+                    _sumY += dy;
+                    _pendingReplies.Enqueue("OK|MOUSE_MOVE");
+                }
+            }
+            return Task.CompletedTask;
+        }
+
+        public Task<string?> ReadLineAsync(TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_lock)
+            {
+                return Task.FromResult(_pendingReplies.Count > 0 ? _pendingReplies.Dequeue() : null);
+            }
         }
 
         public void Dispose() => Disposed = true;

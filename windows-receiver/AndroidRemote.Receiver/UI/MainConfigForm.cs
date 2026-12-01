@@ -146,8 +146,11 @@ public sealed class MainConfigForm : Form, IMessageFilter
     private FluentSectionHeading _diagBuildHeading = null!;
     private FluentSectionHeading _diagLogHeading = null!;
     private Label _lblDiagEsp32Desc = null!;
+    private Label _lblDiagEsp32MoveStatus = null!;
     private Label _lblDiagEsp32Result = null!;
     private FluentButton _btnDiagEsp32Probe = null!;
+    private FluentButton _btnDiagEsp32EnableMove = null!;
+    private FluentButton _btnDiagEsp32ReturnStandard = null!;
     private CancellationTokenSource? _esp32ProbeCts;
     private bool _esp32ProbeHasRun;
     private Label _lblDiagTcpKey = null!, _lblDiagTcpVal = null!;
@@ -1190,8 +1193,8 @@ public sealed class MainConfigForm : Form, IMessageFilter
         summaryLayout.Controls.Add(grid);
         summaryCard.Controls.Add(summaryLayout);
 
-        // ESP32-S3 opt-in serial discovery & diagnostic card (Phase D.5.2.3 Stage A)
-        // Strictly opt-in: never opens COM ports at startup and never sends HID input.
+        // ESP32-S3 opt-in serial discovery & experimental HID movement card (Phase D.5.2.3 Stages A & B)
+        // Strictly opt-in: Standard mouse movement is default; never opens COM ports at startup.
         var esp32Card = CreateCard();
         var esp32Layout = CreateCardStack();
         _diagEsp32Heading = CreateSectionHeading(VectorIconKind.Diagnostics);
@@ -1208,28 +1211,76 @@ public sealed class MainConfigForm : Form, IMessageFilter
         _secondaryLabels.Add(_lblDiagEsp32Desc);
         esp32Layout.Controls.Add(_lblDiagEsp32Desc);
 
-        _lblDiagEsp32Result = new Label
+        _lblDiagEsp32MoveStatus = new Label
         {
             AutoSize = true,
             MaximumSize = new Size(560, 0),
-            Font = UiTypography.CreateMono(8.75f, FontStyle.Regular),
-            Margin = new Padding(0, 0, 0, 10),
+            Font = UiTypography.Create(8.75f, FontStyle.Bold),
+            Margin = new Padding(0, 0, 0, 8),
             BackColor = Color.Transparent
         };
-        _secondaryLabels.Add(_lblDiagEsp32Result);
-        esp32Layout.Controls.Add(_lblDiagEsp32Result);
+        _secondaryLabels.Add(_lblDiagEsp32MoveStatus);
+        esp32Layout.Controls.Add(_lblDiagEsp32MoveStatus);
+
+        var esp32BtnFlow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = new Padding(0, 0, 0, 8),
+            Padding = new Padding(0),
+            BackColor = Color.Transparent
+        };
+
+        _btnDiagEsp32EnableMove = new FluentButton
+        {
+            Kind = FluentButtonKind.Secondary,
+            AutoSize = true,
+            MinimumSize = new Size(210, 32),
+            Margin = new Padding(0, 0, 8, 6)
+        };
+        _btnDiagEsp32EnableMove.Click += async (_, _) => await HandleEnableEsp32MovementAsync();
+        _buttons.Add(_btnDiagEsp32EnableMove);
+        esp32BtnFlow.Controls.Add(_btnDiagEsp32EnableMove);
+
+        _btnDiagEsp32ReturnStandard = new FluentButton
+        {
+            Kind = FluentButtonKind.Secondary,
+            AutoSize = true,
+            MinimumSize = new Size(150, 32),
+            Margin = new Padding(0, 0, 8, 6)
+        };
+        _btnDiagEsp32ReturnStandard.Click += (_, _) => HandleDisableEsp32Movement();
+        _buttons.Add(_btnDiagEsp32ReturnStandard);
+        esp32BtnFlow.Controls.Add(_btnDiagEsp32ReturnStandard);
 
         _btnDiagEsp32Probe = new FluentButton
         {
             Kind = FluentButtonKind.Secondary,
             AutoSize = true,
-            MinimumSize = new Size(220, 32),
-            Margin = new Padding(0)
+            MinimumSize = new Size(210, 32),
+            Margin = new Padding(0, 0, 0, 6)
         };
         _btnDiagEsp32Probe.Click += async (_, _) => await HandleEsp32DiagnosticProbeAsync();
         _buttons.Add(_btnDiagEsp32Probe);
-        esp32Layout.Controls.Add(_btnDiagEsp32Probe);
+        esp32BtnFlow.Controls.Add(_btnDiagEsp32Probe);
+
+        esp32Layout.Controls.Add(esp32BtnFlow);
+
+        _lblDiagEsp32Result = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            Font = UiTypography.CreateMono(8.5f, FontStyle.Regular),
+            Margin = new Padding(0),
+            BackColor = Color.Transparent
+        };
+        _secondaryLabels.Add(_lblDiagEsp32Result);
+        esp32Layout.Controls.Add(_lblDiagEsp32Result);
+
         esp32Card.Controls.Add(esp32Layout);
+        _hostService.Esp32MovementBackend.StatusChanged += OnEsp32MovementStatusChanged;
 
         // Build identity card (Phase D.2.6.2)
         var buildCard = CreateCard();
@@ -1286,9 +1337,87 @@ public sealed class MainConfigForm : Form, IMessageFilter
         page.AddCard(logCard);
     }
 
+    private void OnEsp32MovementStatusChanged(Esp32MovementBackendSnapshot snapshot)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(() => RefreshEsp32MovementUi(snapshot));
+        }
+        catch
+        {
+        }
+    }
+
+    private void RefreshEsp32MovementUi(Esp32MovementBackendSnapshot? snap = null)
+    {
+        if (IsDisposed || _lblDiagEsp32MoveStatus is null) return;
+        Esp32MovementBackendSnapshot s = snap ?? _hostService.Esp32MovementBackend.GetSnapshot();
+
+        string stateText = s.State switch
+        {
+            Esp32MovementBackendState.Disabled => _language == UiLanguage.Spanish
+                ? "Estándar (predeterminado)"
+                : "Standard (default)",
+            Esp32MovementBackendState.Activating => _language == UiLanguage.Spanish
+                ? "Activando ESP32-S3 HID..."
+                : "Activating ESP32-S3 HID...",
+            Esp32MovementBackendState.Active => _language == UiLanguage.Spanish
+                ? $"ESP32-S3 HID experimental ACTIVO en {s.ActivePortName} (fw={s.FirmwareVersion}, UART ACK={s.UartAcknowledgedPackets})"
+                : $"Experimental ESP32-S3 HID ACTIVE on {s.ActivePortName} (fw={s.FirmwareVersion}, UART ACK={s.UartAcknowledgedPackets})",
+            Esp32MovementBackendState.FallbackToStandard => _language == UiLanguage.Spanish
+                ? $"Estándar (respaldo automático) — {s.LastError}"
+                : $"Standard (automatic fallback) — {s.LastError}",
+            _ => "Estándar"
+        };
+
+        _lblDiagEsp32MoveStatus.Text = UiStrings.DiagEsp32MoveModeLabel(_language, stateText);
+        _btnDiagEsp32EnableMove.Enabled = s.State is Esp32MovementBackendState.Disabled or Esp32MovementBackendState.FallbackToStandard;
+        _btnDiagEsp32ReturnStandard.Enabled = s.State is Esp32MovementBackendState.Active or Esp32MovementBackendState.Activating;
+    }
+
+    private async Task HandleEnableEsp32MovementAsync()
+    {
+        if (IsDisposed) return;
+
+        _esp32ProbeCts?.Cancel();
+        _esp32ProbeCts?.Dispose();
+        _esp32ProbeCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        CancellationToken ct = _esp32ProbeCts.Token;
+
+        _btnDiagEsp32EnableMove.Enabled = false;
+        RefreshEsp32MovementUi();
+
+        try
+        {
+            await _hostService.Esp32MovementBackend.EnableAsync(ct);
+        }
+        finally
+        {
+            if (!IsDisposed) RefreshEsp32MovementUi();
+        }
+    }
+
+    private void HandleDisableEsp32Movement()
+    {
+        if (IsDisposed) return;
+        _hostService.Esp32MovementBackend.Disable();
+        RefreshEsp32MovementUi();
+    }
+
     private async Task HandleEsp32DiagnosticProbeAsync()
     {
         if (IsDisposed) return;
+
+        if (_hostService.Esp32MovementBackend.IsMovementActive)
+        {
+            Esp32MovementBackendSnapshot activeSnap = _hostService.Esp32MovementBackend.GetSnapshot();
+            _esp32ProbeHasRun = true;
+            _lblDiagEsp32Result.Text = _language == UiLanguage.Spanish
+                ? $"Puerto {activeSnap.ActivePortName} en uso por el backend activo de movimiento ESP32-S3 (fw={activeSnap.FirmwareVersion}, UART ACK={activeSnap.UartAcknowledgedPackets}). Pulsa 'Volver a Estándar' para ejecutar un sondeo exclusivo."
+                : $"Port {activeSnap.ActivePortName} is held by the active ESP32-S3 movement backend (fw={activeSnap.FirmwareVersion}, UART ACK={activeSnap.UartAcknowledgedPackets}). Click 'Return to Standard' to run an exclusive probe.";
+            return;
+        }
 
         _esp32ProbeCts?.Cancel();
         _esp32ProbeCts?.Dispose();
@@ -1487,6 +1616,7 @@ public sealed class MainConfigForm : Form, IMessageFilter
         _lblLanguageDesc.MaximumSize = new Size(availW, 0);
         _lblStartupHint.MaximumSize = new Size(availW, 0);
         _lblDiagEsp32Desc.MaximumSize = new Size(availW, 0);
+        _lblDiagEsp32MoveStatus.MaximumSize = new Size(availW, 0);
         _lblDiagEsp32Result.MaximumSize = new Size(availW, 0);
         _lblApprovalPrompt.MaximumSize = new Size(Math.Max(220, availW - 28), 0);
     }
@@ -1670,6 +1800,9 @@ public sealed class MainConfigForm : Form, IMessageFilter
         _diagEsp32Heading.Text = UiStrings.DiagEsp32Title(_language);
         _lblDiagEsp32Desc.Text = UiStrings.DiagEsp32Desc(_language);
         _btnDiagEsp32Probe.Text = UiStrings.DiagEsp32ProbeBtn(_language);
+        _btnDiagEsp32EnableMove.Text = UiStrings.DiagEsp32EnableMoveBtn(_language);
+        _btnDiagEsp32ReturnStandard.Text = UiStrings.DiagEsp32ReturnStandardBtn(_language);
+        RefreshEsp32MovementUi();
         if (!_esp32ProbeHasRun)
         {
             _lblDiagEsp32Result.Text = UiStrings.DiagEsp32IdleStatus(_language);
@@ -1846,6 +1979,7 @@ public sealed class MainConfigForm : Form, IMessageFilter
         _lblDiagTlsVal.Text = tlsText;
         _lblDiagBackendVal.Text = backendText;
         _lblDiagRecoveryVal.Text = UiStrings.DiagRecoveryValue(_language, rec.PendingMouseReleases, rec.PendingKeyReleases, rec.TotalRecoveredReleases);
+        RefreshEsp32MovementUi();
 
         if (_hostService.Logs.TryGetTextIfChanged(_lastRenderedLogVersion, out long newLogVersion, out string logText))
         {
@@ -2086,6 +2220,7 @@ public sealed class MainConfigForm : Form, IMessageFilter
     {
         if (disposing)
         {
+            _hostService.Esp32MovementBackend.StatusChanged -= OnEsp32MovementStatusChanged;
             _esp32ProbeCts?.Cancel();
             _esp32ProbeCts?.Dispose();
             _esp32ProbeCts = null;

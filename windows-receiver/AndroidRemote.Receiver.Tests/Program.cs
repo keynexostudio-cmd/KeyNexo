@@ -81,6 +81,13 @@ internal static class Program
         await RunTestAsync("D511-S2: Startup manager --minimized flag toggles cleanly without duplicate entries", TestD511_S2_StartupMinimizedToggleAsync);
         await RunTestAsync("D511-S3: Launch argument parser handles --minimized and custom TCP port cleanly", TestD511_S3_LaunchArgumentParserAsync);
 
+        // Phase D.5.1.2 Checkpoint C — Ctrl & Shift Held Modifier tests over TLS
+        await RunTestAsync("D512-M1: Ctrl-down -> click -> click -> Ctrl-up preserves exact FIFO order over TLS", TestD512_M1_CtrlMultiClickFifoOverTlsAsync);
+        await RunTestAsync("D512-M2: Shift+click and Ctrl+Shift independent release work cleanly", TestD512_M2_ShiftAndCtrlShiftIndependentReleaseAsync);
+        await RunTestAsync("D512-M3: Ctrl+A/C/V/X and Shift+Arrow with held modifiers emit zero duplicate DOWN/UP", TestD512_M3_ShortcutsWithHeldModifiersAsync);
+        await RunTestAsync("D512-M4: Held modifier persists across mouse-button lock drag", TestD512_M4_ModifierHeldDuringMouseLockAsync);
+        await RunTestAsync("D512-M5: Abrupt disconnect releases held Ctrl+Shift automatically with zero stuck keys", TestD512_M5_DisconnectReleasesHeldModifiersAsync);
+
         Console.WriteLine();
         Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -1498,6 +1505,115 @@ internal static class Program
         var (p3, m3) = WindowsStartupManager.ParseLaunchArguments(new[] { "45690", "--minimized" }, 45678);
         AssertEqual(45690, p3, "Custom port parsed");
         AssertTrue(m3, "Minimized flag parsed alongside custom port");
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestD512_M1_CtrlMultiClickFifoOverTlsAsync()
+    {
+        await using var h = new IsolatedServerHarness(enableInputInjection: true);
+        using var dev = new TestDeviceIdentity("CtrlClickPhone");
+        var paired = await RunPairingFlowAsync(h.Port, dev, h.PairingManager.StartNewPairingSession().ActiveCode!, h.PairingManager);
+        var auth = await AuthenticateAsync(h.Port, dev, paired.ServerSpki, keepOpen: true);
+        AssertTrue(auth.Ok && auth.Conn is not null, "Auth must succeed");
+
+        using (auth.Conn!)
+        {
+            await auth.Conn!.SendLineAsync("MOD|1");
+            await auth.Conn!.SendLineAsync("BTN|L|C");
+            await auth.Conn!.SendLineAsync("BTN|L|C");
+            await auth.Conn!.SendLineAsync("MOD|0");
+            await auth.Conn!.SendLineAsync("PING|ctrl-clicks");
+            AssertEqual("PONG|ctrl-clicks", await auth.Conn!.ReadLineAsync(), "Commands flushed");
+
+            var ctrlSteps = h.Injector.KeyEvents.SelectMany(e => e.Steps).Where(s => s.VirtualKey == 0x11).ToList();
+            AssertEqual(2, ctrlSteps.Count, "Exactly 1 CTRL DOWN and 1 CTRL UP");
+            AssertTrue(!ctrlSteps[0].KeyUp, "First Ctrl step must be DOWN");
+            AssertTrue(ctrlSteps[1].KeyUp, "Second Ctrl step must be UP");
+        }
+    }
+
+    private static async Task TestD512_M2_ShiftAndCtrlShiftIndependentReleaseAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+
+        // Shift down -> click -> Shift up
+        AssertTrue(coord.SetHeldModifiers(1, 4, out _), "Shift DOWN");
+        AssertEqual(4, coord.SubmittedHeldModifierMask, "Shift held");
+        AssertTrue(coord.ClickMouseButton(1, MouseButton.Left, out _), "Shift + Click");
+        AssertEqual(4, coord.SubmittedHeldModifierMask, "Mouse click must not clear Shift");
+        AssertTrue(coord.SetHeldModifiers(1, 0, out _), "Shift UP");
+        AssertEqual(0, coord.SubmittedHeldModifierMask, "Shift released");
+
+        // Ctrl + Shift down -> release Shift only -> Ctrl remains held -> release Ctrl
+        AssertTrue(coord.SetHeldModifiers(1, 1 | 4, out _), "Ctrl+Shift DOWN");
+        AssertEqual(5, coord.SubmittedHeldModifierMask, "Both held");
+        AssertTrue(coord.SetHeldModifiers(1, 1, out _), "Release Shift only");
+        AssertEqual(1, coord.SubmittedHeldModifierMask, "Ctrl still held");
+        AssertTrue(coord.SetHeldModifiers(1, 0, out _), "Release Ctrl");
+        AssertEqual(0, coord.SubmittedHeldModifierMask, "All released");
+        await Task.CompletedTask;
+    }
+
+    private static Task TestD512_M3_ShortcutsWithHeldModifiersAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+
+        AssertTrue(coord.SetHeldModifiers(1, 1, out _), "Hold Ctrl");
+        inj.KeyEvents.Clear();
+
+        foreach (string k in new[] { "A", "C", "V", "X" })
+        {
+            AssertTrue(coord.SendVirtualKeyWithHeldAwareness(1, k, 1, out _), $"Ctrl+{k}");
+        }
+
+        var allSteps = inj.KeyEvents.SelectMany(e => e.Steps).ToList();
+        // Because Ctrl was already held, none of the 4 shortcuts should emit extra VK_CONTROL DOWN or UP!
+        AssertEqual(0, allSteps.Count(s => s.VirtualKey == 0x11), "No duplicate Ctrl DOWN/UP while held");
+        AssertEqual(8, allSteps.Count, "4 keys x (DOWN+UP) = 8 steps");
+        AssertEqual(1, coord.SubmittedHeldModifierMask, "Ctrl still held until explicit release");
+
+        AssertTrue(coord.SetHeldModifiers(1, 0, out _), "Release Ctrl");
+        var afterRelease = inj.KeyEvents.SelectMany(e => e.Steps).ToList();
+        AssertEqual(1, afterRelease.Count(s => s.VirtualKey == 0x11 && s.KeyUp), "Single Ctrl UP emitted");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD512_M4_ModifierHeldDuringMouseLockAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(1);
+
+        AssertTrue(coord.SetHeldModifiers(1, 4, out _), "Hold Shift");
+        AssertTrue(coord.PressMouseButton(1, MouseButton.Left, out _), "Mouse lock DOWN");
+        coord.MoveCursorRelative(1, 20, 10);
+        AssertEqual(4, coord.SubmittedHeldModifierMask, "Shift remains held during drag");
+        AssertTrue(coord.ReleaseMouseButton(1, MouseButton.Left, out _), "Mouse lock UP");
+        AssertEqual(4, coord.SubmittedHeldModifierMask, "Shift remains held after drag until user releases");
+        AssertTrue(coord.SetHeldModifiers(1, 0, out _), "Release Shift");
+        AssertEqual(0, coord.SubmittedHeldModifierMask, "Shift released");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD512_M5_DisconnectReleasesHeldModifiersAsync()
+    {
+        var inj = new SimulatedInputInjector();
+        using var coord = new InputRecoveryCoordinator(inj);
+        coord.BeginSession(42);
+
+        AssertTrue(coord.SetHeldModifiers(42, 1 | 4, out _), "Hold Ctrl + Shift");
+        inj.KeyEvents.Clear();
+
+        int released = coord.EndSession(42);
+        AssertEqual(2, released, "EndSession must release both Ctrl and Shift");
+        AssertEqual(0, coord.SubmittedHeldModifierMask, "Held modifier mask must be 0 after disconnect");
+        var steps = inj.KeyEvents.SelectMany(e => e.Steps).ToList();
+        AssertTrue(steps.Any(s => s.VirtualKey == 0x11 && s.KeyUp), "VK_CONTROL UP emitted on disconnect");
+        AssertTrue(steps.Any(s => s.VirtualKey == 0x10 && s.KeyUp), "VK_SHIFT UP emitted on disconnect");
         return Task.CompletedTask;
     }
 }

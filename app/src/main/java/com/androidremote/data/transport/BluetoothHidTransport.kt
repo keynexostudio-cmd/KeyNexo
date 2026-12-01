@@ -785,6 +785,16 @@ class BluetoothHidTransport(
         enqueueKeyboardPacketsPaced(host, inputState.enqueueKeyStrokes(strokes), charsSubmitted = 1)
     }
 
+    override fun setHeldModifiers(modifierMask: Int) {
+        val host = _diagnostics.value.connectedHostAddress ?: return
+        if (_connectionState.value !is ConnectionState.Connected) return
+        val hidMods = HidKeyboardLayoutMapper.toHidModifierMask(modifierMask)
+        val packets = inputState.setHeldKeyboardModifiers(hidMods)
+        if (packets.isNotEmpty()) {
+            enqueueKeyboardPacketsPaced(host, packets, charsSubmitted = 0)
+        }
+    }
+
     // --- BluetoothHidGatewayListener ---
 
     override fun onProfileProxyConnected() {

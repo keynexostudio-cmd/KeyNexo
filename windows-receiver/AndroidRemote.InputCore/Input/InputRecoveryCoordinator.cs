@@ -52,6 +52,7 @@ public sealed class InputRecoveryCoordinator : IDisposable
     private readonly HashSet<MouseButton> _submittedHeldButtons = new();
     private readonly HashSet<MouseButton> _pendingMouseReleases = new();
     private readonly List<PendingKeyRelease> _pendingKeyReleases = new();
+    private int _submittedHeldModifierMask;
 
     private long _activeSessionId;
     private bool _recoveryWorkerRunning;
@@ -101,6 +102,17 @@ public sealed class InputRecoveryCoordinator : IDisposable
         }
     }
 
+    public int SubmittedHeldModifierMask
+    {
+        get
+        {
+            lock (_stateGate)
+            {
+                return _submittedHeldModifierMask;
+            }
+        }
+    }
+
     public bool HasPendingCleanup
     {
         get
@@ -147,6 +159,15 @@ public sealed class InputRecoveryCoordinator : IDisposable
             }
             _submittedHeldButtons.Clear();
 
+            if (_submittedHeldModifierMask != 0)
+            {
+                foreach (var (_, vk, ext) in WindowsKeyboardInjector.GetModifierKeysForMask(_submittedHeldModifierMask))
+                {
+                    AddPendingKeyReleaseLocked(new PendingKeyRelease(vk, ext));
+                }
+                _submittedHeldModifierMask = 0;
+            }
+
             FlushPendingReleasesLocked(triggerLabel: "inicio de sesión");
             EnsureRecoveryWorkerLocked();
         }
@@ -181,6 +202,23 @@ public sealed class InputRecoveryCoordinator : IDisposable
                 {
                     _pendingMouseReleases.Add(held);
                     LogBounded($"[ENTRADA] No se pudo liberar botón {held} al cerrar sesión (err={res.Win32Error}); queda pendiente de recuperación.");
+                }
+            }
+
+            if (_submittedHeldModifierMask != 0)
+            {
+                int leftoverMask = _submittedHeldModifierMask;
+                _submittedHeldModifierMask = 0;
+                KeyStrokeStep[] releaseSteps = WindowsKeyboardInjector.BuildModifierTransitionSteps(leftoverMask, 0);
+                if (releaseSteps.Length > 0)
+                {
+                    InputInjectionResult modRes = _injector.SendKeySteps(releaseSteps);
+                    int accepted = (int)Math.Min(modRes.AcceptedCount, (uint)releaseSteps.Length);
+                    releasedCount += accepted;
+                    for (int i = accepted; i < releaseSteps.Length; i++)
+                    {
+                        AddPendingKeyReleaseLocked(new PendingKeyRelease(releaseSteps[i].VirtualKey, releaseSteps[i].Extended));
+                    }
                 }
             }
 
@@ -403,6 +441,111 @@ public sealed class InputRecoveryCoordinator : IDisposable
             EnsureRecoveryWorkerLocked();
             return false;
         }
+    }
+
+    /// <summary>
+    /// Updates persistent held physical keyboard modifiers (Ctrl/Alt/Shift/Win) using exact
+    /// differential KEY_DOWN / KEY_UP transitions (Phase D.5.1.2).
+    /// </summary>
+    public bool SetHeldModifiers(long sessionId, int targetModifierMask, out int win32Error)
+    {
+        lock (_stateGate)
+        {
+            win32Error = 0;
+            if (_disposed || !IsSessionAuthorizedLocked(sessionId))
+            {
+                return false;
+            }
+
+            int sanitized = targetModifierMask & 0x0F;
+            if (sanitized == _submittedHeldModifierMask)
+            {
+                return true;
+            }
+
+            FlushPendingReleasesLocked(triggerLabel: "pre-modificador");
+
+            int prev = _submittedHeldModifierMask;
+            int toPress = sanitized & ~prev;
+            int toRelease = prev & ~sanitized;
+
+            var pressKeys = WindowsKeyboardInjector.GetModifierKeysForMask(toPress);
+            var releaseKeys = WindowsKeyboardInjector.GetModifierKeysForMask(toRelease);
+            Array.Reverse(releaseKeys);
+
+            var orderedOps = new List<(int Bit, KeyStrokeStep Step)>(pressKeys.Length + releaseKeys.Length);
+            foreach (var (bit, vk, ext) in pressKeys)
+            {
+                orderedOps.Add((bit, new KeyStrokeStep(vk, KeyUp: false, Extended: ext)));
+            }
+            foreach (var (bit, vk, ext) in releaseKeys)
+            {
+                orderedOps.Add((bit, new KeyStrokeStep(vk, KeyUp: true, Extended: ext)));
+            }
+
+            KeyStrokeStep[] steps = orderedOps.Select(o => o.Step).ToArray();
+            InputInjectionResult res = _injector.SendKeySteps(steps);
+            win32Error = res.Win32Error;
+
+            int accepted = (int)Math.Min(res.AcceptedCount, (uint)orderedOps.Count);
+            for (int i = 0; i < accepted; i++)
+            {
+                var (bit, step) = orderedOps[i];
+                if (step.KeyUp)
+                {
+                    _submittedHeldModifierMask &= ~bit;
+                }
+                else
+                {
+                    _submittedHeldModifierMask |= bit;
+                }
+            }
+
+            // Any failed KEY_UP must be queued for deferred recovery so modifiers never stay stuck
+            bool queuedPending = false;
+            for (int i = accepted; i < orderedOps.Count; i++)
+            {
+                var (bit, step) = orderedOps[i];
+                if (step.KeyUp)
+                {
+                    _submittedHeldModifierMask &= ~bit;
+                    AddPendingKeyReleaseLocked(new PendingKeyRelease(step.VirtualKey, step.Extended));
+                    queuedPending = true;
+                }
+            }
+
+            if (queuedPending)
+            {
+                EnsureRecoveryWorkerLocked();
+            }
+
+            return res.FullSuccess;
+        }
+    }
+
+    /// <summary>
+    /// Sends a virtual keystroke while respecting already-held physical modifiers in
+    /// [_submittedHeldModifierMask] so held Ctrl/Shift keys are never duplicated or prematurely released.
+    /// </summary>
+    public bool SendVirtualKeyWithHeldAwareness(
+        long sessionId,
+        string keyCode,
+        int requestedModifierMask,
+        out int win32Error)
+    {
+        int extraMask;
+        lock (_stateGate)
+        {
+            extraMask = (requestedModifierMask & 0x0F) & ~_submittedHeldModifierMask;
+        }
+
+        if (!WindowsKeyboardInjector.TryBuildVirtualKeySteps(keyCode, extraMask, out var steps))
+        {
+            win32Error = 0;
+            return false;
+        }
+
+        return SendKeySequence(sessionId, steps, $"KEY {keyCode}", out _, out _, out win32Error);
     }
 
     /// <summary>

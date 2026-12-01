@@ -64,6 +64,7 @@ class HidInputStateManager(
     private var authorizedHostAddress: String? = null
 
     private var mouseButtonMask: Int = 0
+    private var heldKeyboardModifierMask: Int = 0
     private var pendingMoveX: Int = 0
     private var pendingMoveY: Int = 0
     private var scrollWheelAccumulator: Int = 0
@@ -250,24 +251,53 @@ class HidInputStateManager(
         drainQueueLocked()
     }
 
+    /**
+     * Updates the persistent USB HID keyboard modifier byte (Report ID 2) so held modifiers
+     * (Ctrl, Shift, Alt, GUI) remain active across mouse clicks and trackpad taps (Phase D.5.1.2).
+     */
+    fun setHeldKeyboardModifiers(hidModifierMask: Int): List<HidReportPacket> = synchronized(lock) {
+        if (!isConnected) return emptyList()
+        val sanitized = hidModifierMask and 0xFF
+        if (sanitized == heldKeyboardModifierMask) return emptyList()
+        sealPendingMovementAndScrollLocked()
+        heldKeyboardModifierMask = sanitized
+        enqueueLocked(
+            HidReportPacket(
+                connectionGeneration,
+                HidDescriptor.REPORT_ID_KEYBOARD,
+                HidDescriptor.encodeKeyboardReport(heldKeyboardModifierMask, emptyList()),
+                isCriticalTransition = true
+            )
+        )
+        drainQueueLocked()
+    }
+
+    fun currentHeldKeyboardModifierMask(): Int = synchronized(lock) { heldKeyboardModifierMask }
+
     fun enqueueKeyStrokes(strokes: List<HidKeyStroke>): List<HidReportPacket> = synchronized(lock) {
         if (!isConnected || strokes.isEmpty()) return emptyList()
         sealPendingMovementAndScrollLocked()
 
         for (stroke in strokes) {
+            val effectivePressMods = (stroke.modifierMask or heldKeyboardModifierMask) and 0xFF
             enqueueLocked(
                 HidReportPacket(
                     connectionGeneration,
                     HidDescriptor.REPORT_ID_KEYBOARD,
-                    HidDescriptor.encodeKeyboardReport(stroke.modifierMask, listOf(stroke.usageId)),
+                    HidDescriptor.encodeKeyboardReport(effectivePressMods, listOf(stroke.usageId)),
                     isCriticalTransition = true
                 )
             )
+            val releasePayload = if (heldKeyboardModifierMask == 0) {
+                HidDescriptor.NEUTRAL_KEYBOARD_REPORT.copyOf()
+            } else {
+                HidDescriptor.encodeKeyboardReport(heldKeyboardModifierMask, emptyList())
+            }
             enqueueLocked(
                 HidReportPacket(
                     connectionGeneration,
                     HidDescriptor.REPORT_ID_KEYBOARD,
-                    HidDescriptor.NEUTRAL_KEYBOARD_REPORT.copyOf(),
+                    releasePayload,
                     isCriticalTransition = true
                 )
             )
@@ -277,7 +307,7 @@ class HidInputStateManager(
 
     fun prepareControlledCleanupAndInvalidate(): Pair<Long, List<HidReportPacket>> = synchronized(lock) {
         val cleanupGen = connectionGeneration
-        val shouldEmit = isConnected || mouseButtonMask != 0
+        val shouldEmit = isConnected || mouseButtonMask != 0 || heldKeyboardModifierMask != 0
         val neutralReports = if (shouldEmit) {
             listOf(
                 HidReportPacket(cleanupGen, HidDescriptor.REPORT_ID_MOUSE, HidDescriptor.NEUTRAL_MOUSE_REPORT.copyOf(), isCriticalTransition = true),
@@ -398,6 +428,7 @@ class HidInputStateManager(
 
     private fun clearInputStateLocked() {
         mouseButtonMask = 0
+        heldKeyboardModifierMask = 0
         pendingMoveX = 0
         pendingMoveY = 0
         scrollWheelAccumulator = 0

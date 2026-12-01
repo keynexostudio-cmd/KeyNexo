@@ -202,6 +202,44 @@ public static class WindowsKeyboardInjector
         return true;
     }
 
+    public static (int Bit, ushort VirtualKey, bool Extended)[] GetModifierKeysForMask(int modifierMask)
+    {
+        var list = new List<(int Bit, ushort VirtualKey, bool Extended)>(4);
+        if ((modifierMask & MOD_CTRL) != 0) list.Add((MOD_CTRL, VK_CONTROL, false));
+        if ((modifierMask & MOD_ALT) != 0) list.Add((MOD_ALT, VK_MENU, false));
+        if ((modifierMask & MOD_SHIFT) != 0) list.Add((MOD_SHIFT, VK_SHIFT, false));
+        if ((modifierMask & MOD_WIN) != 0) list.Add((MOD_WIN, VK_LWIN, true));
+        return list.ToArray();
+    }
+
+    /// <summary>
+    /// Builds minimal differential KEY_DOWN / KEY_UP steps to transition Windows physical
+    /// modifier state from [previousMask] to [targetMask] without duplicate presses or releases.
+    /// </summary>
+    public static KeyStrokeStep[] BuildModifierTransitionSteps(int previousMask, int targetMask)
+    {
+        int prev = previousMask & 0x0F;
+        int next = targetMask & 0x0F;
+        int toPress = next & ~prev;
+        int toRelease = prev & ~next;
+        if (toPress == 0 && toRelease == 0)
+        {
+            return Array.Empty<KeyStrokeStep>();
+        }
+
+        var steps = new List<KeyStrokeStep>(4);
+        foreach (var (_, vk, ext) in GetModifierKeysForMask(toPress))
+        {
+            steps.Add(new KeyStrokeStep(vk, KeyUp: false, Extended: ext));
+        }
+        var releaseKeys = GetModifierKeysForMask(toRelease);
+        for (int i = releaseKeys.Length - 1; i >= 0; i--)
+        {
+            steps.Add(new KeyStrokeStep(releaseKeys[i].VirtualKey, KeyUp: true, Extended: releaseKeys[i].Extended));
+        }
+        return steps.ToArray();
+    }
+
     public static bool SendKeySteps(ReadOnlySpan<KeyStrokeStep> steps, out uint acceptedCount, out int win32Error)
     {
         if (steps.IsEmpty)

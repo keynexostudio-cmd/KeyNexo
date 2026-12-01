@@ -333,10 +333,15 @@ public sealed class BrokerFallbackInputAdapter : IDisposable
                 }
             }
 
-            if (!WindowsKeyboardInjector.TryBuildVirtualKeySteps(keyCode, modifierMask, out var steps))
-                return false;
+            return _standardCoordinator.SendVirtualKeyWithHeldAwareness(sessionId, keyCode, modifierMask, out win32Error);
+        }
+    }
 
-            return _standardCoordinator.SendKeySequence(sessionId, steps, $"KEY {keyCode}", out _, out _, out win32Error);
+    public bool SetHeldModifiers(long sessionId, int modifierMask, out int win32Error)
+    {
+        lock (_backendGate)
+        {
+            return _standardCoordinator.SetHeldModifiers(sessionId, modifierMask, out win32Error);
         }
     }
 

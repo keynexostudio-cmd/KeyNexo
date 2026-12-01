@@ -1313,6 +1313,19 @@ public sealed class TcpRemoteServer
                 }
                 return true;
 
+            case "MOD":
+                if (parts.Length >= 2 && int.TryParse(parts[1], out int heldModMask))
+                {
+                    if (_enableInputInjection)
+                    {
+                        CheckElevatedExpiration();
+                        bool ok = _inputAdapter.SetHeldModifiers(session.SessionId, heldModMask & 0x0F, out _);
+                        RecordInputOutcome(ok);
+                        await EmitInputStatusIfChangedAsync(session, writer);
+                    }
+                }
+                return true;
+
             case "BTN":
                 if (parts.Length >= 3 && TryParseButton(parts[1], out MouseButton button))
                 {

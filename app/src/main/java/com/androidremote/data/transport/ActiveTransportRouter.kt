@@ -75,6 +75,7 @@ class ActiveTransportRouter(
             outgoing.abortPendingRecovery()
             outgoing.discardPendingScrollBatch()
             if (outgoing.connectionState.value is ConnectionState.Connected) {
+                outgoing.setHeldModifiers(0)
                 outgoing.sendMouseButton(MouseButton.LEFT, MouseButtonAction.UP)
                 outgoing.sendMouseButton(MouseButton.RIGHT, MouseButtonAction.UP)
                 outgoing.sendMouseButton(MouseButton.MIDDLE, MouseButtonAction.UP)
@@ -144,6 +145,10 @@ class ActiveTransportRouter(
 
     override fun sendVirtualKey(keyCode: String, modifierMask: Int) {
         currentTransport().sendVirtualKey(keyCode, modifierMask)
+    }
+
+    override fun setHeldModifiers(modifierMask: Int) {
+        currentTransport().setHeldModifiers(modifierMask)
     }
 
     private fun attachMirrorCollectors(target: RemoteTransport) {

@@ -190,4 +190,11 @@ interface RemoteTransport {
      * (KEY|<keyCode>|<modifierMask>) en orden FIFO estricto dentro de la sesión activa.
      */
     fun sendVirtualKey(keyCode: String, modifierMask: Int = 0)
+
+    /**
+     * Sincroniza el estado real de modificadores físicos mantenidos (Ctrl/Alt/Shift/Win)
+     * con el destino remoto (MOD|<mask> en Wi-Fi/USB; Report ID teclado en Bluetooth HID)
+     * en orden FIFO estricto para soportar combinaciones como Ctrl+clic y Shift+clic (Fase D.5.1.2).
+     */
+    fun setHeldModifiers(modifierMask: Int) {}
 }

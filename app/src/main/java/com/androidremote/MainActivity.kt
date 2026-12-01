@@ -377,6 +377,7 @@ private fun AndroidRemoteRootScreen(
                 onToggleKeyboardMode = viewModel::toggleKeyboardMode,
                 onKeyboardTextInput = viewModel::onKeyboardTextInput,
                 onKeyboardVirtualKey = viewModel::onKeyboardVirtualKey,
+                onKeyboardHeldModifiersChanged = viewModel::onKeyboardHeldModifiersChanged,
                 onTouchStart = viewModel::onTrackpadTouchStart,
                 onFingerMove = viewModel::onTrackpadFingerMove,
                 onTouchEnd = viewModel::onTrackpadTouchEnd,
@@ -828,6 +829,7 @@ private fun TrackpadWorkspaceView(
     onToggleKeyboardMode: () -> Unit,
     onKeyboardTextInput: (String) -> Unit,
     onKeyboardVirtualKey: (String, Int) -> Unit,
+    onKeyboardHeldModifiersChanged: (Int) -> Unit = {},
     onTouchStart: () -> Unit,
     onFingerMove: (Float, Float) -> Unit,
     onTouchEnd: () -> Unit,
@@ -928,6 +930,7 @@ private fun TrackpadWorkspaceView(
                 onKeyboardBackgrounded = onKeyboardBackgrounded,
                 onTextInput = onKeyboardTextInput,
                 onVirtualKey = onKeyboardVirtualKey,
+                onHeldModifiersChanged = onKeyboardHeldModifiersChanged,
                 onActiveTouchChanged = { isKeyboardTouching = it }
             )
 

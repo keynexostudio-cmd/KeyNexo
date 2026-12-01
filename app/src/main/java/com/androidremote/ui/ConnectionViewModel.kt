@@ -72,6 +72,7 @@ import com.androidremote.domain.keyboard.KeyboardPredictionConfig
 import com.androidremote.domain.keyboard.KeyboardPredictionCoordinator
 import com.androidremote.domain.keyboard.KeyboardShiftMode
 import com.androidremote.domain.keyboard.LocalPersonalDictionary
+import com.androidremote.domain.keyboard.ModifierStateModel
 import com.androidremote.domain.keyboard.OfflineBilingualPredictionEngine
 import com.androidremote.domain.keyboard.PersonalWordEntry
 import com.androidremote.domain.keyboard.PredictionLanguage
@@ -733,6 +734,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         scrollResidualWheelUnits = 0f
         arrowScrollResidualWheelUnits = 0f
         clearAllPendingReleaseStates()
+        modifierStateModel.resetOnDisconnect()
         _mouseHoldState.value = MouseHoldState()
         _autoConnectStatus.value = AutoConnectStatus.Idle
 
@@ -908,6 +910,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         AutoConnectSessionGate.manualDisconnectInCurrentSession.set(true)
         cancelActiveInertia()
         clearAllPendingReleaseStates()
+        modifierStateModel.resetOnDisconnect()
         _mouseHoldState.value = MouseHoldState()
         bluetoothTransportRef.value?.disconnect(isUserInitiated = true)
     }
@@ -3155,8 +3158,28 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         predictionCoordinator.onTouchObserved(sample)
     }
 
+    private val modifierStateModel = ModifierStateModel()
+
     fun onKeyboardShiftModeChanged(mode: KeyboardShiftMode) {
         publishPredictionState(predictionCoordinator.updateShiftMode(mode))
+    }
+
+    /**
+     * Synchronizes held physical modifiers (Ctrl/Shift/Alt/Win) with the active transport
+     * (Phase D.5.1.2). Deduplicated via [ModifierStateModel] so duplicate press/release events
+     * are never emitted.
+     */
+    fun onKeyboardHeldModifiersChanged(modifierMask: Int) {
+        val transport = transportRef.value ?: return
+        val connected = _connectionState.value is ConnectionState.Connected
+        val transition = if (connected) {
+            modifierStateModel.syncFromMask(modifierMask)
+        } else {
+            modifierStateModel.resetOnDisconnect()
+        }
+        if (connected && transition.changed) {
+            transport.setHeldModifiers(transition.newWireMask)
+        }
     }
 
     fun onKeyboardTextInput(text: String) {

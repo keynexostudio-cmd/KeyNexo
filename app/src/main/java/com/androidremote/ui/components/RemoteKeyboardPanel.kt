@@ -223,6 +223,7 @@ fun RemoteKeyboardPanel(
     onKeyboardBackgrounded: () -> Unit = {},
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
+    onHeldModifiersChanged: (modifierMask: Int) -> Unit = {},
     onActiveTouchChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -231,6 +232,7 @@ fun RemoteKeyboardPanel(
     val lifecycleOwner = LocalLifecycleOwner.current
     val keyBoundsRegistry = remember { KeyboardKeyBoundsRegistry() }
     val currentOnActiveTouchChanged by rememberUpdatedState(onActiveTouchChanged)
+    val currentOnHeldModifiersChanged by rememberUpdatedState(onHeldModifiersChanged)
     val currentHapticConfig by rememberUpdatedState(hapticConfig)
     val currentKbPosTag by rememberUpdatedState(if (isWorkspaceSwapped) "BOTTOM" else "TOP")
 
@@ -273,6 +275,12 @@ fun RemoteKeyboardPanel(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                ctrlArmed = false
+                altArmed = false
+                winArmed = false
+                shiftState = ShiftState.OFF
+                lastShiftTapElapsedMs = 0L
+                currentOnHeldModifiersChanged(KeyboardModifierMask.NONE)
                 pendingAccent = PendingAccent.NONE
                 fnController.onLifecycleOrSessionReset()
                 syncFnControllerState()
@@ -297,6 +305,11 @@ fun RemoteKeyboardPanel(
         return mask
     }
 
+    fun syncHeldModifiersNow() {
+        val targetMask = if (isConnected) currentModifierMask(includeShift = true) else KeyboardModifierMask.NONE
+        currentOnHeldModifiersChanged(targetMask)
+    }
+
     fun clearAllArmedModifiers(preserveShiftLock: Boolean = false) {
         ctrlArmed = false
         altArmed = false
@@ -305,6 +318,7 @@ fun RemoteKeyboardPanel(
             shiftState = ShiftState.OFF
         }
         lastShiftTapElapsedMs = 0L
+        syncHeldModifiersNow()
     }
 
     fun triggerPressHaptic(keyTag: String, testLocation: String) {
@@ -370,6 +384,10 @@ fun RemoteKeyboardPanel(
                 triggerReleaseHaptic(keyTag = "SHIFT", testLocation = "INSIDE")
             }
         }
+    }
+
+    LaunchedEffect(isConnected, ctrlArmed, altArmed, winArmed, shiftState) {
+        syncHeldModifiersNow()
     }
 
     LaunchedEffect(shiftState) {

@@ -799,6 +799,11 @@ class WifiTcpTransport(
         enqueueKeyboardCommand("KEY|$cleanCode|$modifierMask")
     }
 
+    override fun setHeldModifiers(modifierMask: Int) {
+        val sanitized = modifierMask and 0x0F
+        enqueueKeyboardCommand("MOD|$sanitized")
+    }
+
     private fun enqueueKeyboardCommand(cmd: String) {
         val state = _connectionState.value
         if (state !is ConnectionState.Connected) {

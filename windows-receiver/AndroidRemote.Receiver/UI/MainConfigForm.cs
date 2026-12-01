@@ -134,6 +134,10 @@ public sealed class MainConfigForm : Form, IMessageFilter
     private Label _lblUsbRouteStatus = null!;
     private FluentButton _btnApplyUsbRoute = null!;
     private FluentButton _btnRestoreUsbRoute = null!;
+    private FluentSectionHeading _advControlHeading = null!;
+    private Label _lblAdvControlDesc = null!;
+    private Label _lblAdvControlStatus = null!;
+    private FluentButton _btnRefreshAdvControl = null!;
 
     // Page 5: Diagnostics
     private FluentSectionHeading _diagSummaryHeading = null!;
@@ -948,11 +952,80 @@ public sealed class MainConfigForm : Form, IMessageFilter
         usbRouteLayout.Controls.Add(usbRouteBtnRow);
         usbRouteCard.Controls.Add(usbRouteLayout);
 
+        // Card 5: Advanced Windows Control (UAC / Secure Desktop capability status — Phase D.5.1.2.2)
+        var advControlCard = CreateCard();
+        var advControlLayout = CreateCardStack();
+        _advControlHeading = CreateSectionHeading(VectorIconKind.Security);
+        advControlLayout.Controls.Add(_advControlHeading);
+
+        _lblAdvControlDesc = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            Font = UiTypography.Create(9.0f, FontStyle.Regular),
+            Margin = new Padding(0, 0, 0, 8),
+            BackColor = Color.Transparent
+        };
+        _secondaryLabels.Add(_lblAdvControlDesc);
+        advControlLayout.Controls.Add(_lblAdvControlDesc);
+
+        _lblAdvControlStatus = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            Font = UiTypography.Create(8.75f, FontStyle.Bold),
+            Margin = new Padding(0, 0, 0, 8),
+            BackColor = Color.Transparent
+        };
+        _secondaryLabels.Add(_lblAdvControlStatus);
+        advControlLayout.Controls.Add(_lblAdvControlStatus);
+
+        _btnRefreshAdvControl = new FluentButton
+        {
+            Kind = FluentButtonKind.Secondary,
+            AutoSize = true,
+            MinimumSize = new Size(160, 32),
+            Margin = new Padding(0)
+        };
+        _btnRefreshAdvControl.Click += (_, _) => RefreshAdvancedControlStatusUi();
+        _buttons.Add(_btnRefreshAdvControl);
+        advControlLayout.Controls.Add(_btnRefreshAdvControl);
+        advControlCard.Controls.Add(advControlLayout);
+
         page.AddCard(appearanceCard);
         page.AddCard(langCard);
         page.AddCard(startupCard);
         page.AddCard(usbRouteCard);
+        page.AddCard(advControlCard);
         RefreshUsbRouteStatusUi();
+        RefreshAdvancedControlStatusUi();
+    }
+
+    private void RefreshAdvancedControlStatusUi()
+    {
+        if (_lblAdvControlStatus is null) return;
+        var cap = AndroidRemote.Receiver.Input.WindowsDesktopContextHelper.QueryCurrentProcessCapability(
+            isServiceInstalledAndAuthorized: false);
+        string stateLabel = cap.CapabilityState switch
+        {
+            AndroidRemote.Receiver.Input.AdvancedControlCapabilityState.SecureDesktopSupported =>
+                _language == UiLanguage.Spanish ? "Escritorio seguro compatible" : "Secure desktop supported",
+            AndroidRemote.Receiver.Input.AdvancedControlCapabilityState.ElevatedAppsAvailable =>
+                _language == UiLanguage.Spanish
+                    ? "Aplicaciones elevadas disponibles · Escritorio seguro UAC no disponible (requiere servicio SYSTEM o HID nativo)"
+                    : "Elevated applications available · UAC secure desktop unavailable (requires SYSTEM service or native HID)",
+            AndroidRemote.Receiver.Input.AdvancedControlCapabilityState.SecureDesktopUnavailable =>
+                _language == UiLanguage.Spanish ? "Escritorio seguro no disponible" : "Secure desktop unavailable",
+            AndroidRemote.Receiver.Input.AdvancedControlCapabilityState.UserAuthorizationRequired =>
+                _language == UiLanguage.Spanish ? "Autorización de usuario requerida" : "User authorization required",
+            _ => _language == UiLanguage.Spanish
+                ? "Control estándar · Escritorio seguro UAC no disponible"
+                : "Standard control · UAC secure desktop unavailable"
+        };
+        string desktop = string.IsNullOrWhiteSpace(cap.RawDesktopName) ? "Default" : cap.RawDesktopName;
+        _lblAdvControlStatus.Text = _language == UiLanguage.Spanish
+            ? $"Estado: {stateLabel} (Escritorio actual: {desktop})"
+            : $"Status: {stateLabel} (Current desktop: {desktop})";
     }
 
     private bool _updatingStartupToggles;
@@ -1484,7 +1557,11 @@ public sealed class MainConfigForm : Form, IMessageFilter
         _lblUsbRouteDesc.Text = UiStrings.SettingsUsbRouteDesc(_language);
         _btnApplyUsbRoute.Text = UiStrings.SettingsUsbRouteApplyBtn(_language);
         _btnRestoreUsbRoute.Text = UiStrings.SettingsUsbRouteRestoreBtn(_language);
+        _advControlHeading.Text = UiStrings.SettingsAdvancedControlTitle(_language);
+        _lblAdvControlDesc.Text = UiStrings.SettingsAdvancedControlDesc(_language);
+        _btnRefreshAdvControl.Text = UiStrings.SettingsAdvancedControlRefreshBtn(_language);
         RefreshUsbRouteStatusUi();
+        RefreshAdvancedControlStatusUi();
 
         // Page 5: Diagnostics
         _diagSummaryHeading.Text = UiStrings.DiagSummaryTitle(_language);

@@ -88,6 +88,12 @@ internal static class Program
         await RunTestAsync("D512-M4: Held modifier persists across mouse-button lock drag", TestD512_M4_ModifierHeldDuringMouseLockAsync);
         await RunTestAsync("D512-M5: Abrupt disconnect releases held Ctrl+Shift automatically with zero stuck keys", TestD512_M5_DisconnectReleasesHeldModifiersAsync);
 
+        // Phase D.5.1.2.2 — Windows UAC Secure Desktop capability & desktop classification tests
+        await RunTestAsync("D5122-U1: Desktop name classifier distinguishes Default, Winlogon (UAC) and Screen-saver", TestD5122_U1_DesktopClassifierAsync);
+        await RunTestAsync("D5122-U2: Capability evaluator distinguishes Standard, Admin (Default only) and SYSTEM service (Winlogon)", TestD5122_U2_CapabilityEvaluatorAsync);
+        await RunTestAsync("D5122-U3: Live process capability query runs safely without requiring elevation", TestD5122_U3_LiveCapabilityQueryAsync);
+        await RunTestAsync("D5122-U4: BrokerInstallationValidator rejects portable/staging paths fail-closed", TestD5122_U4_BrokerValidatorFailClosedAsync);
+
         Console.WriteLine();
         Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -1614,6 +1620,58 @@ internal static class Program
         var steps = inj.KeyEvents.SelectMany(e => e.Steps).ToList();
         AssertTrue(steps.Any(s => s.VirtualKey == 0x11 && s.KeyUp), "VK_CONTROL UP emitted on disconnect");
         AssertTrue(steps.Any(s => s.VirtualKey == 0x10 && s.KeyUp), "VK_SHIFT UP emitted on disconnect");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD5122_U1_DesktopClassifierAsync()
+    {
+        AssertEqual(WindowsDesktopKind.Default, WindowsDesktopContextHelper.ClassifyDesktopName("Default"), "Default desktop");
+        AssertEqual(WindowsDesktopKind.WinlogonSecureDesktop, WindowsDesktopContextHelper.ClassifyDesktopName("Winlogon"), "Winlogon UAC secure desktop");
+        AssertEqual(WindowsDesktopKind.WinlogonSecureDesktop, WindowsDesktopContextHelper.ClassifyDesktopName("SecureDesktop"), "SecureDesktop alias");
+        AssertEqual(WindowsDesktopKind.ScreenSaver, WindowsDesktopContextHelper.ClassifyDesktopName("Screen-saver"), "Screen-saver desktop");
+        AssertEqual(WindowsDesktopKind.Unknown, WindowsDesktopContextHelper.ClassifyDesktopName(""), "Empty desktop");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD5122_U2_CapabilityEvaluatorAsync()
+    {
+        // Standard user on Default desktop -> StandardControl, no elevated, no secure desktop
+        var std = WindowsDesktopContextHelper.EvaluateCapability(false, false, false, false, "Default");
+        AssertEqual(AdvancedControlCapabilityState.StandardControl, std.CapabilityState, "Standard user state");
+        AssertTrue(!std.CanControlElevatedApps && !std.CanControlSecureDesktop, "Standard user cannot control elevated or UAC");
+
+        // Running as Administrator on Default -> ElevatedAppsAvailable, STILL cannot control UAC Secure Desktop!
+        var admin = WindowsDesktopContextHelper.EvaluateCapability(true, false, false, false, "Default");
+        AssertEqual(AdvancedControlCapabilityState.ElevatedAppsAvailable, admin.CapabilityState, "Admin state on Default");
+        AssertTrue(admin.CanControlElevatedApps, "Admin can control elevated apps on Default");
+        AssertTrue(!admin.CanControlSecureDesktop, "Ordinary Admin MUST NOT claim UAC Secure Desktop support");
+
+        // Admin when UAC Winlogon is active -> SecureDesktopUnavailable
+        var adminUac = WindowsDesktopContextHelper.EvaluateCapability(true, false, false, false, "Winlogon");
+        AssertEqual(AdvancedControlCapabilityState.SecureDesktopUnavailable, adminUac.CapabilityState, "Admin on Winlogon reports unavailable");
+
+        // Installed SYSTEM service -> SecureDesktopSupported
+        var sysSvc = WindowsDesktopContextHelper.EvaluateCapability(false, true, false, true, "Winlogon");
+        AssertEqual(AdvancedControlCapabilityState.SecureDesktopSupported, sysSvc.CapabilityState, "SYSTEM service supports Secure Desktop");
+        AssertTrue(sysSvc.CanControlElevatedApps && sysSvc.CanControlSecureDesktop, "SYSTEM service supports both");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD5122_U3_LiveCapabilityQueryAsync()
+    {
+        var live = WindowsDesktopContextHelper.QueryCurrentProcessCapability(isServiceInstalledAndAuthorized: false);
+        AssertTrue(!live.CanControlSecureDesktop, "Standard test runner must not claim Secure Desktop capability");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD5122_U4_BrokerValidatorFailClosedAsync()
+    {
+        var res = AndroidRemote.InputCore.Ipc.BrokerInstallationValidator.ValidateExecutableDeployment(
+            @"D:\Downloads\AndroidRemote\Pruebas\Windows\AndroidRemote.Receiver.exe",
+            AndroidRemote.InputCore.Ipc.BrokerInstallationValidator.DefaultProtectedInstallRoot,
+            requireAclCheck: false);
+        AssertTrue(!res.IsValid, "Portable/staging path must be rejected fail-closed");
+        AssertEqual("UNTRUSTED_DIRECTORY", res.ReasonCode, "Reason code must be UNTRUSTED_DIRECTORY");
         return Task.CompletedTask;
     }
 }

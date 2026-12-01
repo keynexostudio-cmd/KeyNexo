@@ -420,4 +420,17 @@ public static class UiStrings
     public static string SettingsUsbRouteRestoreBtn(UiLanguage lang) => lang == UiLanguage.Spanish
         ? "Restaurar métricas anteriores"
         : "Restore previous metrics";
+
+    // Phase D.5.1.2.2 — Advanced Windows Control (UAC / Secure Desktop status)
+    public static string SettingsAdvancedControlTitle(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Control avanzado de Windows (UAC / Escritorio seguro)"
+        : "Advanced Windows control (UAC / Secure desktop)";
+
+    public static string SettingsAdvancedControlDesc(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Muestra la capacidad real del receptor actual. El Escritorio Seguro de UAC (Winlogon) requiere un servicio instalado bajo SYSTEM en Program Files o un dispositivo HID nativo (Bluetooth HID / futuro ESP32-S3). Nunca aprueba UAC automáticamente."
+        : "Shows the actual capability of this receiver. Windows UAC Secure Desktop (Winlogon) requires an installed SYSTEM service in Program Files or a native HID device (Bluetooth HID / future ESP32-S3). Never auto-approves UAC.";
+
+    public static string SettingsAdvancedControlRefreshBtn(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Actualizar estado"
+        : "Refresh status";
 }

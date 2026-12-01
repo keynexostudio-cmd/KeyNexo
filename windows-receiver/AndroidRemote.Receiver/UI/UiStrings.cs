@@ -433,4 +433,25 @@ public static class UiStrings
     public static string SettingsAdvancedControlRefreshBtn(UiLanguage lang) => lang == UiLanguage.Spanish
         ? "Actualizar estado"
         : "Refresh status";
+
+    // Phase D.5.2.3 Stage A — Opt-in ESP32-S3 Serial Discovery & Diagnostic Client (read-only)
+    public static string DiagEsp32Title(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Puente USB HID ESP32-S3 (diagnóstico opcional)"
+        : "ESP32-S3 USB HID bridge (optional diagnostic)";
+
+    public static string DiagEsp32Desc(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Solo lectura (PING/STATUS). No abre puertos COM al iniciar ni envía eventos de teclado o mouse."
+        : "Read-only (PING/STATUS). Never opens COM ports at startup and never sends keyboard or mouse events.";
+
+    public static string DiagEsp32IdleStatus(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Inactivo — pulsa el botón para descubrir puertos CH343 (VID 1A86 / PID 55D3)."
+        : "Idle — click the button to discover CH343 ports (VID 1A86 / PID 55D3).";
+
+    public static string DiagEsp32ProbeBtn(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Diagnosticar ESP32-S3 (solo lectura)"
+        : "Probe ESP32-S3 (read-only)";
+
+    public static string DiagEsp32Probing(UiLanguage lang) => lang == UiLanguage.Spanish
+        ? "Sondeando puertos CH343 activos (PING / STATUS)..."
+        : "Probing active CH343 ports (PING / STATUS)...";
 }

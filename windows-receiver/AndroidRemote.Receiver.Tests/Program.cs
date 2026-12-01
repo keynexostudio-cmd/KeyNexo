@@ -99,6 +99,14 @@ internal static class Program
         await RunTestAsync("D5123-S2: DesktopSwitchingInputInjector runs allowlisted input on windowless worker and disposes cleanly", TestD5123_S2_DesktopSwitchingInjectorAsync);
         await RunTestAsync("D5123-S3: WindowsInputServiceStatus queries SCM safely under standard user privileges", TestD5123_S3_ServiceStatusReadOnlyAsync);
 
+        // Phase D.5.2.3 Stage A — ESP32-S3 Serial Discovery & Diagnostic Client tests (100% simulated)
+        await RunTestAsync("D523A-1: Esp32ProtocolParser parses valid/non-neutral/unmounted STATUS and rejects malformed lines", TestD523A_1_StatusParserAsync);
+        await RunTestAsync("D523A-2: Multi-candidate CH343 discovery skips busy/invalid ports, tolerates boot log noise and selects verified ESP32-S3", TestD523A_2_MultiCandidateDiscoveryAsync);
+        await RunTestAsync("D523A-3: Mounted=0 or non-neutral HID state reported as VerifiedNotReady", TestD523A_3_NotReadyDetectionAsync);
+        await RunTestAsync("D523A-4: Zero candidates and all-timeout candidates fail cleanly without throwing", TestD523A_4_NoCandidatesAndTimeoutsAsync);
+        await RunTestAsync("D523A-5: CancellationToken aborts in-flight probe cleanly and disposes serial channel", TestD523A_5_CancellationAndDisposeAsync);
+        await RunTestAsync("D523A-6: Stage A sends strictly PING/STATUS (zero HID input) and sorts COM ports numerically", TestD523A_6_ReadOnlyCommandsAndComOrderingAsync);
+
         Console.WriteLine();
         Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -1714,5 +1722,236 @@ internal static class Program
         var snap = AndroidRemote.InputCore.Ipc.WindowsInputServiceStatus.QueryStatus();
         AssertTrue(!snap.IsInstalled || snap.RawServiceState >= 0, "Read-only SCM query must execute without throwing under standard user");
         return Task.CompletedTask;
+    }
+
+    // ==================== PHASE D.5.2.3 STAGE A TESTS ====================
+
+    private static Task TestD523A_1_StatusParserAsync()
+    {
+        AssertTrue(
+            AndroidRemote.InputCore.Input.Esp32ProtocolParser.TryParseStatusLine(
+                "STATUS|fw=D5.2.1|mounted=1|mod=0x00|keys=0|btns=0x00",
+                out var ready,
+                out _),
+            "Valid neutral STATUS line must parse");
+        AssertTrue(ready is not null, "Parsed snapshot must be non-null");
+        AssertEqual("D5.2.1", ready!.FirmwareVersion, "Firmware version");
+        AssertTrue(ready.IsMounted, "mounted=1");
+        AssertTrue(ready.IsNeutralHidState, "mod=0, keys=0, btns=0 -> neutral");
+        AssertTrue(ready.IsReadyForHostInput, "mounted + neutral -> ready");
+
+        AssertTrue(
+            AndroidRemote.InputCore.Input.Esp32ProtocolParser.TryParseStatusLine(
+                "STATUS|fw=D5.2.1|mounted=1|mod=0x01|keys=2|btns=0x01",
+                out var held,
+                out _),
+            "Non-neutral STATUS line must parse");
+        AssertTrue(!held!.IsNeutralHidState, "Held mod/keys/btns must not be neutral");
+        AssertTrue(!held.IsReadyForHostInput, "Non-neutral must not be ready");
+
+        AssertTrue(
+            AndroidRemote.InputCore.Input.Esp32ProtocolParser.TryParseStatusLine(
+                "STATUS|fw=D5.2.1|mounted=0|mod=0x00|keys=0|btns=0x00",
+                out var unmounted,
+                out _),
+            "Unmounted STATUS line must parse");
+        AssertTrue(!unmounted!.IsMounted, "mounted=0");
+        AssertTrue(unmounted.IsNeutralHidState, "Unmounted with 0/0/0 is still neutral");
+        AssertTrue(!unmounted.IsReadyForHostInput, "Unmounted must not be ready");
+
+        AssertTrue(!AndroidRemote.InputCore.Input.Esp32ProtocolParser.TryParseStatusLine("", out _, out _), "Empty rejected");
+        AssertTrue(!AndroidRemote.InputCore.Input.Esp32ProtocolParser.TryParseStatusLine("PONG", out _, out _), "PONG is not STATUS");
+        AssertTrue(!AndroidRemote.InputCore.Input.Esp32ProtocolParser.TryParseStatusLine("STATUS|fw=D5.2.1|mounted=2|mod=0x00|keys=0|btns=0x00", out _, out _), "Invalid mounted rejected");
+        AssertTrue(!AndroidRemote.InputCore.Input.Esp32ProtocolParser.TryParseStatusLine("STATUS|fw=D5.2.1|mounted=1|mod=0xZZ|keys=0|btns=0x00", out _, out _), "Invalid hex rejected");
+        AssertTrue(!AndroidRemote.InputCore.Input.Esp32ProtocolParser.TryParseStatusLine("STATUS|fw=D5.2.1|mounted=1|mod=0x00|keys=9|btns=0x00", out _, out _), "Keys > 6 rejected");
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestD523A_2_MultiCandidateDiscoveryAsync()
+    {
+        var candidates = new[]
+        {
+            new AndroidRemote.InputCore.Input.Esp32SerialPortCandidate("COM4", "VID_1A86&PID_55D3", "INST1", "USB-Enhanced-SERIAL CH343 (COM4)", true),
+            new AndroidRemote.InputCore.Input.Esp32SerialPortCandidate("COM7", "VID_1A86&PID_55D3", "INST2", "USB-Enhanced-SERIAL CH343 (COM7)", true),
+            new AndroidRemote.InputCore.Input.Esp32SerialPortCandidate("COM9", "VID_1A86&PID_55D3", "INST3", "USB-Enhanced-SERIAL CH343 (COM9)", true),
+        };
+
+        var ch7 = new SimulatedEsp32SerialChannel("COM7", new[] { "RANDOM_DEVICE_OK" });
+        var ch9 = new SimulatedEsp32SerialChannel("COM9", new[]
+        {
+            "I (522) main: TinyUSB composite HID ready",
+            "PONG",
+            "STATUS|fw=D5.2.1|mounted=1|mod=0x00|keys=0|btns=0x00"
+        });
+
+        var factory = new SimulatedEsp32SerialChannelFactory(port => port switch
+        {
+            "COM4" => throw new IOException("Access is denied (port busy)"),
+            "COM7" => ch7,
+            "COM9" => ch9,
+            _ => throw new InvalidOperationException($"Unexpected port {port}")
+        });
+
+        using var client = new AndroidRemote.InputCore.Input.Esp32DiagnosticClient(
+            new StaticEsp32PortEnumerator(candidates),
+            factory,
+            new AndroidRemote.InputCore.Input.Esp32DiagnosticOptions
+            {
+                PerPortTimeout = TimeSpan.FromMilliseconds(500),
+                IoStepTimeout = TimeSpan.FromMilliseconds(150)
+            });
+
+        var report = await client.DiscoverAndProbeAsync();
+        AssertTrue(report.FoundVerifiedDevice, "Verified ESP32-S3 on COM9 must be found");
+        AssertTrue(report.SelectedDevice is not null, "SelectedDevice must be populated");
+        AssertEqual("COM9", report.SelectedDevice!.PortName, "Must select COM9 without hardcoding COM5");
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32ProbeOutcome.VerifiedReady, report.SelectedDevice.Outcome, "Outcome must be VerifiedReady");
+        AssertEqual(3, report.ProbeAttempts.Count, "All 3 candidates probed in order until COM9 succeeded");
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32ProbeOutcome.OpenFailed, report.ProbeAttempts[0].Outcome, "COM4 busy -> OpenFailed");
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32ProbeOutcome.PingFailed, report.ProbeAttempts[1].Outcome, "COM7 wrong device -> PingFailed");
+        AssertTrue(ch7.Disposed, "COM7 channel must be disposed");
+        AssertTrue(ch9.Disposed, "COM9 channel must be disposed");
+    }
+
+    private static async Task TestD523A_3_NotReadyDetectionAsync()
+    {
+        var candidates = new[]
+        {
+            new AndroidRemote.InputCore.Input.Esp32SerialPortCandidate("COM8", "VID_1A86&PID_55D3", "INST8", "CH343 (COM8)", true)
+        };
+
+        var ch8 = new SimulatedEsp32SerialChannel("COM8", new[]
+        {
+            "PONG",
+            "STATUS|fw=D5.2.1|mounted=0|mod=0x02|keys=0|btns=0x00"
+        });
+
+        using var client = new AndroidRemote.InputCore.Input.Esp32DiagnosticClient(
+            new StaticEsp32PortEnumerator(candidates),
+            new SimulatedEsp32SerialChannelFactory(_ => ch8));
+
+        var report = await client.DiscoverAndProbeAsync();
+        AssertTrue(report.FoundVerifiedDevice, "Device responded to PING and STATUS");
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32ProbeOutcome.VerifiedNotReady, report.SelectedDevice!.Outcome, "mounted=0 must be VerifiedNotReady");
+        AssertTrue(!report.SelectedDevice.Status!.IsMounted, "IsMounted must be false");
+        AssertTrue(!report.SelectedDevice.Status.IsNeutralHidState, "mod=0x02 must not be neutral");
+        AssertTrue(ch8.Disposed, "COM8 channel must be disposed");
+    }
+
+    private static async Task TestD523A_4_NoCandidatesAndTimeoutsAsync()
+    {
+        using var emptyClient = new AndroidRemote.InputCore.Input.Esp32DiagnosticClient(
+            new StaticEsp32PortEnumerator(Array.Empty<AndroidRemote.InputCore.Input.Esp32SerialPortCandidate>()),
+            new SimulatedEsp32SerialChannelFactory(_ => throw new InvalidOperationException("Must not open any port")));
+
+        var emptyReport = await emptyClient.DiscoverAndProbeAsync();
+        AssertTrue(!emptyReport.FoundVerifiedDevice, "Empty discovery must not find device");
+        AssertEqual(0, emptyReport.ProbeAttempts.Count, "Zero probes when zero candidates");
+
+        var silentChannel = new SimulatedEsp32SerialChannel("COM6", Array.Empty<string>());
+        using var timeoutClient = new AndroidRemote.InputCore.Input.Esp32DiagnosticClient(
+            new StaticEsp32PortEnumerator(new[]
+            {
+                new AndroidRemote.InputCore.Input.Esp32SerialPortCandidate("COM6", "VID_1A86&PID_55D3", "INST6", "CH343 (COM6)", true)
+            }),
+            new SimulatedEsp32SerialChannelFactory(_ => silentChannel),
+            new AndroidRemote.InputCore.Input.Esp32DiagnosticOptions
+            {
+                PerPortTimeout = TimeSpan.FromMilliseconds(300),
+                IoStepTimeout = TimeSpan.FromMilliseconds(50)
+            });
+
+        var timeoutReport = await timeoutClient.DiscoverAndProbeAsync();
+        AssertTrue(!timeoutReport.FoundVerifiedDevice, "Silent port must fail cleanly");
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32ProbeOutcome.PingFailed, timeoutReport.ProbeAttempts[0].Outcome, "Silent port -> PingFailed");
+        AssertTrue(silentChannel.Disposed, "Silent channel must be disposed");
+    }
+
+    private static async Task TestD523A_5_CancellationAndDisposeAsync()
+    {
+        var blockingChannel = new SimulatedEsp32SerialChannel("COM11", Array.Empty<string>(), delayPerRead: TimeSpan.FromSeconds(5));
+        using var client = new AndroidRemote.InputCore.Input.Esp32DiagnosticClient(
+            new StaticEsp32PortEnumerator(Array.Empty<AndroidRemote.InputCore.Input.Esp32SerialPortCandidate>()),
+            new SimulatedEsp32SerialChannelFactory(_ => blockingChannel),
+            new AndroidRemote.InputCore.Input.Esp32DiagnosticOptions
+            {
+                PerPortTimeout = TimeSpan.FromSeconds(5),
+                IoStepTimeout = TimeSpan.FromSeconds(5)
+            });
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(80));
+        var result = await client.ProbePortAsync("COM11", cts.Token);
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32ProbeOutcome.Cancelled, result.Outcome, "Caller cancellation must return Cancelled");
+        AssertTrue(blockingChannel.Disposed, "Channel must be disposed immediately on cancellation");
+    }
+
+    private static async Task TestD523A_6_ReadOnlyCommandsAndComOrderingAsync()
+    {
+        var ch = new SimulatedEsp32SerialChannel("COM12", new[]
+        {
+            "PONG",
+            "STATUS|fw=D5.2.1|mounted=1|mod=0x00|keys=0|btns=0x00"
+        });
+
+        using var client = new AndroidRemote.InputCore.Input.Esp32DiagnosticClient(
+            new StaticEsp32PortEnumerator(Array.Empty<AndroidRemote.InputCore.Input.Esp32SerialPortCandidate>()),
+            new SimulatedEsp32SerialChannelFactory(_ => ch));
+
+        var res = await client.ProbePortAsync("COM12");
+        AssertEqual(AndroidRemote.InputCore.Input.Esp32ProbeOutcome.VerifiedReady, res.Outcome, "Probe must succeed");
+        AssertEqual(2, ch.SentLines.Count, "Stage A must send exactly 2 commands (PING and STATUS)");
+        AssertEqual("PING", ch.SentLines[0], "First command must be PING");
+        AssertEqual("STATUS", ch.SentLines[1], "Second command must be STATUS");
+
+        AssertTrue(AndroidRemote.InputCore.Input.WindowsCh343SerialPortEnumerator.CompareComPortNames("COM3", "COM10") < 0, "COM3 must sort before COM10");
+        AssertTrue(AndroidRemote.InputCore.Input.WindowsCh343SerialPortEnumerator.CompareComPortNames("COM5", "COM5") == 0, "COM5 == COM5");
+    }
+
+    private sealed class StaticEsp32PortEnumerator : AndroidRemote.InputCore.Input.IEsp32SerialPortEnumerator
+    {
+        private readonly IReadOnlyList<AndroidRemote.InputCore.Input.Esp32SerialPortCandidate> _candidates;
+        public StaticEsp32PortEnumerator(IReadOnlyList<AndroidRemote.InputCore.Input.Esp32SerialPortCandidate> candidates) => _candidates = candidates;
+        public IReadOnlyList<AndroidRemote.InputCore.Input.Esp32SerialPortCandidate> EnumerateActiveCandidates() => _candidates;
+    }
+
+    private sealed class SimulatedEsp32SerialChannelFactory : AndroidRemote.InputCore.Input.IEsp32SerialChannelFactory
+    {
+        private readonly Func<string, AndroidRemote.InputCore.Input.IEsp32SerialChannel> _opener;
+        public SimulatedEsp32SerialChannelFactory(Func<string, AndroidRemote.InputCore.Input.IEsp32SerialChannel> opener) => _opener = opener;
+        public AndroidRemote.InputCore.Input.IEsp32SerialChannel OpenExclusive(string portName, int baudRate, TimeSpan ioTimeout) => _opener(portName);
+    }
+
+    private sealed class SimulatedEsp32SerialChannel : AndroidRemote.InputCore.Input.IEsp32SerialChannel
+    {
+        private readonly Queue<string> _rxLines;
+        private readonly TimeSpan _delayPerRead;
+        public List<string> SentLines { get; } = new();
+        public bool Disposed { get; private set; }
+        public string PortName { get; }
+
+        public SimulatedEsp32SerialChannel(string portName, IEnumerable<string> rxLines, TimeSpan delayPerRead = default)
+        {
+            PortName = portName;
+            _rxLines = new Queue<string>(rxLines);
+            _delayPerRead = delayPerRead;
+        }
+
+        public Task WriteLineAsync(string line, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            SentLines.Add(line);
+            return Task.CompletedTask;
+        }
+
+        public async Task<string?> ReadLineAsync(TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            if (_delayPerRead > TimeSpan.Zero)
+                await Task.Delay(_delayPerRead, cancellationToken);
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return _rxLines.Count > 0 ? _rxLines.Dequeue() : null;
+        }
+
+        public void Dispose() => Disposed = true;
     }
 }

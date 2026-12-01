@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using AndroidRemote.InputCore.Input;
 using AndroidRemote.InputCore.Ipc;
 using AndroidRemote.Receiver.Services;
 using Microsoft.Win32;
@@ -141,8 +142,14 @@ public sealed class MainConfigForm : Form, IMessageFilter
 
     // Page 5: Diagnostics
     private FluentSectionHeading _diagSummaryHeading = null!;
+    private FluentSectionHeading _diagEsp32Heading = null!;
     private FluentSectionHeading _diagBuildHeading = null!;
     private FluentSectionHeading _diagLogHeading = null!;
+    private Label _lblDiagEsp32Desc = null!;
+    private Label _lblDiagEsp32Result = null!;
+    private FluentButton _btnDiagEsp32Probe = null!;
+    private CancellationTokenSource? _esp32ProbeCts;
+    private bool _esp32ProbeHasRun;
     private Label _lblDiagTcpKey = null!, _lblDiagTcpVal = null!;
     private Label _lblDiagUdpKey = null!, _lblDiagUdpVal = null!;
     private Label _lblDiagTlsKey = null!, _lblDiagTlsVal = null!;
@@ -1183,6 +1190,47 @@ public sealed class MainConfigForm : Form, IMessageFilter
         summaryLayout.Controls.Add(grid);
         summaryCard.Controls.Add(summaryLayout);
 
+        // ESP32-S3 opt-in serial discovery & diagnostic card (Phase D.5.2.3 Stage A)
+        // Strictly opt-in: never opens COM ports at startup and never sends HID input.
+        var esp32Card = CreateCard();
+        var esp32Layout = CreateCardStack();
+        _diagEsp32Heading = CreateSectionHeading(VectorIconKind.Diagnostics);
+        esp32Layout.Controls.Add(_diagEsp32Heading);
+
+        _lblDiagEsp32Desc = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            Font = UiTypography.Create(9.0f, FontStyle.Regular),
+            Margin = new Padding(0, 0, 0, 8),
+            BackColor = Color.Transparent
+        };
+        _secondaryLabels.Add(_lblDiagEsp32Desc);
+        esp32Layout.Controls.Add(_lblDiagEsp32Desc);
+
+        _lblDiagEsp32Result = new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            Font = UiTypography.CreateMono(8.75f, FontStyle.Regular),
+            Margin = new Padding(0, 0, 0, 10),
+            BackColor = Color.Transparent
+        };
+        _secondaryLabels.Add(_lblDiagEsp32Result);
+        esp32Layout.Controls.Add(_lblDiagEsp32Result);
+
+        _btnDiagEsp32Probe = new FluentButton
+        {
+            Kind = FluentButtonKind.Secondary,
+            AutoSize = true,
+            MinimumSize = new Size(220, 32),
+            Margin = new Padding(0)
+        };
+        _btnDiagEsp32Probe.Click += async (_, _) => await HandleEsp32DiagnosticProbeAsync();
+        _buttons.Add(_btnDiagEsp32Probe);
+        esp32Layout.Controls.Add(_btnDiagEsp32Probe);
+        esp32Card.Controls.Add(esp32Layout);
+
         // Build identity card (Phase D.2.6.2)
         var buildCard = CreateCard();
         var buildLayout = CreateCardStack();
@@ -1233,8 +1281,56 @@ public sealed class MainConfigForm : Form, IMessageFilter
         logCard.Controls.Add(logLayout);
 
         page.AddCard(summaryCard);
+        page.AddCard(esp32Card);
         page.AddCard(buildCard);
         page.AddCard(logCard);
+    }
+
+    private async Task HandleEsp32DiagnosticProbeAsync()
+    {
+        if (IsDisposed) return;
+
+        _esp32ProbeCts?.Cancel();
+        _esp32ProbeCts?.Dispose();
+        _esp32ProbeCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        CancellationToken ct = _esp32ProbeCts.Token;
+
+        _btnDiagEsp32Probe.Enabled = false;
+        _esp32ProbeHasRun = true;
+        _lblDiagEsp32Result.Text = UiStrings.DiagEsp32Probing(_language);
+
+        try
+        {
+            using var client = new Esp32DiagnosticClient();
+            Esp32DiscoveryReport report = await client.DiscoverAndProbeAsync(ct);
+
+            if (IsDisposed) return;
+
+            var lines = new List<string> { report.Summary };
+            foreach (Esp32PortProbeResult attempt in report.ProbeAttempts)
+            {
+                lines.Add($"• {attempt.PortName}: {attempt.Outcome} ({attempt.Elapsed.TotalMilliseconds:0} ms) — {attempt.Detail}");
+            }
+
+            _lblDiagEsp32Result.Text = string.Join(Environment.NewLine, lines);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!IsDisposed)
+                _lblDiagEsp32Result.Text = _language == UiLanguage.Spanish
+                    ? "Diagnóstico cancelado o tiempo de espera agotado."
+                    : "Diagnostic cancelled or timed out.";
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+                _lblDiagEsp32Result.Text = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            if (!IsDisposed)
+                _btnDiagEsp32Probe.Enabled = true;
+        }
     }
 
     // ==================== HELPERS ====================
@@ -1390,6 +1486,8 @@ public sealed class MainConfigForm : Form, IMessageFilter
         _lblAppearanceDesc.MaximumSize = new Size(availW, 0);
         _lblLanguageDesc.MaximumSize = new Size(availW, 0);
         _lblStartupHint.MaximumSize = new Size(availW, 0);
+        _lblDiagEsp32Desc.MaximumSize = new Size(availW, 0);
+        _lblDiagEsp32Result.MaximumSize = new Size(availW, 0);
         _lblApprovalPrompt.MaximumSize = new Size(Math.Max(220, availW - 28), 0);
     }
 
@@ -1569,6 +1667,13 @@ public sealed class MainConfigForm : Form, IMessageFilter
 
         // Page 5: Diagnostics
         _diagSummaryHeading.Text = UiStrings.DiagSummaryTitle(_language);
+        _diagEsp32Heading.Text = UiStrings.DiagEsp32Title(_language);
+        _lblDiagEsp32Desc.Text = UiStrings.DiagEsp32Desc(_language);
+        _btnDiagEsp32Probe.Text = UiStrings.DiagEsp32ProbeBtn(_language);
+        if (!_esp32ProbeHasRun)
+        {
+            _lblDiagEsp32Result.Text = UiStrings.DiagEsp32IdleStatus(_language);
+        }
         _diagBuildHeading.Text = UiStrings.DiagBuildIdentityTitle(_language);
         _diagLogHeading.Text = UiStrings.DiagnosticsSectionTitle(_language);
         _lblDiagTcpKey.Text = UiStrings.DiagTcpLabel(_language);
@@ -1981,6 +2086,9 @@ public sealed class MainConfigForm : Form, IMessageFilter
     {
         if (disposing)
         {
+            _esp32ProbeCts?.Cancel();
+            _esp32ProbeCts?.Dispose();
+            _esp32ProbeCts = null;
             Application.RemoveMessageFilter(this);
             SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;
             _refreshTimer.Stop();

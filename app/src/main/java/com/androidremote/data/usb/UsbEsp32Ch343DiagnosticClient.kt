@@ -609,6 +609,147 @@ class AndroidUsbCh343Manager(
 }
 
 /**
+ * Minimal control-transfer transport abstraction for deterministic JVM unit testing of
+ * USB CDC-ACM initialization requests (GET_LINE_CODING, SET_CONTROL_LINE_STATE, SET_LINE_CODING).
+ */
+fun interface UsbControlTransferTransport {
+    fun controlTransfer(
+        requestType: Int,
+        request: Int,
+        value: Int,
+        index: Int,
+        buffer: ByteArray?,
+        length: Int,
+        timeoutMs: Int
+    ): Int
+}
+
+data class CdcAcmInitReport(
+    val succeeded: Boolean,
+    val controlIndex: Int,
+    val getLineCodingRc: Int,
+    val initialLineCoding: CdcLineCoding?,
+    val setControlLineStateRc: Int,
+    val setLineCodingFirstRc: Int,
+    val setLineCodingRetryRc: Int?,
+    val descriptorInfo: UsbCdcDescriptorInfo
+) {
+    val dtrRtsDeasserted: Boolean
+        get() = setControlLineStateRc >= 0
+
+    fun formatDiagnostic(): String {
+        val initCoding = initialLineCoding?.formatShort() ?: "n/a"
+        val retryPart = setLineCodingRetryRc?.let { ",retry=$it" } ?: ""
+        return "if#$controlIndex [${descriptorInfo.formatSummary()}] " +
+            "GET_LC=$getLineCodingRc($initCoding), " +
+            "SET_CTRL(DTR=0,RTS=0)=$setControlLineStateRc, " +
+            "SET_LC(115200/8N1)=$setLineCodingFirstRc$retryPart"
+    }
+}
+
+/**
+ * Spec-compliant USB CDC-ACM (PSTN 1.2) initialization sequence (Phase D.5.3.1.1):
+ * 1. Resolves target control interface index from CDC Union functional descriptor when present.
+ * 2. Probes GET_LINE_CODING (0xA1 / 0x21) to inspect current UART configuration and verify EP0 class requests.
+ * 3. Sends SET_CONTROL_LINE_STATE (0x21 / 0x22, wValue=0x0000) to explicitly keep DTR=0 and RTS=0.
+ * 4. Sends SET_LINE_CODING (0x21 / 0x20, wValue=0, 7-byte 115200 8N1) with 5000ms timeout and one bounded retry.
+ * Never asserts DTR/RTS and never invents undocumented vendor-specific requests.
+ */
+object CdcAcmInitCoordinator {
+    fun resolveControlInterfaceIndex(
+        claimedInterfaceIds: Set<Int>,
+        commInterfaceId: Int?,
+        dataInterfaceId: Int,
+        descriptorInfo: UsbCdcDescriptorInfo
+    ): Int {
+        val unionCtrl = descriptorInfo.unionControlInterface
+        if (unionCtrl != null && claimedInterfaceIds.contains(unionCtrl)) {
+            return unionCtrl
+        }
+        return commInterfaceId ?: dataInterfaceId
+    }
+
+    fun initialize(
+        transport: UsbControlTransferTransport,
+        controlIndex: Int,
+        baudRate: Int,
+        descriptorInfo: UsbCdcDescriptorInfo,
+        timeoutMs: Int = UsbEsp32Protocol.CDC_CONTROL_TIMEOUT_MS,
+        sleepMs: (Long) -> Unit = { Thread.sleep(it) }
+    ): CdcAcmInitReport {
+        val effectiveTimeout = timeoutMs.coerceIn(500, 5000)
+
+        // 1. Probe GET_LINE_CODING (0xA1 / 0x21) — read-only check of current line coding
+        val currentBuf = ByteArray(7)
+        val getLcRc = transport.controlTransfer(
+            UsbEsp32Protocol.CDC_REQ_TYPE_INTERFACE_TO_HOST,
+            UsbEsp32Protocol.CDC_GET_LINE_CODING,
+            0,
+            controlIndex,
+            currentBuf,
+            currentBuf.size,
+            effectiveTimeout
+        )
+        val initialCoding = if (getLcRc >= 7) UsbEsp32Protocol.decodeCdcAcmLineCoding(currentBuf) else null
+
+        // 2. Explicitly de-assert DTR=0 and RTS=0 (0x21 / 0x22, wValue=0x0000) before SET_LINE_CODING
+        val setCtrlRc = transport.controlTransfer(
+            UsbEsp32Protocol.CDC_REQ_TYPE_HOST_TO_INTERFACE,
+            UsbEsp32Protocol.CDC_SET_CONTROL_LINE_STATE,
+            UsbEsp32Protocol.CDC_CONTROL_LINE_DTR_RTS_OFF,
+            controlIndex,
+            null,
+            0,
+            effectiveTimeout
+        )
+
+        // 3. Configure 115200 8N1 via SET_LINE_CODING (0x21 / 0x20, 7-byte payload)
+        val lineCoding = UsbEsp32Protocol.buildCdcAcmLineCoding(baudRate = baudRate)
+        val firstSetRc = transport.controlTransfer(
+            UsbEsp32Protocol.CDC_REQ_TYPE_HOST_TO_INTERFACE,
+            UsbEsp32Protocol.CDC_SET_LINE_CODING,
+            0,
+            controlIndex,
+            lineCoding,
+            lineCoding.size,
+            effectiveTimeout
+        )
+
+        var retrySetRc: Int? = null
+        var succeeded = firstSetRc >= 0
+        if (!succeeded) {
+            // Bounded single retry after brief settle pause (handles transient EP0 stall after kernel cdc_acm detach)
+            try {
+                sleepMs(50L)
+            } catch (_: InterruptedException) {
+            }
+            val retryRc = transport.controlTransfer(
+                UsbEsp32Protocol.CDC_REQ_TYPE_HOST_TO_INTERFACE,
+                UsbEsp32Protocol.CDC_SET_LINE_CODING,
+                0,
+                controlIndex,
+                lineCoding,
+                lineCoding.size,
+                effectiveTimeout
+            )
+            retrySetRc = retryRc
+            succeeded = retryRc >= 0
+        }
+
+        return CdcAcmInitReport(
+            succeeded = succeeded,
+            controlIndex = controlIndex,
+            getLineCodingRc = getLcRc,
+            initialLineCoding = initialCoding,
+            setControlLineStateRc = setCtrlRc,
+            setLineCodingFirstRc = firstSetRc,
+            setLineCodingRetryRc = retrySetRc,
+            descriptorInfo = descriptorInfo
+        )
+    }
+}
+
+/**
  * Direct Android USB Host CDC-ACM serial channel for WCH CH343 (115200 8N1, DTR=0, RTS=0).
  */
 private class AndroidUsbCdcAcmChannel(
@@ -677,35 +818,43 @@ private class AndroidUsbCdcAcmChannel(
                 }
                 claimed.add(dataIface)
 
-                val controlIndex = controlIface?.id ?: dataIface.id
-                val lineCoding = UsbEsp32Protocol.buildCdcAcmLineCoding(baudRate = baudRate)
-                val codingRes = connection.controlTransfer(
-                    UsbEsp32Protocol.CDC_REQ_TYPE_HOST_TO_INTERFACE,
-                    UsbEsp32Protocol.CDC_SET_LINE_CODING,
-                    0,
-                    controlIndex,
-                    lineCoding,
-                    lineCoding.size,
-                    ioTimeoutMs.coerceIn(100, 2000)
+                // Brief settle pause after detaching Android's kernel cdc_acm driver via claimInterface(..., true)
+                try {
+                    Thread.sleep(50L)
+                } catch (_: InterruptedException) {
+                }
+
+                val rawDescriptors = try {
+                    connection.rawDescriptors
+                } catch (_: Exception) {
+                    null
+                }
+                val descInfo = UsbEsp32Protocol.parseCdcAcmDescriptors(rawDescriptors)
+                val claimedIds = claimed.map { it.id }.toSet()
+                val controlIndex = CdcAcmInitCoordinator.resolveControlInterfaceIndex(
+                    claimedInterfaceIds = claimedIds,
+                    commInterfaceId = controlIface?.id,
+                    dataInterfaceId = dataIface.id,
+                    descriptorInfo = descInfo
                 )
-                if (codingRes < 0) {
+
+                val initReport = CdcAcmInitCoordinator.initialize(
+                    transport = UsbControlTransferTransport { reqType, req, value, index, buf, len, timeout ->
+                        connection.controlTransfer(reqType, req, value, index, buf, len, timeout)
+                    },
+                    controlIndex = controlIndex,
+                    baudRate = baudRate,
+                    descriptorInfo = descInfo,
+                    timeoutMs = UsbEsp32Protocol.CDC_CONTROL_TIMEOUT_MS
+                )
+
+                if (!initReport.succeeded) {
                     throw IOException(
-                        "Fallo CDC-ACM SET_LINE_CODING ($baudRate 8N1) en interfaz #$controlIndex (rc=$codingRes). " +
-                            "El chip podría requerir comandos vendor-specific."
+                        "Fallo CDC-ACM SET_LINE_CODING ($baudRate 8N1): ${initReport.formatDiagnostic()}"
                     )
                 }
 
-                // Explicitly keep DTR=0 and RTS=0 so ESP32-S3 auto-reset network is not asserted.
-                val ctrlRes = connection.controlTransfer(
-                    UsbEsp32Protocol.CDC_REQ_TYPE_HOST_TO_INTERFACE,
-                    UsbEsp32Protocol.CDC_SET_CONTROL_LINE_STATE,
-                    UsbEsp32Protocol.CDC_CONTROL_LINE_DTR_RTS_OFF,
-                    controlIndex,
-                    null,
-                    0,
-                    ioTimeoutMs.coerceIn(100, 2000)
-                )
-                val dtrRtsOff = ctrlRes >= 0
+                val dtrRtsOff = initReport.dtrRtsDeasserted
 
                 // Drain any stale RX bytes briefly (bounded to 4 chunks * 20ms)
                 val drainBuf = ByteArray(bulkInEp.maxPacketSize.coerceIn(64, 512))

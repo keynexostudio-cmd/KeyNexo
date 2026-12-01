@@ -181,6 +181,123 @@ class UsbEsp32Ch343DiagnosticTest {
         assertTrue(channel.closed)
     }
 
+    @Test
+    fun parseCdcAcmDescriptors_extractsDeviceBcdAcmCapabilitiesAndUnionInterfaces() {
+        // Synthetic USB Device Descriptor (18 bytes) + CDC ACM (4 bytes) + CDC Union (5 bytes)
+        val raw = byteArrayOf(
+            // Device Descriptor (len=18, type=0x01)
+            18, 0x01, 0x10, 0x01, 0x02, 0x00, 0x00, 64,
+            0x86.toByte(), 0x1A, 0xD3.toByte(), 0x55, 0x64, 0x02, 0x00, 0x02, 0x03, 0x01,
+            // CDC ACM Functional Descriptor (len=4, type=0x24, subtype=0x02, bmCapabilities=0x02)
+            4, 0x24, 0x02, 0x02,
+            // CDC Union Functional Descriptor (len=5, type=0x24, subtype=0x06, ctrl=0, sub=1)
+            5, 0x24, 0x06, 0x00, 0x01
+        )
+        val info = UsbEsp32Protocol.parseCdcAcmDescriptors(raw)
+        assertEquals(0x02, info.deviceClass)
+        assertEquals(0x0264, info.bcdDevice)
+        assertEquals(0x02, info.acmCapabilities)
+        assertEquals(true, info.advertisesLineCodingSupport)
+        assertEquals(0, info.unionControlInterface)
+        assertEquals(1, info.unionDataInterface)
+
+        val resolved = CdcAcmInitCoordinator.resolveControlInterfaceIndex(
+            claimedInterfaceIds = setOf(0, 1),
+            commInterfaceId = 0,
+            dataInterfaceId = 1,
+            descriptorInfo = info
+        )
+        assertEquals(0, resolved)
+    }
+
+    @Test
+    fun cdcAcmInitCoordinator_sendsExactRequestsKeepsDtrRtsOffAndRetriesOnce() {
+        data class Call(
+            val reqType: Int,
+            val req: Int,
+            val value: Int,
+            val index: Int,
+            val payload: ByteArray?,
+            val length: Int,
+            val timeoutMs: Int
+        )
+        val calls = mutableListOf<Call>()
+        var setLineAttempts = 0
+
+        val transport = UsbControlTransferTransport { reqType, req, value, index, buf, len, timeout ->
+            calls.add(Call(reqType, req, value, index, buf?.copyOf(), len, timeout))
+            when (req) {
+                UsbEsp32Protocol.CDC_GET_LINE_CODING -> {
+                    // Simulate default 9600 8N1 returned by chip
+                    val def = UsbEsp32Protocol.buildCdcAcmLineCoding(9600)
+                    def.copyInto(buf!!)
+                    7
+                }
+                UsbEsp32Protocol.CDC_SET_CONTROL_LINE_STATE -> 0
+                UsbEsp32Protocol.CDC_SET_LINE_CODING -> {
+                    setLineAttempts++
+                    if (setLineAttempts == 1) -1 else 7 // First attempt transient -1, retry succeeds
+                }
+                else -> -1
+            }
+        }
+
+        val report = CdcAcmInitCoordinator.initialize(
+            transport = transport,
+            controlIndex = 0,
+            baudRate = 115200,
+            descriptorInfo = UsbCdcDescriptorInfo(deviceClass = 0x02, bcdDevice = 0x0264, acmCapabilities = 0x02, unionControlInterface = 0, unionDataInterface = 1),
+            sleepMs = {}
+        )
+
+        assertTrue(report.succeeded)
+        assertTrue(report.dtrRtsDeasserted)
+        assertEquals(9600, report.initialLineCoding?.baudRate)
+        assertEquals(-1, report.setLineCodingFirstRc)
+        assertEquals(7, report.setLineCodingRetryRc)
+        assertEquals(4, calls.size)
+
+        // Verify exact request arguments
+        assertEquals(0xA1, calls[0].reqType)
+        assertEquals(0x21, calls[0].req)
+        assertEquals(0, calls[0].value)
+        assertEquals(0, calls[0].index)
+        assertEquals(7, calls[0].length)
+        assertEquals(5000, calls[0].timeoutMs)
+
+        assertEquals(0x21, calls[1].reqType)
+        assertEquals(0x22, calls[1].req)
+        assertEquals(0x0000, calls[1].value) // DTR=0, RTS=0 strictly enforced!
+        assertEquals(0, calls[1].index)
+        assertEquals(0, calls[1].length)
+
+        assertEquals(0x21, calls[2].reqType)
+        assertEquals(0x20, calls[2].req)
+        assertEquals(0, calls[2].value)
+        assertEquals(0, calls[2].index)
+        assertArrayEquals(UsbEsp32Protocol.buildCdcAcmLineCoding(115200), calls[2].payload)
+        assertEquals(7, calls[2].length)
+    }
+
+    @Test
+    fun cdcAcmInitCoordinator_permanentFailure_reportsFullStructuredDiagnostic() {
+        val transport = UsbControlTransferTransport { _, _, _, _, _, _, _ -> -1 }
+        val report = CdcAcmInitCoordinator.initialize(
+            transport = transport,
+            controlIndex = 0,
+            baudRate = 115200,
+            descriptorInfo = UsbCdcDescriptorInfo(deviceClass = 0x02, bcdDevice = 0x0264),
+            sleepMs = {}
+        )
+
+        assertFalse(report.succeeded)
+        assertFalse(report.dtrRtsDeasserted)
+        val diag = report.formatDiagnostic()
+        assertTrue(diag.contains("GET_LC=-1"))
+        assertTrue(diag.contains("SET_CTRL(DTR=0,RTS=0)=-1"))
+        assertTrue(diag.contains("SET_LC(115200/8N1)=-1,retry=-1"))
+    }
+
     private class SingleChannelFactory(
         private val channel: UsbEsp32SerialChannel
     ) : UsbEsp32SerialChannelFactory {

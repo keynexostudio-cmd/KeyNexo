@@ -33,6 +33,8 @@ import com.androidremote.data.transport.PingState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.data.transport.RemoteTransport
 import com.androidremote.data.transport.UsbAutoReconnectController
+import com.androidremote.data.usb.AndroidUsbCh343Manager
+import com.androidremote.data.usb.UsbHostCh343UiSnapshot
 import com.androidremote.data.transport.UsbAutoReconnectStatus
 import com.androidremote.data.transport.UsbInterfaceSnapshot
 import com.androidremote.data.transport.UsbNetworkDetector
@@ -3823,6 +3825,33 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private val usbEsp32Ch343Manager = AndroidUsbCh343Manager(application)
+    val usbEsp32Ch343Snapshot: StateFlow<UsbHostCh343UiSnapshot> = usbEsp32Ch343Manager.snapshot
+    private var usbEsp32DiagJob: Job? = null
+
+    fun startUsbEsp32Ch343Detection() {
+        usbEsp32Ch343Manager.startListening()
+    }
+
+    fun requestUsbEsp32Ch343Permission() {
+        usbEsp32Ch343Manager.startListening()
+        usbEsp32Ch343Manager.requestPermissionForDetectedDevice()
+    }
+
+    fun runUsbEsp32Ch343Diagnostic() {
+        usbEsp32DiagJob?.cancel()
+        usbEsp32Ch343Manager.startListening()
+        usbEsp32DiagJob = viewModelScope.launch {
+            usbEsp32Ch343Manager.runReadOnlyDiagnostic()
+        }
+    }
+
+    fun cancelUsbEsp32Ch343Diagnostic() {
+        usbEsp32DiagJob?.cancel()
+        usbEsp32DiagJob = null
+        usbEsp32Ch343Manager.refreshDetectedDevice()
+    }
+
     private fun cancelActiveInertia() {
         inertiaJob?.cancel()
         inertiaJob = null
@@ -3834,6 +3863,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         stopConstantSpeedMotionTest()
         invalidateTypingPredictionContext()
         cancelPendingAutoConnect()
+        usbEsp32DiagJob?.cancel()
+        usbEsp32DiagJob = null
+        usbEsp32Ch343Manager.close()
         usbAutoReconnectController.stop()
         usbSystemReceiver?.let { receiver ->
             try {

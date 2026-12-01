@@ -27,6 +27,9 @@
     <!-- Dictado por voz accesible (Fase D.4.6): solicitado en tiempo de ejecución solo al tocar el micrófono -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- USB Host opcional para diagnóstico directo CH343 / ESP32-S3 (Fase D.5.3.1) -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
     <!-- Android 11+: visibilidad de servicios estándar de reconocimiento de voz -->
     <queries>
         <intent>

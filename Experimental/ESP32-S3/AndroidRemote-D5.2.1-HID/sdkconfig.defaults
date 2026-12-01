@@ -16,6 +16,9 @@ CONFIG_SPIRAM_SPEED_80M=y
 # TinyUSB composite HID (1 HID interface carrying Keyboard + Mouse via Report IDs)
 CONFIG_TINYUSB_HID_COUNT=1
 
-# Keep UART0 (CH343) available for serial command protocol; reduce boot log noise
+# Keep UART0 (CH343) as primary console and explicitly disable secondary USB-Serial/JTAG
+# so USB-Serial/JTAG (VID 303A / PID 1001) never conflicts with TinyUSB USB-OTG on GPIO19/20.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y

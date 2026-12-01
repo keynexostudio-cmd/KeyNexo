@@ -5,6 +5,7 @@
 
 #include "driver/uart.h"
 #include "esp_err.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -14,6 +15,8 @@
 
 #include "hid_descriptors.h"
 #include "uart_protocol.h"
+
+static const char *TAG = "AR_HID";
 
 /**
  * AndroidRemote Phase D.5.2.1 — ESP32-S3 USB Composite HID Bridge (Initial Safe Firmware)
@@ -109,21 +112,45 @@ static void hid_release_all(void)
     }
 }
 
+static volatile bool s_usb_mounted = false;
+
+static void reset_local_hid_state_nonblocking(void)
+{
+    if (s_hid_mutex && xSemaphoreTake(s_hid_mutex, 0) == pdTRUE) {
+        s_modifier_mask = 0;
+        memset(s_pressed_keys, 0, sizeof(s_pressed_keys));
+        s_mouse_buttons = 0;
+        xSemaphoreGive(s_hid_mutex);
+    }
+}
+
 void tud_mount_cb(void)
 {
-    // Strictly neutral on mount — zero demo input
-    hid_release_all();
+    // Never block or call vTaskDelay inside TinyUSB callbacks during enumeration!
+    s_usb_mounted = true;
+    reset_local_hid_state_nonblocking();
+    ESP_LOGW(TAG, "USB HID mounted by host (neutral idle state)");
 }
 
 void tud_umount_cb(void)
 {
-    hid_release_all();
+    s_usb_mounted = false;
+    reset_local_hid_state_nonblocking();
+    ESP_LOGW(TAG, "USB HID unmounted");
 }
 
 void tud_suspend_cb(bool remote_wakeup_en)
 {
     (void)remote_wakeup_en;
-    hid_release_all();
+    s_usb_mounted = false;
+    reset_local_hid_state_nonblocking();
+    ESP_LOGW(TAG, "USB HID suspended");
+}
+
+void tud_resume_cb(void)
+{
+    s_usb_mounted = tud_mounted();
+    ESP_LOGW(TAG, "USB HID resumed (mounted=%d)", s_usb_mounted ? 1 : 0);
 }
 
 // ==================== UART COMMAND DISPATCH HANDLERS ====================
@@ -321,13 +348,19 @@ void app_main(void)
 
     // 2. Install TinyUSB composite HID device (Keyboard + Mouse, strictly neutral on boot)
     const tinyusb_config_t tusb_cfg = {
-        .device_descriptor = NULL,
+        .device_descriptor = &androidremote_hid_device_descriptor,
         .string_descriptor = androidremote_hid_string_descriptor,
         .string_descriptor_count = sizeof(androidremote_hid_string_descriptor) / sizeof(androidremote_hid_string_descriptor[0]),
         .external_phy = false,
         .configuration_descriptor = androidremote_hid_configuration_descriptor,
     };
-    ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
+    esp_err_t tusb_err = tinyusb_driver_install(&tusb_cfg);
+    if (tusb_err != ESP_OK) {
+        ESP_LOGE(TAG, "tinyusb_driver_install failed: %s (0x%x)", esp_err_to_name(tusb_err), tusb_err);
+        ESP_ERROR_CHECK(tusb_err);
+    }
+    ESP_LOGW(TAG, "TinyUSB composite HID ready (VID=0x%04X PID=0x%04X, idle/neutral)",
+             ANDROIDREMOTE_USB_VID, ANDROIDREMOTE_USB_PID);
 
     // 3. Start UART command parser task (idle until explicit command arrives)
     xTaskCreate(uart_command_task, "ar_uart_cmd", 4096, NULL, 5, NULL);

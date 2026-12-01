@@ -27,11 +27,14 @@ import com.androidremote.data.security.TrustedBluetoothHostStore
 import com.androidremote.data.security.TrustedReceiverStore
 import com.androidremote.data.transport.ActiveTransportRouter
 import com.androidremote.data.transport.AndroidBluetoothHidGateway
+import com.androidremote.data.transport.AndroidUsbEsp32HostBridge
 import com.androidremote.data.transport.BluetoothHidTransport
 import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.RemoteTransport
+import com.androidremote.data.transport.UsbEsp32HidTransport
 import com.androidremote.data.transport.WifiTcpTransport
+import com.androidremote.data.usb.AndroidUsbCh343Manager
 import com.androidremote.ui.AppLocaleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +56,8 @@ class RemoteConnectionService : Service() {
         val wifiTransport: WifiTcpTransport get() = this@RemoteConnectionService.wifiTransport
         val usbTransport: WifiTcpTransport get() = this@RemoteConnectionService.usbTransport
         val bluetoothTransport: BluetoothHidTransport get() = this@RemoteConnectionService.bluetoothTransport
+        val usbEsp32HidTransport: UsbEsp32HidTransport get() = this@RemoteConnectionService.usbEsp32HidTransport
+        val usbEsp32Ch343Manager: AndroidUsbCh343Manager get() = this@RemoteConnectionService.usbEsp32Manager
     }
 
     private val binder = LocalBinder()
@@ -62,6 +67,8 @@ class RemoteConnectionService : Service() {
     private lateinit var wifiTransport: WifiTcpTransport
     private lateinit var usbTransport: WifiTcpTransport
     private lateinit var bluetoothTransport: BluetoothHidTransport
+    private lateinit var usbEsp32Manager: AndroidUsbCh343Manager
+    private lateinit var usbEsp32HidTransport: UsbEsp32HidTransport
     private lateinit var router: ActiveTransportRouter
 
     private var observeJob: Job? = null
@@ -108,12 +115,22 @@ class RemoteConnectionService : Service() {
             scope = mainScope
         )
 
+        usbEsp32Manager = AndroidUsbCh343Manager(applicationContext)
+        usbEsp32HidTransport = UsbEsp32HidTransport(
+            hostBridge = AndroidUsbEsp32HostBridge(usbEsp32Manager),
+            scope = ioScope
+        )
+        usbEsp32Manager.onDeviceDetached = { devName ->
+            usbEsp32HidTransport.onUsbDeviceDetached(devName)
+        }
+
         router = ActiveTransportRouter(
             wifiTransport = wifiTransport,
             bluetoothTransport = bluetoothTransport,
             scope = mainScope,
             initialChannel = ConnectionChannel.WIFI,
-            usbTransport = usbTransport
+            usbTransport = usbTransport,
+            usbEsp32HidTransport = usbEsp32HidTransport
         )
 
         createNotificationChannel()
@@ -126,6 +143,7 @@ class RemoteConnectionService : Service() {
         when (intent?.action) {
             ACTION_CONNECT -> handleConnectWifi(intent)
             ACTION_CONNECT_USB -> handleConnectUsb(intent)
+            ACTION_CONNECT_USB_ESP32 -> handleConnectUsbEsp32()
             ACTION_CONNECT_BLUETOOTH -> handleConnectBluetooth(intent)
             ACTION_PREPARE_BLUETOOTH -> handlePrepareBluetooth()
             ACTION_DISCONNECT -> {
@@ -144,6 +162,21 @@ class RemoteConnectionService : Service() {
     }
 
     private var isPreparingBluetooth = false
+
+    private fun handleConnectUsbEsp32() {
+        isPreparingBluetooth = false
+        pcName = "ESP32-S3 HID"
+        router.switchChannelSafely(ConnectionChannel.USB_ESP32_HID)
+        val locCtx = AppLocaleHelper.localizedContext(this)
+        if (!promoteToForeground(buildNotification(locCtx.getString(R.string.notif_connecting, "ESP32-S3 HID")))) {
+            stopSelf()
+            return
+        }
+        releaseWifiLock()
+        val current = router.connectionState.value
+        usbEsp32HidTransport.connect(host = "esp32-ch343", port = 0)
+        startObserving(ignoreInitial = current)
+    }
 
     private fun handlePrepareBluetooth() {
         router.switchChannelSafely(ConnectionChannel.BLUETOOTH)
@@ -489,6 +522,8 @@ class RemoteConnectionService : Service() {
         router.setHeldModifiers(0)
         wifiTransport.disconnect(isUserInitiated = false)
         usbTransport.disconnect(isUserInitiated = false)
+        usbEsp32HidTransport.disconnect(isUserInitiated = false)
+        usbEsp32Manager.close()
         bluetoothTransport.shutdown()
         ioScope.launch {
             delay(1000L)
@@ -504,6 +539,7 @@ class RemoteConnectionService : Service() {
 
         const val ACTION_CONNECT = "com.androidremote.action.CONNECT"
         const val ACTION_CONNECT_USB = "com.androidremote.action.CONNECT_USB"
+        const val ACTION_CONNECT_USB_ESP32 = "com.androidremote.action.CONNECT_USB_ESP32"
         const val ACTION_CONNECT_BLUETOOTH = "com.androidremote.action.CONNECT_BLUETOOTH"
         const val ACTION_PREPARE_BLUETOOTH = "com.androidremote.action.PREPARE_BLUETOOTH"
         const val ACTION_DISCONNECT = "com.androidremote.action.DISCONNECT"
@@ -559,6 +595,11 @@ class RemoteConnectionService : Service() {
             putExtra(EXTRA_MAX_INITIAL_ATTEMPTS, maxInitialAttempts)
             putExtra(EXTRA_CONNECT_TIMEOUT_MS, connectTimeoutMs)
         }
+
+        fun connectUsbEsp32Intent(context: Context): Intent =
+            Intent(context, RemoteConnectionService::class.java).apply {
+                action = ACTION_CONNECT_USB_ESP32
+            }
 
         fun connectUsbIntent(
             context: Context,

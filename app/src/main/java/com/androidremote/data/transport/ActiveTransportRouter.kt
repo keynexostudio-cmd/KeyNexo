@@ -23,7 +23,8 @@ class ActiveTransportRouter(
     private val bluetoothTransport: RemoteTransport,
     private val scope: CoroutineScope,
     initialChannel: ConnectionChannel = ConnectionChannel.WIFI,
-    private val usbTransport: RemoteTransport = wifiTransport
+    private val usbTransport: RemoteTransport = wifiTransport,
+    private val usbEsp32HidTransport: RemoteTransport? = null
 ) : RemoteTransport {
 
     private val switchLock = Any()
@@ -60,6 +61,7 @@ class ActiveTransportRouter(
     fun currentTransport(): RemoteTransport = when (_activeChannel.value) {
         ConnectionChannel.BLUETOOTH -> bluetoothTransport
         ConnectionChannel.USB_WINDOWS_RECEIVER -> usbTransport
+        ConnectionChannel.USB_ESP32_HID -> usbEsp32HidTransport ?: wifiTransport
         else -> wifiTransport
     }
 
@@ -205,6 +207,7 @@ class ActiveTransportRouter(
         fun sanitizeChannel(channel: ConnectionChannel): ConnectionChannel = when (channel) {
             ConnectionChannel.BLUETOOTH -> ConnectionChannel.BLUETOOTH
             ConnectionChannel.USB_WINDOWS_RECEIVER -> ConnectionChannel.USB_WINDOWS_RECEIVER
+            ConnectionChannel.USB_ESP32_HID -> ConnectionChannel.USB_ESP32_HID
             else -> ConnectionChannel.WIFI
         }
     }

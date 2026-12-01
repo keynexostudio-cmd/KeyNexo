@@ -16,7 +16,8 @@ enum class ConnectionChannel(val displayName: String, val requiresRoot: Boolean 
     WIFI(displayName = "Wi-Fi"),
     BLUETOOTH(displayName = "Bluetooth"),
     USB_ROOT_HID(displayName = "USB Directo (Root HID)", requiresRoot = true),
-    USB_WINDOWS_RECEIVER(displayName = "USB (Receptor Windows)", requiresRoot = false)
+    USB_WINDOWS_RECEIVER(displayName = "USB (Receptor Windows)", requiresRoot = false),
+    USB_ESP32_HID(displayName = "ESP32-S3 — USB HID directo", requiresRoot = false)
 }
 
 /**

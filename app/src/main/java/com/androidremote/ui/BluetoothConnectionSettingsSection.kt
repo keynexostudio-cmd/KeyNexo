@@ -110,6 +110,14 @@ fun ConnectionTransportSelectorCard(
                 enabled = true,
                 onClick = { onSelectChannel(ConnectionChannel.USB_WINDOWS_RECEIVER) }
             )
+
+            TransportOptionRow(
+                title = "ESP32-S3 — USB HID directo",
+                description = "Experimental: USB OTG directo a CH343 -> ESP32-S3 USB HID nativo sin receptor Windows.",
+                selected = selectedChannel == ConnectionChannel.USB_ESP32_HID,
+                enabled = true,
+                onClick = { onSelectChannel(ConnectionChannel.USB_ESP32_HID) }
+            )
         }
     }
 }

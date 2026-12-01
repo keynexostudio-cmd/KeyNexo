@@ -33,6 +33,8 @@ import com.androidremote.data.transport.PingState
 import com.androidremote.data.transport.RemoteInputStatus
 import com.androidremote.data.transport.RemoteTransport
 import com.androidremote.data.transport.UsbAutoReconnectController
+import com.androidremote.data.transport.UsbEsp32HidTransport
+import com.androidremote.data.transport.UsbEsp32TransportStats
 import com.androidremote.data.usb.AndroidUsbCh343Manager
 import com.androidremote.data.usb.UsbHostCh343UiSnapshot
 import com.androidremote.data.transport.UsbAutoReconnectStatus
@@ -169,6 +171,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val wifiTransportRef = MutableStateFlow<WifiTcpTransport?>(null)
     private val usbTransportRef = MutableStateFlow<WifiTcpTransport?>(null)
     private val bluetoothTransportRef = MutableStateFlow<BluetoothHidTransport?>(null)
+    private val usbEsp32HidTransportRef = MutableStateFlow<UsbEsp32HidTransport?>(null)
+    private val _usbEsp32TransportStats = MutableStateFlow(UsbEsp32TransportStats())
+    val usbEsp32TransportStats: StateFlow<UsbEsp32TransportStats> = _usbEsp32TransportStats.asStateFlow()
     private val touchProcTelemetry = TouchAndProcessorTelemetry()
     private val scrollGestureTelemetry = ScrollPipelineTelemetry()
     private val speedStageABTelemetry = SpeedBucketedTelemetry()
@@ -205,6 +210,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             wifiTransportRef.value = binder?.wifiTransport
             usbTransportRef.value = binder?.usbTransport
             bluetoothTransportRef.value = bt
+            val esp32 = binder?.usbEsp32HidTransport
+            esp32?.keyboardLayout = _hidKeyboardLayout.value
+            usbEsp32HidTransportRef.value = esp32
             router?.switchChannelSafely(_selectedChannel.value)
             bt?.refreshDiagnostics()
             transportRef.value = binder?.transport
@@ -214,6 +222,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             routerRef.value = null
             usbTransportRef.value = null
             bluetoothTransportRef.value = null
+            usbEsp32HidTransportRef.value = null
             transportRef.value = null
         }
     }
@@ -628,7 +637,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                             else -> {
                                                 if (_selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER) {
                                                     usbAutoReconnectController.onUnexpectedDisconnect()
-                                                } else if (droppedFromConnected || (autoConnectJob?.isActive != true && !lastAttemptWasAutoConnect)) {
+                                                } else if (_selectedChannel.value != ConnectionChannel.USB_ESP32_HID &&
+                                                    (droppedFromConnected || (autoConnectJob?.isActive != true && !lastAttemptWasAutoConnect))
+                                                ) {
                                                     startReconnectSupervisorIfEligible(
                                                         transport = transport,
                                                         initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
@@ -639,7 +650,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                     } else if (state is ConnectionState.Disconnected && droppedFromConnected) {
                                         if (_selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER) {
                                             usbAutoReconnectController.onUnexpectedDisconnect()
-                                        } else {
+                                        } else if (_selectedChannel.value != ConnectionChannel.USB_ESP32_HID) {
                                             startReconnectSupervisorIfEligible(
                                                 transport = transport,
                                                 initialFailure = ReconnectFailureKind.GRACEFUL_SHUTDOWN
@@ -691,6 +702,16 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             false
         }
         registerNetworkCallback()
+        viewModelScope.launch {
+            usbEsp32HidTransportRef.collectLatest { esp32 ->
+                if (esp32 != null) {
+                    esp32.stats.collect { st ->
+                        _usbEsp32TransportStats.value = st
+                    }
+                }
+            }
+        }
+
         registerUsbSystemReceiver()
         usbAutoReconnectController.setChannelAndAutoReconnect(
             isUsbActive = _selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER,
@@ -741,7 +762,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun selectConnectionChannel(channel: ConnectionChannel) {
         if (channel != ConnectionChannel.WIFI &&
             channel != ConnectionChannel.BLUETOOTH &&
-            channel != ConnectionChannel.USB_WINDOWS_RECEIVER
+            channel != ConnectionChannel.USB_WINDOWS_RECEIVER &&
+            channel != ConnectionChannel.USB_ESP32_HID
         ) return
         if (_selectedChannel.value == channel) return
 
@@ -776,6 +798,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (channel == ConnectionChannel.USB_WINDOWS_RECEIVER) {
             refreshUsbInterfaceStatus()
             usbAutoReconnectController.onNetworkSignal()
+        }
+        if (channel == ConnectionChannel.USB_ESP32_HID) {
+            startUsbEsp32Ch343Detection()
+            usbEsp32HidTransportRef.value?.refreshDeviceInfo()
         }
     }
 
@@ -813,7 +839,30 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         _hidKeyboardLayout.value = layout
         btTrustStore.setKeyboardLayout(layout)
         bluetoothTransportRef.value?.setKeyboardLayout(layout)
+        usbEsp32HidTransportRef.value?.keyboardLayout = layout
         _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
+    }
+
+    fun connectUsbEsp32Hid() {
+        if (_selectedChannel.value != ConnectionChannel.USB_ESP32_HID) {
+            selectConnectionChannel(ConnectionChannel.USB_ESP32_HID)
+        }
+        usbEsp32Ch343Manager.startListening()
+        val intent = RemoteConnectionService.connectUsbEsp32Intent(appContext)
+        ContextCompat.startForegroundService(appContext, intent)
+    }
+
+    fun disconnectUsbEsp32Hid() {
+        usbEsp32HidTransportRef.value?.disconnect(isUserInitiated = true)
+            ?: transportRef.value?.disconnect(isUserInitiated = true)
+    }
+
+    fun refreshUsbEsp32HidStatus() {
+        usbEsp32HidTransportRef.value?.requestStatusRefresh()
+    }
+
+    fun sendUsbEsp32HidPing() {
+        usbEsp32HidTransportRef.value?.sendPing()
     }
 
     fun updateHidReportFrequency(frequency: HidReportFrequency) {
@@ -3906,6 +3955,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         fun parsePersistedChannel(raw: String?): ConnectionChannel = when (raw?.trim()?.uppercase()) {
             ConnectionChannel.BLUETOOTH.name -> ConnectionChannel.BLUETOOTH
             ConnectionChannel.USB_WINDOWS_RECEIVER.name -> ConnectionChannel.USB_WINDOWS_RECEIVER
+            ConnectionChannel.USB_ESP32_HID.name -> ConnectionChannel.USB_ESP32_HID
             else -> ConnectionChannel.WIFI
         }
         private const val KEY_IP = "wifi_ip"

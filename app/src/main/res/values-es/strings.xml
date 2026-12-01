@@ -32,6 +32,7 @@
     <string name="channel_bluetooth">Bluetooth</string>
     <string name="channel_usb_root_hid">USB Directo (Root HID)</string>
     <string name="channel_usb_windows_receiver">USB (Receptor Windows)</string>
+    <string name="channel_usb_esp32_hid">ESP32-S3 — USB HID directo</string>
 
     <string name="conn_discovery_title">Descubrimiento Automático en Red</string>
     <string name="conn_discovery_searching_btn">BUSCANDO PC…</string>

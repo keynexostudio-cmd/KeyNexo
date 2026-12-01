@@ -343,6 +343,9 @@ class AndroidUsbCh343Manager(
 
     private val receiverRegistered = AtomicBoolean(false)
 
+    @Volatile
+    var onDeviceDetached: ((String) -> Unit)? = null
+
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val action = intent?.action ?: return
@@ -382,6 +385,7 @@ class AndroidUsbCh343Manager(
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     val device = extractUsbDevice(intent)
                     if (device != null && isCh343(device)) {
+                        onDeviceDetached?.invoke(device.deviceName)
                         val remaining = findMatchingCh343DeviceInfo()
                         _snapshot.value = _snapshot.value.copy(
                             detectedDevice = remaining,

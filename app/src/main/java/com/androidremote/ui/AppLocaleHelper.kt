@@ -159,4 +159,5 @@ fun ConnectionChannel.labelRes(): Int = when (this) {
     ConnectionChannel.BLUETOOTH -> R.string.channel_bluetooth
     ConnectionChannel.USB_ROOT_HID -> R.string.channel_usb_root_hid
     ConnectionChannel.USB_WINDOWS_RECEIVER -> R.string.channel_usb_windows_receiver
+    ConnectionChannel.USB_ESP32_HID -> R.string.channel_usb_esp32_hid
 }

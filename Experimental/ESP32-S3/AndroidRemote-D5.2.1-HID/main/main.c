@@ -292,8 +292,25 @@ static void uart_command_task(void *arg)
     char reply[128];
 
     while (1) {
-        int n = uart_read_bytes(AR_UART_PORT, rx_chunk, sizeof(rx_chunk), pdMS_TO_TICKS(100));
+        // Phase D.5.3.2: First-byte-then-drain receive strategy.
+        // In ESP-IDF 5.4.4, uart_read_bytes(port, buf, 64, 100ms) loops until all 64 bytes arrive
+        // or the full 100ms timeout expires, adding ~100ms latency to every short newline command.
+        // Reading 1 byte with a 100ms timeout blocks cleanly with zero busy-wait when idle (keeping
+        // the 30s held-input watchdog active) and wakes immediately when the first byte arrives;
+        // then we drain any already-buffered bytes (bounded to rx_chunk) with a 0-tick timeout.
+        int n = uart_read_bytes(AR_UART_PORT, rx_chunk, 1, pdMS_TO_TICKS(100));
         if (n > 0) {
+            size_t buffered = 0;
+            if (uart_get_buffered_data_len(AR_UART_PORT, &buffered) == ESP_OK && buffered > 0) {
+                size_t extra_req = buffered;
+                if (extra_req > (sizeof(rx_chunk) - (size_t)n)) {
+                    extra_req = sizeof(rx_chunk) - (size_t)n;
+                }
+                int extra = uart_read_bytes(AR_UART_PORT, rx_chunk + n, extra_req, 0);
+                if (extra > 0) {
+                    n += extra;
+                }
+            }
             s_last_uart_activity_us = esp_timer_get_time();
             for (int i = 0; i < n; i++) {
                 char c = (char)rx_chunk[i];

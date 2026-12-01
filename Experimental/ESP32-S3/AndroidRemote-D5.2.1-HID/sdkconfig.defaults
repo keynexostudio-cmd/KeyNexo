@@ -1,0 +1,21 @@
+# AndroidRemote Phase D.5.2.1 — ESP32-S3-WROOM-1 (N16R8) defaults
+# Verify real flash/PSRAM on your physical board via: esptool.py --port COM5 flash_id
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# Flash (16 MB for N16 variant; change to 8MB/4MB if flash_id reports otherwise)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+
+# Octal PSRAM (8 MB for R8 variant; disable if board lacks Octal PSRAM)
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+# TinyUSB composite HID (1 HID interface carrying Keyboard + Mouse via Report IDs)
+CONFIG_TINYUSB_HID_COUNT=1
+
+# Keep UART0 (CH343) available for serial command protocol; reduce boot log noise
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y

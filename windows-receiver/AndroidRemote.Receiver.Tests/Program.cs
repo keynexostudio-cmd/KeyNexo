@@ -94,6 +94,11 @@ internal static class Program
         await RunTestAsync("D5122-U3: Live process capability query runs safely without requiring elevation", TestD5122_U3_LiveCapabilityQueryAsync);
         await RunTestAsync("D5122-U4: BrokerInstallationValidator rejects portable/staging paths fail-closed", TestD5122_U4_BrokerValidatorFailClosedAsync);
 
+        // Phase D.5.1.2.3 — Secure Input Service PoC tests
+        await RunTestAsync("D5123-S1: BrokerIpcProtocol parses MOD, marks essential cleanup and rejects arbitrary commands", TestD5123_S1_BrokerModifierProtocolAsync);
+        await RunTestAsync("D5123-S2: DesktopSwitchingInputInjector runs allowlisted input on windowless worker and disposes cleanly", TestD5123_S2_DesktopSwitchingInjectorAsync);
+        await RunTestAsync("D5123-S3: WindowsInputServiceStatus queries SCM safely under standard user privileges", TestD5123_S3_ServiceStatusReadOnlyAsync);
+
         Console.WriteLine();
         Console.WriteLine($"=== SUMMARY: PASSED={_passed}, FAILED={_failed}, TOTAL={_passed + _failed} ===");
         return _failed == 0 ? 0 : 1;
@@ -1672,6 +1677,42 @@ internal static class Program
             requireAclCheck: false);
         AssertTrue(!res.IsValid, "Portable/staging path must be rejected fail-closed");
         AssertEqual("UNTRUSTED_DIRECTORY", res.ReasonCode, "Reason code must be UNTRUSTED_DIRECTORY");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD5123_S1_BrokerModifierProtocolAsync()
+    {
+        AssertTrue(AndroidRemote.InputCore.Ipc.BrokerIpcProtocol.TryParseCommand("MOD|1|42|5", out var cmd, out _), "Valid MOD command must parse");
+        AssertEqual(AndroidRemote.InputCore.Ipc.BrokerCommandKind.SetHeldModifiers, cmd.Kind, "Command kind must be SetHeldModifiers");
+        AssertEqual(5, cmd.ModifierMask, "Modifier mask 5 (Ctrl+Shift)");
+        AssertTrue(AndroidRemote.InputCore.Ipc.BrokerIpcProtocol.IsEssentialCleanupCommand(cmd.Kind, cmd.ButtonOp), "MOD must bypass rate limit to prevent stuck keys");
+
+        AssertTrue(!AndroidRemote.InputCore.Ipc.BrokerIpcProtocol.TryParseCommand("MOD|2|42|99", out _, out var errRange), "Out-of-range mask rejected");
+        AssertEqual("INVALID_MODIFIER", errRange, "Range error code");
+
+        AssertTrue(!AndroidRemote.InputCore.Ipc.BrokerIpcProtocol.TryParseCommand("EXEC|3|42|cmd.exe", out _, out var errExec), "Arbitrary EXEC command must be rejected");
+        AssertEqual("UNKNOWN_COMMAND", errExec, "Unknown command rejected fail-closed");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD5123_S2_DesktopSwitchingInjectorAsync()
+    {
+        var sim = new SimulatedInputInjector();
+        using var switching = new DesktopSwitchingInputInjector(sim);
+        var moveRes = switching.MoveCursorRelative(10, -5);
+        AssertTrue(moveRes.FullSuccess, "Move through windowless desktop-switching worker must succeed");
+        AssertEqual(1, sim.MoveCount, "Inner injector received exactly 1 move");
+
+        var keyRes = switching.SendKeySteps(new[] { new KeyStrokeStep(0x11, KeyUp: false, Extended: false) });
+        AssertTrue(keyRes.FullSuccess, "Key step through worker must succeed");
+        AssertEqual(1, sim.KeyEvents.Count, "Inner injector received key step");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestD5123_S3_ServiceStatusReadOnlyAsync()
+    {
+        var snap = AndroidRemote.InputCore.Ipc.WindowsInputServiceStatus.QueryStatus();
+        AssertTrue(!snap.IsInstalled || snap.RawServiceState >= 0, "Read-only SCM query must execute without throwing under standard user");
         return Task.CompletedTask;
     }
 }

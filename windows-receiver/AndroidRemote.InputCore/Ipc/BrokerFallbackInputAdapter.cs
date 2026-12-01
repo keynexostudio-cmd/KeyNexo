@@ -341,6 +341,15 @@ public sealed class BrokerFallbackInputAdapter : IDisposable
     {
         lock (_backendGate)
         {
+            win32Error = 0;
+            if (_activeBackend == ActiveInputBackend.ElevatedBroker && _brokerClient is not null)
+            {
+                BrokerCallResult res = _brokerClient.SetHeldModifiers(sessionId, modifierMask);
+                win32Error = res.Win32Error;
+                if (res.Outcome == BrokerCallOutcome.Succeeded) return true;
+                if (res.Outcome == BrokerCallOutcome.ConfirmedRejected) return false;
+                FallbackToStandardLocked($"MOD {modifierMask} -> {res.Outcome}", unresolvedCleanup: modifierMask != 0 || _brokerTrackedHeldButtons.Count > 0);
+            }
             return _standardCoordinator.SetHeldModifiers(sessionId, modifierMask, out win32Error);
         }
     }

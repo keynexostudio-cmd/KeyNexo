@@ -22,7 +22,8 @@ public sealed record BrokerServerOptions(
     string ExpectedBrokerExePath,
     string ExpectedReceiverExePath,
     TimeSpan AuthTimeout,
-    int MaxCommandsPerSecond = BrokerIpcProtocol.DefaultMaxCommandsPerSecond);
+    int MaxCommandsPerSecond = BrokerIpcProtocol.DefaultMaxCommandsPerSecond,
+    bool AllowSecureDesktop = false);
 
 /// <summary>
 /// Servidor local de Named Pipe del InputBroker (Fase D.2.2).
@@ -111,7 +112,7 @@ public sealed class BrokerPipeServer : IDisposable
                 return receiverCheck;
             }
 
-            if (!_clientVerifier.IsInteractiveDefaultDesktop(out string desktopName))
+            if (!_options.AllowSecureDesktop && !_clientVerifier.IsInteractiveDefaultDesktop(out string desktopName))
             {
                 return new DeploymentValidationResult(
                     false,
@@ -487,20 +488,22 @@ public sealed class BrokerPipeServer : IDisposable
 
             case BrokerCommandKind.VirtualKey:
             {
-                if (!WindowsKeyboardInjector.TryBuildVirtualKeySteps(cmd.TextPayload ?? string.Empty, cmd.ModifierMask, out KeyStrokeStep[] steps))
-                {
-                    return $"ERR|{cmd.SequenceNumber}|INVALID_KEY";
-                }
-                bool ok = _inputCoordinator.SendKeySequence(
+                bool ok = _inputCoordinator.SendVirtualKeyWithHeldAwareness(
                     cmd.RemoteSessionId,
-                    steps,
-                    $"BROKER_KEY {cmd.TextPayload} (mod={cmd.ModifierMask})",
-                    out uint accepted,
-                    out uint expected,
+                    cmd.TextPayload ?? string.Empty,
+                    cmd.ModifierMask,
                     out int err);
                 return ok
-                    ? $"OK|{cmd.SequenceNumber}|{accepted}|{expected}|0"
-                    : $"FAIL|{cmd.SequenceNumber}|{accepted}|{expected}|{err}";
+                    ? $"OK|{cmd.SequenceNumber}|2|2|0"
+                    : $"FAIL|{cmd.SequenceNumber}|0|2|{err}";
+            }
+
+            case BrokerCommandKind.SetHeldModifiers:
+            {
+                bool ok = _inputCoordinator.SetHeldModifiers(cmd.RemoteSessionId, cmd.ModifierMask, out int err);
+                return ok
+                    ? $"OK|{cmd.SequenceNumber}|1|1|0"
+                    : $"FAIL|{cmd.SequenceNumber}|0|1|{err}";
             }
 
             case BrokerCommandKind.Action:

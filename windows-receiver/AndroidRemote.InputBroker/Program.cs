@@ -35,7 +35,24 @@ internal static class Program
             return 3;
         }
 
-        // En Fase D.2.2 no se habilita autorización desatendida ni integración en producción.
+        // Modos de servicio explícitos (Fase D.5.1.2.3): solo bajo instalación protegida en Program Files y cuenta SYSTEM
+        if (args.Any(a => a.Equals("--service", StringComparison.OrdinalIgnoreCase)))
+        {
+            return WindowsInputServiceHost.RunAsScmService();
+        }
+
+        if (args.Any(a => a.Equals("--session-worker", StringComparison.OrdinalIgnoreCase)))
+        {
+            int sessionId = 0;
+            int idx = Array.FindIndex(args, a => a.Equals("--session", StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0 && idx + 1 < args.Length)
+            {
+                int.TryParse(args[idx + 1], out sessionId);
+            }
+            return WindowsInputServiceHost.RunSessionWorker(sessionId);
+        }
+
+        // Sin bandera de servicio explícita ni concesión de autorización activa: fallar cerrado (fail-closed)
         Console.Error.WriteLine("[BROKER_SEGURIDAD] Sin concesión de autorización explícita activa. Abortando en modo seguro (fail-closed).");
         return 4;
     }

@@ -1004,28 +1004,32 @@ public sealed class MainConfigForm : Form, IMessageFilter
     private void RefreshAdvancedControlStatusUi()
     {
         if (_lblAdvControlStatus is null) return;
+        var svc = AndroidRemote.InputCore.Ipc.WindowsInputServiceStatus.QueryStatus();
         var cap = AndroidRemote.Receiver.Input.WindowsDesktopContextHelper.QueryCurrentProcessCapability(
             isServiceInstalledAndAuthorized: false);
-        string stateLabel = cap.CapabilityState switch
+
+        string svcState = (svc.IsInstalled, svc.IsRunning) switch
         {
-            AndroidRemote.Receiver.Input.AdvancedControlCapabilityState.SecureDesktopSupported =>
-                _language == UiLanguage.Spanish ? "Escritorio seguro compatible" : "Secure desktop supported",
-            AndroidRemote.Receiver.Input.AdvancedControlCapabilityState.ElevatedAppsAvailable =>
-                _language == UiLanguage.Spanish
-                    ? "Aplicaciones elevadas disponibles · Escritorio seguro UAC no disponible (requiere servicio SYSTEM o HID nativo)"
-                    : "Elevated applications available · UAC secure desktop unavailable (requires SYSTEM service or native HID)",
-            AndroidRemote.Receiver.Input.AdvancedControlCapabilityState.SecureDesktopUnavailable =>
-                _language == UiLanguage.Spanish ? "Escritorio seguro no disponible" : "Secure desktop unavailable",
-            AndroidRemote.Receiver.Input.AdvancedControlCapabilityState.UserAuthorizationRequired =>
-                _language == UiLanguage.Spanish ? "Autorización de usuario requerida" : "User authorization required",
-            _ => _language == UiLanguage.Spanish
-                ? "Control estándar · Escritorio seguro UAC no disponible"
-                : "Standard control · UAC secure desktop unavailable"
+            (true, true) => _language == UiLanguage.Spanish ? "Servicio instalado y en ejecución" : "Service installed and running",
+            (true, false) => _language == UiLanguage.Spanish ? "Servicio instalado (detenido)" : "Service installed (stopped)",
+            _ => _language == UiLanguage.Spanish ? "Servicio no instalado" : "Service not installed"
         };
+
+        string secureDeskNote = svc.IsInstalled && svc.IsRunning
+            ? (_language == UiLanguage.Spanish
+                ? "Escritorio seguro UAC: servicio activo (pendiente de validación física)"
+                : "UAC secure desktop: service active (physical validation required)")
+            : (_language == UiLanguage.Spanish
+                ? "Escritorio seguro UAC: no disponible"
+                : "UAC secure desktop: unavailable");
+
         string desktop = string.IsNullOrWhiteSpace(cap.RawDesktopName) ? "Default" : cap.RawDesktopName;
-        _lblAdvControlStatus.Text = _language == UiLanguage.Spanish
-            ? $"Estado: {stateLabel} (Escritorio actual: {desktop})"
-            : $"Status: {stateLabel} (Current desktop: {desktop})";
+        string elevatedLabel = cap.CanControlElevatedApps
+            ? (_language == UiLanguage.Spanish ? "Apps elevadas: disponibles" : "Elevated apps: available")
+            : (_language == UiLanguage.Spanish ? "Control estándar" : "Standard control");
+
+        _lblAdvControlStatus.Text =
+            $"{svcState} · {elevatedLabel} · {secureDeskNote} (Desktop: {desktop})";
     }
 
     private bool _updatingStartupToggles;

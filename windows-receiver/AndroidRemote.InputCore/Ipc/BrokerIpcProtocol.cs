@@ -66,7 +66,8 @@ public static class BrokerIpcProtocol
     /// </summary>
     public static bool IsEssentialCleanupCommand(BrokerCommandKind kind, BrokerButtonOp buttonOp) =>
         kind is BrokerCommandKind.EndSession or BrokerCommandKind.ReleaseAll or BrokerCommandKind.Ping ||
-        (kind == BrokerCommandKind.Button && buttonOp == BrokerButtonOp.Up);
+        (kind == BrokerCommandKind.Button && buttonOp == BrokerButtonOp.Up) ||
+        kind == BrokerCommandKind.SetHeldModifiers;
 
     /// <summary>
     /// Segmenta texto Unicode respetando límites de bytes UTF-8 sin cortar jamás pares sustitutos
@@ -237,6 +238,16 @@ public static class BrokerIpcProtocol
                 command = new BrokerCommand(BrokerCommandKind.VirtualKey, seq, remoteSessionId, TextPayload: keyCode, ModifierMask: modMask);
                 return true;
 
+            case "MOD":
+                if (parts.Length != 4 || remoteSessionId <= 0) { errorCode = "MALFORMED"; return false; }
+                if (!TryParseBoundedInt(parts[3], MinModifierMask, MaxModifierMask, out int heldModMask))
+                {
+                    errorCode = "INVALID_MODIFIER";
+                    return false;
+                }
+                command = new BrokerCommand(BrokerCommandKind.SetHeldModifiers, seq, remoteSessionId, ModifierMask: heldModMask);
+                return true;
+
             case "ACTION":
                 if (parts.Length != 4 || remoteSessionId <= 0) { errorCode = "MALFORMED"; return false; }
                 string action = parts[3].Trim().ToUpperInvariant();
@@ -346,6 +357,7 @@ public enum BrokerCommandKind
     Scroll,
     Button,
     VirtualKey,
+    SetHeldModifiers,
     Action,
     UnicodeText
 }

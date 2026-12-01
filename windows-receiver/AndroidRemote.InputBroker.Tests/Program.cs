@@ -261,6 +261,7 @@ internal static class Program
         public BrokerCallResult ScrollVertical(long id, int dy) => Make();
         public BrokerCallResult MouseButtonOp(long id, MouseButton b, BrokerButtonOp op) => Make();
         public BrokerCallResult SendVirtualKey(long id, string k, int m) => Make();
+        public BrokerCallResult SetHeldModifiers(long id, int m) => Make();
         public BrokerCallResult SendAction(long id, string a) => Make();
         public BrokerCallResult SendUnicodeText(long id, string t) => Make();
         public void Dispose() { IsConnected = false; }

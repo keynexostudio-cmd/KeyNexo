@@ -30,6 +30,7 @@ public interface IBrokerInputClient : IDisposable
     BrokerCallResult ScrollVertical(long remoteSessionId, int wheelDelta);
     BrokerCallResult MouseButtonOp(long remoteSessionId, MouseButton button, BrokerButtonOp op);
     BrokerCallResult SendVirtualKey(long remoteSessionId, string keyCode, int modifierMask);
+    BrokerCallResult SetHeldModifiers(long remoteSessionId, int modifierMask);
     BrokerCallResult SendAction(long remoteSessionId, string actionCode);
     BrokerCallResult SendUnicodeText(long remoteSessionId, string text);
 }
@@ -184,6 +185,9 @@ public sealed class BrokerPipeClient : IBrokerInputClient
 
     public BrokerCallResult SendVirtualKey(long remoteSessionId, string keyCode, int modifierMask) =>
         SendCommand($"KEY|{{SEQ}}|{remoteSessionId}|{keyCode}|{modifierMask}", expectedCount: 2);
+
+    public BrokerCallResult SetHeldModifiers(long remoteSessionId, int modifierMask) =>
+        SendCommand($"MOD|{{SEQ}}|{remoteSessionId}|{modifierMask & 0x0F}", expectedCount: 1);
 
     public BrokerCallResult SendAction(long remoteSessionId, string actionCode) =>
         SendCommand($"ACTION|{{SEQ}}|{remoteSessionId}|{actionCode}", expectedCount: 4);

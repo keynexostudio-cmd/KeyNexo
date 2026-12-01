@@ -304,6 +304,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val adaptiveTouchConfig: StateFlow<AdaptiveTouchConfig> = _adaptiveTouchConfig.asStateFlow()
     private val _spacebarCaretConfig = MutableStateFlow(loadSpacebarCaretConfigFromPrefs())
     val spacebarCaretConfig: StateFlow<SpacebarCaretConfig> = _spacebarCaretConfig.asStateFlow()
+
+    private val _keepModifiersOnAppSwitch = MutableStateFlow(
+        prefs.getBoolean(KEY_KEEP_MODIFIERS_ON_APP_SWITCH, true)
+    )
+    val keepModifiersOnAppSwitch: StateFlow<Boolean> = _keepModifiersOnAppSwitch.asStateFlow()
+
+    private val _activeHeldModifierMask = MutableStateFlow(0)
+    val activeHeldModifierMask: StateFlow<Int> = _activeHeldModifierMask.asStateFlow()
     private val adaptiveTouchOffsetModel = AdaptiveTouchOffsetModel(
         initialSerialized = prefs.getString(KEY_ADAPTIVE_TOUCH_OFFSETS, "").orEmpty(),
         onPersist = { serialized ->
@@ -656,6 +664,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                         launch {
                             bluetoothTransportRef.collectLatest { bt ->
                                 bt?.diagnostics?.collect { _bluetoothDiagnostics.value = it }
+                            }
+                        }
+                        launch {
+                            routerRef.collectLatest { router ->
+                                router?.heldModifierMask?.collect { mask ->
+                                    _activeHeldModifierMask.value = mask
+                                    modifierStateModel.syncFromMask(mask)
+                                }
                             }
                         }
                     }
@@ -3164,10 +3180,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         publishPredictionState(predictionCoordinator.updateShiftMode(mode))
     }
 
+    fun updateKeepModifiersOnAppSwitch(enabled: Boolean) {
+        _keepModifiersOnAppSwitch.value = enabled
+        prefs.edit().putBoolean(KEY_KEEP_MODIFIERS_ON_APP_SWITCH, enabled).apply()
+    }
+
     /**
      * Synchronizes held physical modifiers (Ctrl/Shift/Alt/Win) with the active transport
-     * (Phase D.5.1.2). Deduplicated via [ModifierStateModel] so duplicate press/release events
-     * are never emitted.
+     * (Phase D.5.1.2 / D.5.1.2.1). Deduplicated via [ModifierStateModel] and [ActiveTransportRouter]
+     * so Activity recreation or recomposition never emits duplicate press/release events.
      */
     fun onKeyboardHeldModifiersChanged(modifierMask: Int) {
         val transport = transportRef.value ?: return
@@ -3860,6 +3881,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_USB_IP = "usb_ip"
         private const val KEY_USB_PORT = "usb_port"
         private const val KEY_USB_AUTO_RECONNECT = "usb_auto_reconnect"
+        private const val KEY_KEEP_MODIFIERS_ON_APP_SWITCH = "keep_modifiers_on_app_switch"
         private const val KEY_AUTO_RECONNECT = "wifi_auto_reconnect"
         private const val DEFAULT_IP = "192.168.1.100"
         private const val DEFAULT_PORT = "45678"

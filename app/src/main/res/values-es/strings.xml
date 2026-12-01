@@ -552,4 +552,6 @@
     <string name="usb_auto_status_paused">Reconexión automática pausada tras desconexión manual.</string>
     <string name="usb_win_routing_info_title">Preferencia de internet e inicio en Windows</string>
     <string name="usb_win_routing_info_desc">Configura la prioridad del Wi-Fi del hogar (con USB como respaldo) y el inicio automático con Windows directamente en el receptor de Windows. Android no modifica rutas de Windows sin aprobación local en el PC.</string>
+    <string name="kb_keep_modifiers_app_switch_label">Conservar teclas especiales al cambiar de aplicación</string>
+    <string name="kb_keep_modifiers_app_switch_desc">Mantiene activas Ctrl, Shift, Alt y Win durante cambios temporales de ventana o modo una mano de Android mientras la conexión siga activa.</string>
 </resources>

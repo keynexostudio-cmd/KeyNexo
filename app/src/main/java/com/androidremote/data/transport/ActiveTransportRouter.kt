@@ -46,6 +46,11 @@ class ActiveTransportRouter(
     private val _lastDisconnectWasManual = MutableStateFlow(false)
     override val lastDisconnectWasManual: StateFlow<Boolean> = _lastDisconnectWasManual.asStateFlow()
 
+    // Authoritative session-scoped held modifier bitmask (Phase D.5.1.2.1):
+    // survives Activity recreation, Compose recomposition, one-handed mode, and temporary app switches.
+    private val _heldModifierMask = MutableStateFlow(0)
+    val heldModifierMask: StateFlow<Int> = _heldModifierMask.asStateFlow()
+
     private var mirrorJobs: List<Job> = emptyList()
 
     init {
@@ -75,11 +80,14 @@ class ActiveTransportRouter(
             outgoing.abortPendingRecovery()
             outgoing.discardPendingScrollBatch()
             if (outgoing.connectionState.value is ConnectionState.Connected) {
-                outgoing.setHeldModifiers(0)
+                if (_heldModifierMask.value != 0) {
+                    outgoing.setHeldModifiers(0)
+                }
                 outgoing.sendMouseButton(MouseButton.LEFT, MouseButtonAction.UP)
                 outgoing.sendMouseButton(MouseButton.RIGHT, MouseButtonAction.UP)
                 outgoing.sendMouseButton(MouseButton.MIDDLE, MouseButtonAction.UP)
             }
+            _heldModifierMask.value = 0
             if (outgoing.connectionState.value !is ConnectionState.Disconnected) {
                 outgoing.disconnect(isUserInitiated = true)
             }
@@ -112,6 +120,13 @@ class ActiveTransportRouter(
     }
 
     override fun disconnect(isUserInitiated: Boolean) {
+        synchronized(switchLock) {
+            val target = currentTransport()
+            if (target.connectionState.value is ConnectionState.Connected && _heldModifierMask.value != 0) {
+                target.setHeldModifiers(0)
+            }
+            _heldModifierMask.value = 0
+        }
         currentTransport().disconnect(isUserInitiated)
     }
 
@@ -148,18 +163,38 @@ class ActiveTransportRouter(
     }
 
     override fun setHeldModifiers(modifierMask: Int) {
-        currentTransport().setHeldModifiers(modifierMask)
+        val sanitized = modifierMask and 0x0F
+        synchronized(switchLock) {
+            if (_heldModifierMask.value == sanitized) return
+            val target = currentTransport()
+            if (target.connectionState.value !is ConnectionState.Connected) {
+                _heldModifierMask.value = 0
+                return
+            }
+            _heldModifierMask.value = sanitized
+            target.setHeldModifiers(sanitized)
+        }
     }
 
     private fun attachMirrorCollectors(target: RemoteTransport) {
         mirrorJobs.forEach { it.cancel() }
         _connectionState.value = target.connectionState.value
+        if (target.connectionState.value !is ConnectionState.Connected) {
+            _heldModifierMask.value = 0
+        }
         _pingState.value = target.pingState.value
         _remoteInputStatus.value = target.remoteInputStatus.value
         _lastDisconnectWasManual.value = target.lastDisconnectWasManual.value
 
         mirrorJobs = listOf(
-            scope.launch { target.connectionState.collect { _connectionState.value = it } },
+            scope.launch {
+                target.connectionState.collect { st ->
+                    _connectionState.value = st
+                    if (st is ConnectionState.Disconnected || (st is ConnectionState.Error && !st.isRetrying)) {
+                        _heldModifierMask.value = 0
+                    }
+                }
+            },
             scope.launch { target.pingState.collect { _pingState.value = it } },
             scope.launch { target.remoteInputStatus.collect { _remoteInputStatus.value = it } },
             scope.launch { target.lastDisconnectWasManual.collect { _lastDisconnectWasManual.value = it } }

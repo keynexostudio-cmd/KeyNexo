@@ -486,6 +486,7 @@ class RemoteConnectionService : Service() {
         unregisterBluetoothReceiver()
         mainScope.cancel()
         releaseWifiLock()
+        router.setHeldModifiers(0)
         wifiTransport.disconnect(isUserInitiated = false)
         usbTransport.disconnect(isUserInitiated = false)
         bluetoothTransport.shutdown()

@@ -464,6 +464,7 @@ fun KeyboardSettingsSection(
     val adaptiveTouchConfig by viewModel.adaptiveTouchConfig.collectAsState()
     val adaptiveTouchSampleCount by viewModel.adaptiveTouchSampleCount.collectAsState()
     val spacebarCaretConfig by viewModel.spacebarCaretConfig.collectAsState()
+    val keepModifiersOnAppSwitch by viewModel.keepModifiersOnAppSwitch.collectAsState()
     val voiceDictationState by viewModel.voiceDictationState.collectAsState()
     val personalDictEnabled by viewModel.personalDictionaryEnabled.collectAsState()
     val autoLearningEnabled by viewModel.autoLearningEnabled.collectAsState()
@@ -598,6 +599,13 @@ fun KeyboardSettingsSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            SettingToggleRow(
+                label = stringResource(R.string.kb_keep_modifiers_app_switch_label),
+                description = stringResource(R.string.kb_keep_modifiers_app_switch_desc),
+                checked = keepModifiersOnAppSwitch,
+                onCheckedChange = viewModel::updateKeepModifiersOnAppSwitch
+            )
 
             SettingToggleRow(
                 label = stringResource(R.string.kb_spacebar_caret_label),

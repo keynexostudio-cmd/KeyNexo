@@ -552,4 +552,6 @@
     <string name="usb_auto_status_paused">Auto-reconnect paused after manual disconnect.</string>
     <string name="usb_win_routing_info_title">Windows Internet preference &amp; auto-start</string>
     <string name="usb_win_routing_info_desc">Configure home Wi-Fi Internet priority (with USB fallback) and Windows sign-in auto-start directly inside the Windows receiver. Android cannot modify Windows routes without local approval on the PC.</string>
+    <string name="kb_keep_modifiers_app_switch_label">Keep modifier keys active when switching apps</string>
+    <string name="kb_keep_modifiers_app_switch_desc">Preserves active Ctrl, Shift, Alt and Win keys across temporary Android window changes or one-handed mode while the connection remains alive.</string>
 </resources>

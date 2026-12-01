@@ -329,6 +329,8 @@ private fun AndroidRemoteRootScreen(
     val wordInspectionDialog by viewModel.wordInspectionDialog.collectAsState()
     val voiceDictationState by viewModel.voiceDictationState.collectAsState()
     val spacebarCaretConfig by viewModel.spacebarCaretConfig.collectAsState()
+    val activeHeldModifierMask by viewModel.activeHeldModifierMask.collectAsState()
+    val keepModifiersOnAppSwitch by viewModel.keepModifiersOnAppSwitch.collectAsState()
     val isConnected = connectionState is ConnectionState.Connected
 
     val activeSettingsSection = SettingsSection.fromTabId(lastSettingsTab)
@@ -378,6 +380,8 @@ private fun AndroidRemoteRootScreen(
                 onKeyboardTextInput = viewModel::onKeyboardTextInput,
                 onKeyboardVirtualKey = viewModel::onKeyboardVirtualKey,
                 onKeyboardHeldModifiersChanged = viewModel::onKeyboardHeldModifiersChanged,
+                sessionHeldModifierMask = activeHeldModifierMask,
+                keepModifiersOnAppSwitch = keepModifiersOnAppSwitch,
                 onTouchStart = viewModel::onTrackpadTouchStart,
                 onFingerMove = viewModel::onTrackpadFingerMove,
                 onTouchEnd = viewModel::onTrackpadTouchEnd,
@@ -830,6 +834,8 @@ private fun TrackpadWorkspaceView(
     onKeyboardTextInput: (String) -> Unit,
     onKeyboardVirtualKey: (String, Int) -> Unit,
     onKeyboardHeldModifiersChanged: (Int) -> Unit = {},
+    sessionHeldModifierMask: Int = 0,
+    keepModifiersOnAppSwitch: Boolean = true,
     onTouchStart: () -> Unit,
     onFingerMove: (Float, Float) -> Unit,
     onTouchEnd: () -> Unit,
@@ -931,6 +937,8 @@ private fun TrackpadWorkspaceView(
                 onTextInput = onKeyboardTextInput,
                 onVirtualKey = onKeyboardVirtualKey,
                 onHeldModifiersChanged = onKeyboardHeldModifiersChanged,
+                sessionHeldModifierMask = sessionHeldModifierMask,
+                keepModifiersOnAppSwitch = keepModifiersOnAppSwitch,
                 onActiveTouchChanged = { isKeyboardTouching = it }
             )
 

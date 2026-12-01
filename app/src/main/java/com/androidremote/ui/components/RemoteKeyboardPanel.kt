@@ -224,6 +224,8 @@ fun RemoteKeyboardPanel(
     onTextInput: (String) -> Unit,
     onVirtualKey: (keyCode: String, modifierMask: Int) -> Unit,
     onHeldModifiersChanged: (modifierMask: Int) -> Unit = {},
+    sessionHeldModifierMask: Int = 0,
+    keepModifiersOnAppSwitch: Boolean = true,
     onActiveTouchChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -233,13 +235,19 @@ fun RemoteKeyboardPanel(
     val keyBoundsRegistry = remember { KeyboardKeyBoundsRegistry() }
     val currentOnActiveTouchChanged by rememberUpdatedState(onActiveTouchChanged)
     val currentOnHeldModifiersChanged by rememberUpdatedState(onHeldModifiersChanged)
+    val currentKeepModifiersOnAppSwitch by rememberUpdatedState(keepModifiersOnAppSwitch)
+    val currentIsConnected by rememberUpdatedState(isConnected)
     val currentHapticConfig by rememberUpdatedState(hapticConfig)
     val currentKbPosTag by rememberUpdatedState(if (isWorkspaceSwapped) "BOTTOM" else "TOP")
 
-    var ctrlArmed by rememberSaveable { mutableStateOf(false) }
-    var altArmed by rememberSaveable { mutableStateOf(false) }
-    var winArmed by rememberSaveable { mutableStateOf(false) }
-    var shiftState by rememberSaveable { mutableStateOf(ShiftState.OFF) }
+    var ctrlArmed by rememberSaveable { mutableStateOf((sessionHeldModifierMask and KeyboardModifierMask.CTRL) != 0) }
+    var altArmed by rememberSaveable { mutableStateOf((sessionHeldModifierMask and KeyboardModifierMask.ALT) != 0) }
+    var winArmed by rememberSaveable { mutableStateOf((sessionHeldModifierMask and KeyboardModifierMask.WIN) != 0) }
+    var shiftState by rememberSaveable {
+        mutableStateOf(
+            if ((sessionHeldModifierMask and KeyboardModifierMask.SHIFT) != 0) ShiftState.ONE_SHOT else ShiftState.OFF
+        )
+    }
     var lastShiftTapElapsedMs by remember { mutableLongStateOf(0L) }
     val fnController = remember { FunctionKeysController(functionKeysConfig) }
     var fnState by remember { mutableStateOf(FnLayerState.OFF) }
@@ -271,16 +279,32 @@ fun RemoteKeyboardPanel(
         }
     }
 
-    // Limpiar acento pendiente y capa FN al pausar/enviar la app a segundo plano
+    // Restaurar indicadores visuales si el servicio mantiene modificadores activos tras recrear la Activity (D.5.1.2.1)
+    LaunchedEffect(sessionHeldModifierMask, isConnected) {
+        if (isConnected && sessionHeldModifierMask != 0) {
+            if ((sessionHeldModifierMask and KeyboardModifierMask.CTRL) != 0) ctrlArmed = true
+            if ((sessionHeldModifierMask and KeyboardModifierMask.ALT) != 0) altArmed = true
+            if ((sessionHeldModifierMask and KeyboardModifierMask.WIN) != 0) winArmed = true
+            if ((sessionHeldModifierMask and KeyboardModifierMask.SHIFT) != 0 && shiftState == ShiftState.OFF) {
+                shiftState = ShiftState.ONE_SHOT
+            }
+        }
+    }
+
+    // Limpiar acento pendiente y capa FN al pausar/enviar la app a segundo plano.
+    // Con keepModifiersOnAppSwitch=true y sesión activa (D.5.1.2.1), los modificadores Ctrl/Shift/Alt/Win
+    // se preservan durante cambios temporales de ventana o modo una mano de Android.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                ctrlArmed = false
-                altArmed = false
-                winArmed = false
-                shiftState = ShiftState.OFF
-                lastShiftTapElapsedMs = 0L
-                currentOnHeldModifiersChanged(KeyboardModifierMask.NONE)
+                if (!currentKeepModifiersOnAppSwitch || !currentIsConnected) {
+                    ctrlArmed = false
+                    altArmed = false
+                    winArmed = false
+                    shiftState = ShiftState.OFF
+                    lastShiftTapElapsedMs = 0L
+                    currentOnHeldModifiersChanged(KeyboardModifierMask.NONE)
+                }
                 pendingAccent = PendingAccent.NONE
                 fnController.onLifecycleOrSessionReset()
                 syncFnControllerState()

@@ -38,7 +38,6 @@ import com.androidremote.R
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.PcDiscoveryState
 import com.androidremote.data.transport.UsbAutoReconnectPhase
-import com.androidremote.data.usb.UsbEsp32DiagnosticOutcome
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 
 /**
@@ -57,7 +56,6 @@ fun UsbConnectionSettingsSection(
     val usbAutoReconnectStatus by viewModel.usbAutoReconnectStatus.collectAsState()
     val usbIpAddress by viewModel.usbIpAddress.collectAsState()
     val usbPortText by viewModel.usbPortText.collectAsState()
-    val esp32UsbSnap by viewModel.usbEsp32Ch343Snapshot.collectAsState()
 
     val isConnected = connectionState is ConnectionState.Connected
     val isBusy = connectionState is ConnectionState.Connecting
@@ -403,130 +401,6 @@ fun UsbConnectionSettingsSection(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold
             )
-        }
-    }
-
-    // 5. Diagnóstico opcional USB Host directo -> CH343 / ESP32-S3 (Fase D.5.3.1, solo lectura)
-    val esp32Running = esp32UsbSnap.lastResult.outcome == UsbEsp32DiagnosticOutcome.RUNNING
-    val esp32Device = esp32UsbSnap.detectedDevice
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "Diagnóstico USB Host ESP32-S3 / CH343 (D.5.3.1)",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Solo lectura (PING/STATUS a 115200 8N1, DTR/RTS inactivos). No cambia el transporte activo ni envía entrada HID. Prueba primero solo teléfono -> puerto derecho CH343 (sin conectar el PC al puerto izquierdo hasta verificar aislamiento VBUS).",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            val hostLine = if (esp32UsbSnap.usbHostSupported) {
-                if (esp32Device != null) {
-                    "CH343 detectado (${esp32Device.deviceName}) | CDC-ACM=${esp32Device.isCdcAcmCompatible} | Permiso=${esp32Device.hasPermission}"
-                } else {
-                    "USB Host disponible — ningún CH343 (1A86:55D3) detectado"
-                }
-            } else {
-                "USB Host (OTG) no soportado por el dispositivo"
-            }
-            Text(
-                text = hostLine,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (esp32Device != null) {
-                    AndroidRemoteThemeTokens.colors.statusConnected
-                } else {
-                    AndroidRemoteThemeTokens.colors.statusWarning
-                }
-            )
-
-            if (esp32Device != null) {
-                Text(
-                    text = "Interfaces: ${esp32Device.describeInterfaces()}",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            val diagRes = esp32UsbSnap.lastResult
-            val summaryText = buildString {
-                append("Estado: ${diagRes.outcome.name}")
-                if (diagRes.detail.isNotBlank()) {
-                    append("\n${diagRes.detail}")
-                }
-                if (diagRes.pingRttMs != null || diagRes.statusRttMs != null) {
-                    append("\nRTT: PING=${diagRes.pingRttMs ?: "-"} ms | STATUS=${diagRes.statusRttMs ?: "-"} ms | Total=${diagRes.totalElapsedMs} ms | DTR/RTS off=${diagRes.dtrRtsDeasserted}")
-                }
-                diagRes.status?.let { st ->
-                    append("\nFirmware=${st.firmwareVersion} | mounted=${if (st.isMounted) 1 else 0} | mod=0x%02X | keys=${st.pressedKeyCount} | btns=0x%02X".format(st.modifierMask, st.mouseButtonsMask))
-                }
-            }
-            Text(
-                text = summaryText,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = viewModel::requestUsbEsp32Ch343Permission,
-                    enabled = !esp32Running && esp32UsbSnap.usbHostSupported,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = if (esp32Device != null && !esp32Device.hasPermission) "Pedir permiso" else "Detectar CH343",
-                        fontSize = 13.sp
-                    )
-                }
-
-                if (!esp32Running) {
-                    Button(
-                        onClick = viewModel::runUsbEsp32Ch343Diagnostic,
-                        enabled = esp32Device != null && esp32Device.hasPermission,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            text = "PING / STATUS",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = viewModel::cancelUsbEsp32Ch343Diagnostic,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            text = "Cancelar",
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-            }
         }
     }
 }

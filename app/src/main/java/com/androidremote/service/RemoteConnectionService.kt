@@ -173,7 +173,13 @@ class RemoteConnectionService : Service() {
             return
         }
         releaseWifiLock()
-        val current = router.connectionState.value
+        val current = usbEsp32HidTransport.connectionState.value
+        val alreadyActive = current is ConnectionState.Connected || current is ConnectionState.Connecting
+        if (alreadyActive) {
+            if (observeJob?.isActive != true) startObserving(ignoreInitial = null)
+            updateNotificationFor(current)
+            return
+        }
         usbEsp32HidTransport.connect(host = "esp32-ch343", port = 0)
         startObserving(ignoreInitial = current)
     }

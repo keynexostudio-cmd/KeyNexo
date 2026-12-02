@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exact WCH CH343 USB-UART filter for AndroidRemote ESP32-S3 direct HID mode (Phase D.5.3.4)
+     VID 0x1A86 = 6790 (decimal), PID 0x55D3 = 21971 (decimal) -->
+<resources>
+    <usb-device vendor-id="6790" product-id="21971" />
+</resources>

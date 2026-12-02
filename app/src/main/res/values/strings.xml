@@ -33,6 +33,21 @@
     <string name="channel_usb_root_hid">Direct USB (Root HID)</string>
     <string name="channel_usb_windows_receiver">USB (Windows Receiver)</string>
     <string name="channel_usb_esp32_hid">ESP32-S3 — Direct USB HID</string>
+    <string name="esp32_section_title">ESP32-S3 — Direct USB HID</string>
+    <string name="esp32_section_desc">Direct USB OTG control without Windows receiver or Wi-Fi.</string>
+    <string name="esp32_auto_connect_title">Automatically connect when USB is attached</string>
+    <string name="esp32_auto_connect_desc">Starts the ESP32-S3 USB session automatically once Android USB permission is available.</string>
+    <string name="esp32_perm_btn">Grant USB permission</string>
+    <string name="esp32_perm_hint">Android requires USB permission to access the CH343 adapter. Select AndroidRemote as default app if offered.</string>
+    <string name="esp32_btn_connect">Connect ESP32-S3</string>
+    <string name="esp32_btn_disconnect">Disconnect ESP32-S3</string>
+    <string name="esp32_btn_cancel">Cancel connection</string>
+    <string name="esp32_layout_title">HID keyboard layout</string>
+    <string name="esp32_layout_desc">Match your Windows keyboard language for accents and symbols.</string>
+    <string name="esp32_adv_diag_title">Advanced Diagnostics</string>
+    <string name="esp32_adv_diag_show">Show</string>
+    <string name="esp32_adv_diag_hide">Hide</string>
+    <string name="esp32_adv_detect_btn">Detect CH343</string>
 
     <string name="conn_discovery_title">Automatic Network Discovery</string>
     <string name="conn_discovery_searching_btn">SEARCHING FOR PC…</string>

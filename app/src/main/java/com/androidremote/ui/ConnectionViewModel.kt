@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.hardware.usb.UsbDevice
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -36,6 +37,9 @@ import com.androidremote.data.transport.UsbAutoReconnectController
 import com.androidremote.data.transport.UsbEsp32HidTransport
 import com.androidremote.data.transport.UsbEsp32TransportStats
 import com.androidremote.data.usb.AndroidUsbCh343Manager
+import com.androidremote.data.usb.UsbEsp32AutoConnectCoordinator
+import com.androidremote.data.usb.UsbEsp32AutoConnectStatus
+import com.androidremote.data.usb.UsbEsp32Protocol
 import com.androidremote.data.usb.UsbHostCh343UiSnapshot
 import com.androidremote.data.transport.UsbAutoReconnectStatus
 import com.androidremote.data.transport.UsbInterfaceSnapshot
@@ -174,6 +178,23 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private val usbEsp32HidTransportRef = MutableStateFlow<UsbEsp32HidTransport?>(null)
     private val _usbEsp32TransportStats = MutableStateFlow(UsbEsp32TransportStats())
     val usbEsp32TransportStats: StateFlow<UsbEsp32TransportStats> = _usbEsp32TransportStats.asStateFlow()
+
+    private val _usbEsp32AutoConnect = MutableStateFlow(
+        prefs.getBoolean(KEY_USB_ESP32_AUTO_CONNECT, true)
+    )
+    val usbEsp32AutoConnect: StateFlow<Boolean> = _usbEsp32AutoConnect.asStateFlow()
+
+    private val usbEsp32Ch343Manager = AndroidUsbCh343Manager(application)
+    val usbEsp32Ch343Snapshot: StateFlow<UsbHostCh343UiSnapshot> = usbEsp32Ch343Manager.snapshot
+    private val usbEsp32AutoConnectCoordinator = UsbEsp32AutoConnectCoordinator(
+        isUsbHostSupported = { usbEsp32Ch343Manager.snapshot.value.usbHostSupported },
+        findCh343Device = { usbEsp32Ch343Manager.refreshDetectedDevice() },
+        requestPermissionAction = { usbEsp32Ch343Manager.requestPermissionForDetectedDevice() },
+        connectAction = { startUsbEsp32HidForegroundService() },
+        currentConnectionState = { _connectionState.value }
+    )
+    val usbEsp32AutoConnectStatus: StateFlow<UsbEsp32AutoConnectStatus> = usbEsp32AutoConnectCoordinator.status
+    private var usbEsp32DiagJob: Job? = null
     private val touchProcTelemetry = TouchAndProcessorTelemetry()
     private val scrollGestureTelemetry = ScrollPipelineTelemetry()
     private val speedStageABTelemetry = SpeedBucketedTelemetry()
@@ -216,6 +237,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             router?.switchChannelSafely(_selectedChannel.value)
             bt?.refreshDiagnostics()
             transportRef.value = binder?.transport
+            usbEsp32AutoConnectCoordinator.onAppOrServiceReady()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -591,6 +613,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                             var wasConnectedInObserver = false
                             transport.connectionState.collect { state ->
                                 _connectionState.value = state
+                                usbEsp32AutoConnectCoordinator.onTransportConnectionStateChanged(state)
                                 if (state !is ConnectionState.Connected) {
                                     val droppedFromConnected = wasConnectedInObserver
                                     wasConnectedInObserver = false
@@ -713,6 +736,26 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         registerUsbSystemReceiver()
+        usbEsp32Ch343Manager.onDeviceAttached = { info ->
+            usbEsp32AutoConnectCoordinator.onUsbDeviceAttached(info.vendorId, info.productId, info.deviceName)
+        }
+        usbEsp32Ch343Manager.onDeviceDetached = { devName ->
+            usbEsp32AutoConnectCoordinator.onUsbDeviceDetached(
+                UsbEsp32Protocol.CH343_VENDOR_ID,
+                UsbEsp32Protocol.CH343_PRODUCT_ID,
+                devName
+            )
+        }
+        usbEsp32Ch343Manager.onPermissionResult = { devName, granted ->
+            usbEsp32AutoConnectCoordinator.onPermissionResult(devName, granted)
+        }
+        if (_selectedChannel.value == ConnectionChannel.USB_ESP32_HID) {
+            usbEsp32Ch343Manager.startListening()
+        }
+        usbEsp32AutoConnectCoordinator.setChannelAndPreference(
+            channel = _selectedChannel.value,
+            enabled = _usbEsp32AutoConnect.value
+        )
         usbAutoReconnectController.setChannelAndAutoReconnect(
             isUsbActive = _selectedChannel.value == ConnectionChannel.USB_WINDOWS_RECEIVER,
             autoReconnectEnabled = _usbAutoReconnect.value
@@ -803,6 +846,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             startUsbEsp32Ch343Detection()
             usbEsp32HidTransportRef.value?.refreshDeviceInfo()
         }
+        usbEsp32AutoConnectCoordinator.setChannelAndPreference(
+            channel = channel,
+            enabled = _usbEsp32AutoConnect.value
+        )
     }
 
     fun refreshBluetoothDiagnostics() {
@@ -843,16 +890,44 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         _savedBluetoothProfile.value = btTrustStore.getAuthorizedProfile()
     }
 
+    fun setUsbEsp32AutoConnect(enabled: Boolean) {
+        _usbEsp32AutoConnect.value = enabled
+        prefs.edit().putBoolean(KEY_USB_ESP32_AUTO_CONNECT, enabled).apply()
+        usbEsp32AutoConnectCoordinator.setChannelAndPreference(
+            channel = _selectedChannel.value,
+            enabled = enabled
+        )
+    }
+
+    fun handleUsbDeviceAttachedIntent(device: UsbDevice) {
+        if (!usbEsp32AutoConnectCoordinator.isMatchingCh343(device.vendorId, device.productId)) return
+        usbEsp32Ch343Manager.startListening()
+        usbEsp32AutoConnectCoordinator.onUsbDeviceAttached(device.vendorId, device.productId, device.deviceName)
+    }
+
+    fun onAppResumed() {
+        if (_selectedChannel.value == ConnectionChannel.USB_ESP32_HID) {
+            usbEsp32Ch343Manager.startListening()
+            usbEsp32AutoConnectCoordinator.onAppOrServiceReady()
+        }
+    }
+
     fun connectUsbEsp32Hid() {
+        usbEsp32AutoConnectCoordinator.onManualConnectRequested()
         if (_selectedChannel.value != ConnectionChannel.USB_ESP32_HID) {
             selectConnectionChannel(ConnectionChannel.USB_ESP32_HID)
         }
+        startUsbEsp32HidForegroundService()
+    }
+
+    private fun startUsbEsp32HidForegroundService() {
         usbEsp32Ch343Manager.startListening()
         val intent = RemoteConnectionService.connectUsbEsp32Intent(appContext)
         ContextCompat.startForegroundService(appContext, intent)
     }
 
     fun disconnectUsbEsp32Hid() {
+        usbEsp32AutoConnectCoordinator.onManualDisconnect()
         usbEsp32HidTransportRef.value?.disconnect(isUserInitiated = true)
             ?: transportRef.value?.disconnect(isUserInitiated = true)
     }
@@ -3874,10 +3949,6 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private val usbEsp32Ch343Manager = AndroidUsbCh343Manager(application)
-    val usbEsp32Ch343Snapshot: StateFlow<UsbHostCh343UiSnapshot> = usbEsp32Ch343Manager.snapshot
-    private var usbEsp32DiagJob: Job? = null
-
     fun startUsbEsp32Ch343Detection() {
         usbEsp32Ch343Manager.startListening()
     }
@@ -3963,6 +4034,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_USB_IP = "usb_ip"
         private const val KEY_USB_PORT = "usb_port"
         private const val KEY_USB_AUTO_RECONNECT = "usb_auto_reconnect"
+        private const val KEY_USB_ESP32_AUTO_CONNECT = "usb_esp32_auto_connect"
         private const val KEY_KEEP_MODIFIERS_ON_APP_SWITCH = "keep_modifiers_on_app_switch"
         private const val KEY_AUTO_RECONNECT = "wifi_auto_reconnect"
         private const val DEFAULT_IP = "192.168.1.100"

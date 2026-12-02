@@ -344,7 +344,13 @@ class AndroidUsbCh343Manager(
     private val receiverRegistered = AtomicBoolean(false)
 
     @Volatile
+    var onDeviceAttached: ((UsbEsp32DeviceInfo) -> Unit)? = null
+
+    @Volatile
     var onDeviceDetached: ((String) -> Unit)? = null
+
+    @Volatile
+    var onPermissionResult: ((String?, Boolean) -> Unit)? = null
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -369,6 +375,7 @@ class AndroidUsbCh343Manager(
                         lastResult = UsbEsp32DiagnosticResult(outcome = outcome, device = info, detail = msg),
                         lastEventMessage = msg
                     )
+                    onPermissionResult?.invoke(device?.deviceName ?: info?.deviceName, granted)
                 }
 
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
@@ -379,6 +386,7 @@ class AndroidUsbCh343Manager(
                             detectedDevice = info,
                             lastEventMessage = "CH343 conectado (${info.deviceName}, permiso=${info.hasPermission})."
                         )
+                        onDeviceAttached?.invoke(info)
                     }
                 }
 

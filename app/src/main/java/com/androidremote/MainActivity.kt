@@ -5,6 +5,8 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -183,12 +185,39 @@ class MainActivity : ComponentActivity() {
             onBluetoothPermissionsResult?.invoke(granted)
         }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        activeViewModel?.let { vm ->
+            dispatchUsbAttachedIntentIfPresent(intent, vm)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activeViewModel?.onAppResumed()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun dispatchUsbAttachedIntentIfPresent(intent: Intent?, viewModel: ConnectionViewModel) {
+        if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+        val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+        } else {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+        } ?: return
+        viewModel.handleUsbDeviceAttachedIntent(device)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
         setContent {
             val viewModel: ConnectionViewModel = viewModel()
             activeViewModel = viewModel
+            LaunchedEffect(Unit) {
+                dispatchUsbAttachedIntentIfPresent(intent, viewModel)
+            }
             val appearanceMode by viewModel.appearanceMode.collectAsState()
             val accentTheme by viewModel.accentTheme.collectAsState()
             val appLanguage by viewModel.appLanguage.collectAsState()

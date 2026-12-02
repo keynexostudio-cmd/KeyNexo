@@ -7,7 +7,8 @@ enum class SettingsTabId(val prefValue: String) {
     CONNECTION("CONNECTION"),
     MOUSE("MOUSE"),
     KEYBOARD("KEYBOARD"),
-    APPEARANCE("APPEARANCE");
+    APPEARANCE("APPEARANCE"),
+    ABOUT("ABOUT");
 
     companion object {
         val DEFAULT: SettingsTabId = CONNECTION

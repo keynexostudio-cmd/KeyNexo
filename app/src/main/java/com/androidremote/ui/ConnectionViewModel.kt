@@ -197,6 +197,11 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     val voiceMicrophonePosition: StateFlow<VoiceMicrophonePosition> =
         _voiceMicrophonePosition.asStateFlow()
 
+    private val _developerToolsEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_DEVELOPER_TOOLS_ENABLED, false)
+    )
+    val developerToolsEnabled: StateFlow<Boolean> = _developerToolsEnabled.asStateFlow()
+
     private val usbEsp32Ch343Manager = AndroidUsbCh343Manager(application)
     val usbEsp32Ch343Snapshot: StateFlow<UsbHostCh343UiSnapshot> = usbEsp32Ch343Manager.snapshot
     private val usbEsp32AutoConnectCoordinator = UsbEsp32AutoConnectCoordinator(
@@ -332,7 +337,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         SettingsTabId.CONNECTION to prefs.getInt(KEY_SCROLL_CONNECTION, 0).coerceAtLeast(0),
         SettingsTabId.MOUSE to prefs.getInt(KEY_SCROLL_MOUSE, 0).coerceAtLeast(0),
         SettingsTabId.KEYBOARD to prefs.getInt(KEY_SCROLL_KEYBOARD, 0).coerceAtLeast(0),
-        SettingsTabId.APPEARANCE to prefs.getInt(KEY_SCROLL_APPEARANCE, 0).coerceAtLeast(0)
+        SettingsTabId.APPEARANCE to prefs.getInt(KEY_SCROLL_APPEARANCE, 0).coerceAtLeast(0),
+        SettingsTabId.ABOUT to prefs.getInt(KEY_SCROLL_ABOUT, 0).coerceAtLeast(0)
     )
 
     private val _hapticConfig = MutableStateFlow(loadHapticConfigFromPrefs())
@@ -1369,8 +1375,17 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             SettingsTabId.MOUSE -> KEY_SCROLL_MOUSE
             SettingsTabId.KEYBOARD -> KEY_SCROLL_KEYBOARD
             SettingsTabId.APPEARANCE -> KEY_SCROLL_APPEARANCE
+            SettingsTabId.ABOUT -> KEY_SCROLL_ABOUT
         }
         prefs.edit().putInt(prefKey, safePx).apply()
+    }
+
+    fun updateDeveloperToolsEnabled(enabled: Boolean) {
+        if (!enabled) {
+            stopConstantSpeedMotionTest()
+        }
+        _developerToolsEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_DEVELOPER_TOOLS_ENABLED, enabled).apply()
     }
 
     private fun loadHapticConfigFromPrefs(): HapticFeedbackConfig = HapticFeedbackConfig(
@@ -4132,6 +4147,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_SCROLL_MOUSE = "settings_scroll_mouse"
         private const val KEY_SCROLL_KEYBOARD = "settings_scroll_keyboard"
         private const val KEY_SCROLL_APPEARANCE = "settings_scroll_appearance"
+        private const val KEY_SCROLL_ABOUT = "settings_scroll_about"
+        private const val KEY_DEVELOPER_TOOLS_ENABLED = "developer_tools_enabled"
         private const val KEY_HAPTIC_ENABLED = "haptic_enabled"
         private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
         private const val KEY_HAPTIC_SCOPE = "haptic_scope"

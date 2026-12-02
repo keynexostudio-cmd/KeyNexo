@@ -58,12 +58,52 @@ import kotlin.math.sin
 private const val LONG_PRESS_TASK_VIEW_MS = 550L
 
 /**
- * Barra intermedia compacta de 7 controles en una sola fila horizontal (48.dp):
+ * Orden lógico verificable de botones en la barra de productividad [WorkspaceToolbar] (Fase D.5.3.6).
+ * El micrófono de dictado por voz aparece inmediatamente después de Cambiar ventana.
+ */
+enum class WorkspaceToolbarItem {
+    SETTINGS,
+    COPY,
+    CUT,
+    PASTE,
+    SWITCH_WINDOW,
+    MICROPHONE,
+    SWAP,
+    KEYBOARD_MODE
+}
+
+fun resolveWorkspaceToolbarOrder(showMicrophoneButton: Boolean): List<WorkspaceToolbarItem> =
+    if (showMicrophoneButton) {
+        listOf(
+            WorkspaceToolbarItem.SETTINGS,
+            WorkspaceToolbarItem.COPY,
+            WorkspaceToolbarItem.CUT,
+            WorkspaceToolbarItem.PASTE,
+            WorkspaceToolbarItem.SWITCH_WINDOW,
+            WorkspaceToolbarItem.MICROPHONE,
+            WorkspaceToolbarItem.SWAP,
+            WorkspaceToolbarItem.KEYBOARD_MODE
+        )
+    } else {
+        listOf(
+            WorkspaceToolbarItem.SETTINGS,
+            WorkspaceToolbarItem.COPY,
+            WorkspaceToolbarItem.CUT,
+            WorkspaceToolbarItem.PASTE,
+            WorkspaceToolbarItem.SWITCH_WINDOW,
+            WorkspaceToolbarItem.SWAP,
+            WorkspaceToolbarItem.KEYBOARD_MODE
+        )
+    }
+
+/**
+ * Barra intermedia compacta de controles en una sola fila horizontal (48.dp):
  * 1. Ajustes (⚙)
  * 2. Copiar (Ctrl + C)
  * 3. Cortar (Ctrl + X)
  * 4. Pegar (Ctrl + V)
  * 5. Cambiar ventana (toque corto: Alt + Tab; pulsación larga 550 ms: Win + Tab)
+ * 5b. Dictado por voz accesible (opcional, activo por defecto, justo después de Cambiar ventana)
  * 6. SWAP (⇅) — intercambia la posición vertical de teclado y trackpad
  * 7. Modo de teclado compacto (icono + 123 / ABC)
  */
@@ -173,7 +213,16 @@ fun WorkspaceToolbar(
             modifier = Modifier.weight(1f)
         )
 
-        // 4b. Dictado por voz accesible junto a Copiar/Cortar/Pegar (Fase D.5.3.5, por defecto activo)
+        // 5. Cambiar ventana (toque corto: Alt+Tab | pulsación larga 550 ms: Win+Tab Vista de tareas)
+        SwitchWindowToolbarButton(
+            enabled = isConnected,
+            accentColor = accentColor,
+            onShortTapAltTab = { onProductivityAction(ProductivityAction.SWITCH_WINDOW) },
+            onLongPressTaskView = { onProductivityAction(ProductivityAction.TASK_VIEW) },
+            modifier = Modifier.weight(1f)
+        )
+
+        // 5b. Dictado por voz accesible inmediatamente después de Cambiar ventana (Fase D.5.3.6)
         if (showMicrophoneButton) {
             MicrophoneToolbarButton(
                 phase = voiceDictationPhase,
@@ -184,15 +233,6 @@ fun WorkspaceToolbar(
                 modifier = Modifier.weight(1f)
             )
         }
-
-        // 5. Cambiar ventana (toque corto: Alt+Tab | pulsación larga 550 ms: Win+Tab Vista de tareas)
-        SwitchWindowToolbarButton(
-            enabled = isConnected,
-            accentColor = accentColor,
-            onShortTapAltTab = { onProductivityAction(ProductivityAction.SWITCH_WINDOW) },
-            onLongPressTaskView = { onProductivityAction(ProductivityAction.TASK_VIEW) },
-            modifier = Modifier.weight(1f)
-        )
 
         // 6. SWAP (⇅) — intercambia verticalmente teclado y trackpad (deshabilitado durante gestos activos)
         SwapLayoutToolbarButton(

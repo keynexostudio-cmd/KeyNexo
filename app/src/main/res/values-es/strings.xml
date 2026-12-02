@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Android Remote</string>
+    <string name="app_name">KeyNexo+</string>
 
     <!-- Cabecera y pestañas de Ajustes -->
     <string name="settings_title">Ajustes</string>
@@ -8,6 +8,7 @@
     <string name="tab_mouse">Mouse</string>
     <string name="tab_keyboard">Teclado</string>
     <string name="tab_appearance">Tema</string>
+    <string name="tab_about">Acerca de</string>
 
     <!-- Insignias y avisos de conexión -->
     <string name="status_connected">Conectado</string>
@@ -589,4 +590,30 @@
     <string name="usb_win_routing_info_desc">Configura la prioridad del Wi-Fi del hogar (con USB como respaldo) y el inicio automático con Windows directamente en el receptor de Windows. Android no modifica rutas de Windows sin aprobación local en el PC.</string>
     <string name="kb_keep_modifiers_app_switch_label">Conservar teclas especiales al cambiar de aplicación</string>
     <string name="kb_keep_modifiers_app_switch_desc">Mantiene activas Ctrl, Shift, Alt y Win durante cambios temporales de ventana o modo una mano de Android mientras la conexión siga activa.</string>
+
+    <!-- D.5.3.6 KeyNexo+ Acerca de, Savage Studio, estado histórico Wi-Fi y Herramientas de desarrollo -->
+    <string name="about_brand_studio">Savage Studio</string>
+    <string name="about_creator_line">Creado por Fredy Soto</string>
+    <string name="about_tagline">Tu computador, a tu alcance.</string>
+    <string name="about_version_label">Versión %1$s</string>
+    <string name="about_story_title">Acerca de KeyNexo+</string>
+    <string name="about_story_body">KeyNexo+ es una aplicación de control accesible para computador desarrollada por Fredy Soto bajo Savage Studio. Pensada con enfoque en accesibilidad para personas con movilidad reducida, productividad diaria y flujos creativos como diseño y modelado 3D.\n\nKeyNexo+ es y será siempre completamente gratuita, sin muros de pago, funciones bloqueadas ni anuncios intrusivos.</string>
+    <string name="about_coffee_title">Invítame a un café</string>
+    <string name="about_coffee_body">KeyNexo+ es completamente gratuita para todos. Si te resulta útil en tu día a día o en tu trabajo y deseas apoyar voluntariamente su desarrollo continuo, próximamente se habilitará aquí el enlace oficial de apoyo.</string>
+    <string name="about_coffee_btn_pending">Enlace de apoyo próximamente</string>
+    <string name="about_dev_taps_remaining">Toca %1$d veces más para activar Herramientas de desarrollo.</string>
+    <string name="about_dev_unlocked">Herramientas de desarrollo activadas.</string>
+    <string name="about_dev_open_btn">Abrir Herramientas de desarrollo</string>
+    <string name="about_dev_disable_btn">Desactivar Herramientas de desarrollo</string>
+    <string name="dev_tools_title">Herramientas de desarrollo</string>
+    <string name="dev_tools_subtitle">Diagnósticos experimentales y métricas de transporte. Las pruebas nunca se inician solas y se detienen al cambiar de transporte o desconectar.</string>
+    <string name="dev_tools_back_cd">Volver a Acerca de</string>
+    <string name="dev_tools_group_pointer">Diagnóstico de movimiento del puntero e HID</string>
+    <string name="dev_tools_group_latency">Latencia de conexión (Ping)</string>
+    <string name="dev_tools_group_esp32">Métricas de USB HID directo (ESP32-S3)</string>
+    <string name="dev_tools_esp32_not_active">ESP32-S3 USB HID no es el transporte activo actual (activo: %1$s).</string>
+    <string name="dev_tools_ping_target">Transporte activo: %1$s</string>
+    <string name="wifi_hist_not_connected">No conectado actualmente por Wi-Fi</string>
+    <string name="wifi_hist_other_active">Otro método de conexión (%1$s) está activo actualmente. Los datos de Wi-Fi guardados abajo son solo históricos.</string>
+    <string name="wifi_hist_last_computer_title">Último computador utilizado (historial Wi-Fi)</string>
 </resources>

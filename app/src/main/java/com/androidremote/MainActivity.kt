@@ -21,6 +21,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
@@ -127,7 +128,9 @@ import com.androidremote.ui.LocalSettingsSliderInteraction
 import com.androidremote.ui.MouseTrackpadSettingsSection
 import com.androidremote.ui.ThreeDigitPairingDialog
 import com.androidremote.ui.UsbConnectionSettingsSection
+import com.androidremote.ui.AboutAndDeveloperToolsSection
 import com.androidremote.ui.UsbEsp32HidSettingsSection
+import com.androidremote.ui.WifiLiveStatusFilter
 import com.androidremote.ui.labelRes
 import com.androidremote.ui.rememberPersistentSettingsScrollState
 import com.androidremote.ui.components.MouseButtonBar
@@ -154,7 +157,8 @@ private enum class SettingsSection(
     CONNECTION(SettingsTabId.CONNECTION, R.string.tab_connection),
     MOUSE(SettingsTabId.MOUSE, R.string.tab_mouse),
     KEYBOARD(SettingsTabId.KEYBOARD, R.string.tab_keyboard),
-    APPEARANCE(SettingsTabId.APPEARANCE, R.string.tab_appearance);
+    APPEARANCE(SettingsTabId.APPEARANCE, R.string.tab_appearance),
+    ABOUT(SettingsTabId.ABOUT, R.string.tab_about);
 
     companion object {
         fun fromTabId(tabId: SettingsTabId): SettingsSection =
@@ -751,9 +755,12 @@ private fun DedicatedSettingsScreen(
             }
         }
 
-        // Selector compacto de las 4 secciones dedicadas (Conexión, Mouse, Teclado, Tema)
+        // Selector accesible de las 5 secciones dedicadas (Conexión, Mouse, Teclado, Tema, Acerca de)
+        val tabBarScrollState = rememberScrollState()
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(tabBarScrollState),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             sections.forEachIndexed { index, section ->
@@ -765,11 +772,9 @@ private fun DedicatedSettingsScreen(
                             pagerState.animateScrollToPage(index)
                         }
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp),
+                    modifier = Modifier.height(46.dp),
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isSelected) {
                             MaterialTheme.colorScheme.primary
@@ -836,6 +841,22 @@ private fun DedicatedSettingsScreen(
                     SettingsSection.APPEARANCE -> {
                         AppearanceSettingsSection(
                             viewModel = viewModel,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    SettingsSection.ABOUT -> {
+                        val devPingState by viewModel.pingState.collectAsState()
+                        val devIsConnected = connectionState is ConnectionState.Connected
+                        AboutAndDeveloperToolsSection(
+                            viewModel = viewModel,
+                            pingSection = {
+                                PingTestSection(
+                                    isConnected = devIsConnected,
+                                    pingState = devPingState,
+                                    onSendPing = viewModel::sendPingTest
+                                )
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1160,17 +1181,8 @@ private fun WifiConnectionScreen(
     val pairingDialogState by viewModel.pairingDialogState.collectAsState()
     val trustedReceivers by viewModel.trustedReceivers.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
-    val remoteInputStatus by viewModel.remoteInputStatus.collectAsState()
-    val pingState by viewModel.pingState.collectAsState()
     val discoveryState by viewModel.discoveryState.collectAsState()
 
-    val isConnected = connectionState is ConnectionState.Connected
-    val isBusyOrRetrying = connectionState is ConnectionState.Connecting ||
-        (connectionState as? ConnectionState.Error)?.isRetrying == true ||
-        autoConnectStatus is AutoConnectStatus.SearchingSaved ||
-        autoConnectStatus is AutoConnectStatus.Reconnecting ||
-        autoConnectStatus is AutoConnectStatus.WaitingForComputer ||
-        autoConnectStatus is AutoConnectStatus.WaitingForWifi
     val scrollState = rememberPersistentSettingsScrollState(SettingsTabId.CONNECTION, viewModel)
     val connDestination by viewModel.connectionSettingsDestination.collectAsState()
 
@@ -1230,22 +1242,70 @@ private fun WifiConnectionScreen(
                     onRequestBluetoothPermissions = onRequestBluetoothPermissions,
                     onRequestBluetoothDiscoverable = onRequestBluetoothDiscoverable
                 )
-                ConstantSpeedDiagnosticCard(viewModel = viewModel)
                 BackgroundExecutionCard()
             }
 
             ConnectionSettingsDestination.CONFIGURE_WIFI -> {
+                val wifiConnectionState = WifiLiveStatusFilter.resolveLiveWifiState(selectedChannel, connectionState)
+                val wifiAutoConnectStatus = WifiLiveStatusFilter.resolveLiveWifiAutoConnectStatus(selectedChannel, autoConnectStatus)
+                val isWifiConnected = WifiLiveStatusFilter.isWifiLiveConnected(selectedChannel, connectionState)
+                val isWifiBusyOrRetrying = WifiLiveStatusFilter.isWifiBusyOrRetrying(
+                    selectedChannel,
+                    connectionState,
+                    autoConnectStatus
+                )
+
                 ConnectionDetailBackBar(
                     title = stringResource(R.string.channel_wifi),
                     onBack = viewModel::backToConnectionsOverview
                 )
-                // Tarjeta de estado detallado de conexión Wi-Fi
+
+                // Aviso claro cuando otro transporte (p. ej. ESP32-S3 USB HID o Bluetooth) es el activo
+                if (!WifiLiveStatusFilter.isWifiActive(selectedChannel)) {
+                    val activeLabel = stringResource(
+                        when (selectedChannel) {
+                            ConnectionChannel.USB_ESP32_HID -> R.string.channel_usb_esp32_hid
+                            ConnectionChannel.USB_WINDOWS_RECEIVER -> R.string.channel_usb_windows_receiver
+                            ConnectionChannel.BLUETOOTH -> R.string.channel_bluetooth
+                            ConnectionChannel.USB_ROOT_HID -> R.string.channel_usb_root_hid
+                            ConnectionChannel.WIFI -> R.string.channel_wifi
+                        }
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.wifi_hist_not_connected),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.wifi_hist_other_active, activeLabel),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                // Tarjeta de estado en vivo filtrado exclusivamente para Wi-Fi
                 ConnectionStatusCard(
-                    connectionState = connectionState,
-                    autoConnectStatus = autoConnectStatus
+                    connectionState = wifiConnectionState,
+                    autoConnectStatus = wifiAutoConnectStatus
                 )
 
-                // Sección de conexión automática y último computador guardado (Fase A.2 + confianza C.2)
+                // Sección de conexión automática y último computador guardado (claramente histórico cuando Wi-Fi no está conectado)
                 val savedIsTrusted = savedComputerProfile?.receiverId?.takeIf { it.isNotBlank() }?.let { rid ->
                     trustedReceivers.any { it.receiverId.equals(rid, ignoreCase = true) }
                 } == true
@@ -1253,6 +1313,7 @@ private fun WifiConnectionScreen(
                     settings = autoConnectSettings,
                     savedProfile = savedComputerProfile,
                     savedIsTrusted = savedIsTrusted,
+                    isWifiLiveConnected = isWifiConnected,
                     onToggleRemember = viewModel::updateRememberLastComputer,
                     onToggleAutoConnectOnLaunch = viewModel::updateAutoConnectOnLaunch,
                     onForgetSavedComputer = viewModel::forgetSavedComputer,
@@ -1262,7 +1323,7 @@ private fun WifiConnectionScreen(
                 // Sección de descubrimiento automático en la red local ("BUSCAR PC")
                 PcDiscoverySection(
                     discoveryState = discoveryState,
-                    isConnected = isConnected,
+                    isConnected = isWifiConnected,
                     onSearchClick = viewModel::searchPcsInNetwork,
                     onSelectPc = viewModel::selectAndConnectPc
                 )
@@ -1291,7 +1352,7 @@ private fun WifiConnectionScreen(
                 OutlinedTextField(
                     value = ipAddress,
                     onValueChange = viewModel::updateIpAddress,
-                    enabled = !isConnected && !isBusyOrRetrying,
+                    enabled = !isWifiConnected && !isWifiBusyOrRetrying,
                     label = { Text(stringResource(R.string.conn_manual_ip_label), fontSize = 15.sp) },
                     placeholder = { Text(stringResource(R.string.conn_manual_ip_placeholder)) },
                     singleLine = true,
@@ -1303,7 +1364,7 @@ private fun WifiConnectionScreen(
                 OutlinedTextField(
                     value = portText,
                     onValueChange = viewModel::updatePortText,
-                    enabled = !isConnected && !isBusyOrRetrying,
+                    enabled = !isWifiConnected && !isWifiBusyOrRetrying,
                     label = { Text(stringResource(R.string.conn_manual_port_label), fontSize = 15.sp) },
                     placeholder = { Text("45678") },
                     singleLine = true,
@@ -1340,19 +1401,11 @@ private fun WifiConnectionScreen(
             }
         }
 
-        ConstantSpeedDiagnosticCard(viewModel = viewModel)
-
         BackgroundExecutionCard()
 
         Spacer(modifier = Modifier.weight(1f, fill = false))
 
-        PingTestSection(
-            isConnected = isConnected,
-            pingState = pingState,
-            onSendPing = viewModel::sendPingTest
-        )
-
-        if (!isConnected && !isBusyOrRetrying) {
+        if (!isWifiConnected && !isWifiBusyOrRetrying) {
             Button(
                 onClick = viewModel::connectWifi,
                 modifier = Modifier
@@ -1381,7 +1434,7 @@ private fun WifiConnectionScreen(
                 )
             ) {
                 Text(
-                    text = stringResource(if (isConnected) R.string.conn_btn_disconnect else R.string.conn_btn_cancel),
+                    text = stringResource(if (isWifiConnected) R.string.conn_btn_disconnect else R.string.conn_btn_cancel),
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -1636,6 +1689,7 @@ private fun AutomaticConnectionSection(
     settings: AutoConnectSettings,
     savedProfile: SavedComputerProfile?,
     savedIsTrusted: Boolean,
+    isWifiLiveConnected: Boolean = false,
     onToggleRemember: (Boolean) -> Unit,
     onToggleAutoConnectOnLaunch: (Boolean) -> Unit,
     onForgetSavedComputer: () -> Unit,
@@ -1721,10 +1775,12 @@ private fun AutomaticConnectionSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
             )
 
-            // Información compacta del último computador guardado
+            // Información compacta del último computador guardado (etiquetado claramente como historial si Wi-Fi no está conectado)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = stringResource(R.string.conn_saved_pc_title),
+                    text = stringResource(
+                        if (isWifiLiveConnected) R.string.conn_saved_pc_title else R.string.wifi_hist_last_computer_title
+                    ),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface

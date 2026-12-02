@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Android Remote</string>
+    <string name="app_name">KeyNexo+</string>
 
     <!-- Settings header & tabs -->
     <string name="settings_title">Settings</string>
@@ -8,6 +8,7 @@
     <string name="tab_mouse">Mouse</string>
     <string name="tab_keyboard">Keyboard</string>
     <string name="tab_appearance">Theme</string>
+    <string name="tab_about">About</string>
 
     <!-- Connection status badges & banners -->
     <string name="status_connected">Connected</string>
@@ -589,4 +590,30 @@
     <string name="usb_win_routing_info_desc">Configure home Wi-Fi Internet priority (with USB fallback) and Windows sign-in auto-start directly inside the Windows receiver. Android cannot modify Windows routes without local approval on the PC.</string>
     <string name="kb_keep_modifiers_app_switch_label">Keep modifier keys active when switching apps</string>
     <string name="kb_keep_modifiers_app_switch_desc">Preserves active Ctrl, Shift, Alt and Win keys across temporary Android window changes or one-handed mode while the connection remains alive.</string>
+
+    <!-- D.5.3.6 KeyNexo+ About, Savage Studio, Wi-Fi Historical Status & Developer Tools -->
+    <string name="about_brand_studio">Savage Studio</string>
+    <string name="about_creator_line">Created by Fredy Soto</string>
+    <string name="about_tagline">Your computer, within reach.</string>
+    <string name="about_version_label">Version %1$s</string>
+    <string name="about_story_title">About KeyNexo+</string>
+    <string name="about_story_body">KeyNexo+ is an accessible computer-control application developed by Fredy Soto under Savage Studio. Designed with a focus on accessibility for people with reduced mobility, daily productivity, and creative workflows such as 3D design and modeling.\n\nKeyNexo+ is and will always remain completely free, with no paywalls, locked features, or intrusive ads.</string>
+    <string name="about_coffee_title">Buy me a coffee</string>
+    <string name="about_coffee_body">KeyNexo+ is completely free for everyone. If it helps you in your daily life or work and you want to support its ongoing development voluntarily, an official support link will be enabled here soon.</string>
+    <string name="about_coffee_btn_pending">Support link coming soon</string>
+    <string name="about_dev_taps_remaining">Tap %1$d more times to unlock Developer Tools.</string>
+    <string name="about_dev_unlocked">Developer Tools unlocked.</string>
+    <string name="about_dev_open_btn">Open Developer Tools</string>
+    <string name="about_dev_disable_btn">Disable Developer Tools</string>
+    <string name="dev_tools_title">Developer Tools</string>
+    <string name="dev_tools_subtitle">Experimental diagnostics and transport metrics. Tests never run automatically and stop when switching transport or disconnecting.</string>
+    <string name="dev_tools_back_cd">Back to About</string>
+    <string name="dev_tools_group_pointer">Pointer &amp; HID Motion Diagnostics</string>
+    <string name="dev_tools_group_latency">Connection Latency (Ping)</string>
+    <string name="dev_tools_group_esp32">ESP32-S3 Direct USB HID Metrics</string>
+    <string name="dev_tools_esp32_not_active">ESP32-S3 USB HID is not currently the active transport (active: %1$s).</string>
+    <string name="dev_tools_ping_target">Active transport: %1$s</string>
+    <string name="wifi_hist_not_connected">Not currently connected over Wi-Fi</string>
+    <string name="wifi_hist_other_active">Another connection method (%1$s) is currently active. Saved Wi-Fi information below is historical only.</string>
+    <string name="wifi_hist_last_computer_title">Last computer used (Wi-Fi history)</string>
 </resources>

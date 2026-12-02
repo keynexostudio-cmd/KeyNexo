@@ -133,6 +133,7 @@ import com.androidremote.domain.model.SavedComputerProfile
 import com.androidremote.domain.model.SettingsTabId
 import com.androidremote.domain.model.SpecialKeysPosition
 import com.androidremote.domain.model.ToolbarPosition
+import com.androidremote.domain.model.VoiceMicrophonePosition
 import com.androidremote.domain.model.TransportPointerCalibration
 import com.androidremote.domain.model.IndependentTransportCalibrationManager
 import kotlinx.coroutines.Job
@@ -183,6 +184,18 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         prefs.getBoolean(KEY_USB_ESP32_AUTO_CONNECT, true)
     )
     val usbEsp32AutoConnect: StateFlow<Boolean> = _usbEsp32AutoConnect.asStateFlow()
+
+    private val _connectionSettingsDestination = MutableStateFlow(
+        ConnectionSettingsDestination.fromPrefValue(prefs.getString(KEY_CONNECTION_SETTINGS_DEST, null))
+    )
+    val connectionSettingsDestination: StateFlow<ConnectionSettingsDestination> =
+        _connectionSettingsDestination.asStateFlow()
+
+    private val _voiceMicrophonePosition = MutableStateFlow(
+        VoiceMicrophonePosition.fromPrefValue(prefs.getString(KEY_VOICE_MIC_POSITION, null))
+    )
+    val voiceMicrophonePosition: StateFlow<VoiceMicrophonePosition> =
+        _voiceMicrophonePosition.asStateFlow()
 
     private val usbEsp32Ch343Manager = AndroidUsbCh343Manager(application)
     val usbEsp32Ch343Snapshot: StateFlow<UsbHostCh343UiSnapshot> = usbEsp32Ch343Manager.snapshot
@@ -897,6 +910,32 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             channel = _selectedChannel.value,
             enabled = enabled
         )
+    }
+
+    /**
+     * Opens an individual connection configuration screen WITHOUT changing or disconnecting
+     * the currently active transport (Phase D.5.3.5 critical interaction rule).
+     */
+    fun openConnectionConfig(destination: ConnectionSettingsDestination) {
+        _connectionSettingsDestination.value = destination
+        prefs.edit().putString(KEY_CONNECTION_SETTINGS_DEST, destination.prefValue).apply()
+        if (destination == ConnectionSettingsDestination.CONFIGURE_ESP32_USB) {
+            startUsbEsp32Ch343Detection()
+        } else if (destination == ConnectionSettingsDestination.CONFIGURE_USB_TETHERING) {
+            refreshUsbInterfaceStatus()
+        } else if (destination == ConnectionSettingsDestination.CONFIGURE_BLUETOOTH) {
+            refreshBluetoothDiagnostics()
+        }
+    }
+
+    fun backToConnectionsOverview() {
+        _connectionSettingsDestination.value = ConnectionSettingsDestination.OVERVIEW
+        prefs.edit().putString(KEY_CONNECTION_SETTINGS_DEST, ConnectionSettingsDestination.OVERVIEW.prefValue).apply()
+    }
+
+    fun updateVoiceMicrophonePosition(position: VoiceMicrophonePosition) {
+        _voiceMicrophonePosition.value = position
+        prefs.edit().putString(KEY_VOICE_MIC_POSITION, position.prefValue).apply()
     }
 
     fun handleUsbDeviceAttachedIntent(device: UsbDevice) {
@@ -4035,6 +4074,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_USB_PORT = "usb_port"
         private const val KEY_USB_AUTO_RECONNECT = "usb_auto_reconnect"
         private const val KEY_USB_ESP32_AUTO_CONNECT = "usb_esp32_auto_connect"
+        private const val KEY_CONNECTION_SETTINGS_DEST = "connection_settings_dest"
+        private const val KEY_VOICE_MIC_POSITION = "voice_mic_position"
         private const val KEY_KEEP_MODIFIERS_ON_APP_SWITCH = "keep_modifiers_on_app_switch"
         private const val KEY_AUTO_RECONNECT = "wifi_auto_reconnect"
         private const val DEFAULT_IP = "192.168.1.100"

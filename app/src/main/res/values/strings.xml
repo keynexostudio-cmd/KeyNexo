@@ -48,6 +48,25 @@
     <string name="esp32_adv_diag_show">Show</string>
     <string name="esp32_adv_diag_hide">Hide</string>
     <string name="esp32_adv_detect_btn">Detect CH343</string>
+    <string name="connections_overview_title">Connections</string>
+    <string name="connections_overview_desc">Choose your active connection method or configure any option without disconnecting.</string>
+    <string name="connections_btn_configure">Configure</string>
+    <string name="connections_btn_activate">Activate</string>
+    <string name="connections_badge_active">Active</string>
+    <string name="connections_back_to_list">Back to Connections</string>
+    <string name="connections_state_connected">Connected</string>
+    <string name="connections_state_connecting">Connecting…</string>
+    <string name="connections_state_active_idle">Active (disconnected)</string>
+    <string name="connections_state_available">Available</string>
+    <string name="connections_esp32_short_desc">Direct USB OTG to ESP32-S3 without Windows receiver.</string>
+    <string name="connections_wifi_short_desc">Local network via Windows receiver.</string>
+    <string name="connections_usb_tether_short_desc">Wired USB tethering via Windows receiver.</string>
+    <string name="connections_bt_short_desc">Native Bluetooth HID (supports Windows UAC).</string>
+    <string name="mic_pos_section_title">Microphone button position</string>
+    <string name="mic_pos_section_desc">Choose where the voice dictation button appears for comfortable one-handed reach.</string>
+    <string name="mic_pos_bottom">Bottom toolbar</string>
+    <string name="mic_pos_top">Top position</string>
+    <string name="mic_pos_both">Both positions</string>
 
     <string name="conn_discovery_title">Automatic Network Discovery</string>
     <string name="conn_discovery_searching_btn">SEARCHING FOR PC…</string>

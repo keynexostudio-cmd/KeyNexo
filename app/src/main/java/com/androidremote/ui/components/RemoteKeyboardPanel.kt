@@ -216,6 +216,7 @@ fun RemoteKeyboardPanel(
     onShiftModeChanged: (KeyboardShiftMode) -> Unit = {},
     onAlphabeticTouchObserved: (KeyTouchSample) -> Unit = {},
     voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
+    showTopMicrophoneButton: Boolean = true,
     onMicrophoneClick: () -> Unit = {},
     onCancelVoiceDictation: () -> Unit = {},
     spacebarCaretConfig: SpacebarCaretConfig = SpacebarCaretConfig(),
@@ -786,6 +787,7 @@ fun RemoteKeyboardPanel(
                             touchLayoutGeneration = touchLayoutGeneration,
                             onAlphabeticTouchObserved = onAlphabeticTouchObserved,
                             voiceDictationState = voiceDictationState,
+                            showTopMicrophoneButton = showTopMicrophoneButton,
                             onMicrophoneClick = {
                                 triggerReleaseHaptic(keyTag = "MIC", testLocation = "INSIDE")
                                 onMicrophoneClick()
@@ -1093,6 +1095,7 @@ private fun SpanishAlphanumericGrid(
     touchLayoutGeneration: Long,
     onAlphabeticTouchObserved: (KeyTouchSample) -> Unit,
     voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
+    showTopMicrophoneButton: Boolean = true,
     onMicrophoneClick: () -> Unit = {},
     onCancelVoiceDictation: () -> Unit = {},
     spacebarCaretConfig: SpacebarCaretConfig = SpacebarCaretConfig(),
@@ -1299,12 +1302,14 @@ private fun SpanishAlphanumericGrid(
                         }
                     }
 
-                    // Botón compacto de micrófono anclado al borde derecho de la franja de sugerencias (Fase D.4.6.1 B)
-                    InlineStripMicrophoneButton(
-                        phase = voiceDictationState.phase,
-                        height = upperStripH,
-                        onClick = onMicrophoneClick
-                    )
+                    // Botón compacto de micrófono anclado al borde derecho de la franja de sugerencias (Fase D.4.6.1 B + D.5.3.5)
+                    if (showTopMicrophoneButton) {
+                        InlineStripMicrophoneButton(
+                            phase = voiceDictationState.phase,
+                            height = upperStripH,
+                            onClick = onMicrophoneClick
+                        )
+                    }
                 }
 
                 // Banda inferior de teclas (altura fija constante = lowerKeysH, hitboxes independientes)

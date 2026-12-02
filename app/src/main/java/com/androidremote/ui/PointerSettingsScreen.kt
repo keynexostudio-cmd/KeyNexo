@@ -88,6 +88,7 @@ import com.androidremote.domain.model.PointerMovementConfig
 import com.androidremote.domain.model.SettingsTabId
 import com.androidremote.domain.model.SpecialKeysPosition
 import com.androidremote.domain.model.ToolbarPosition
+import com.androidremote.domain.model.VoiceMicrophonePosition
 import com.androidremote.ui.components.HapticFeedbackHelper
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 import com.androidremote.ui.theme.accentPreviewColor
@@ -455,6 +456,7 @@ fun KeyboardSettingsSection(
 ) {
     val specialKeysPosition by viewModel.specialKeysPosition.collectAsState()
     val toolbarPosition by viewModel.toolbarPosition.collectAsState()
+    val voiceMicPosition by viewModel.voiceMicrophonePosition.collectAsState()
     val keyboardSize by viewModel.keyboardSize.collectAsState()
     val hapticConfig by viewModel.hapticConfig.collectAsState()
     val hapticDiagTestMode by viewModel.hapticDiagTestMode.collectAsState()
@@ -530,6 +532,40 @@ fun KeyboardSettingsSection(
                             label = if (option == toolbarPosition) "✓ $label" else label,
                             selected = option == toolbarPosition,
                             onClick = { viewModel.updateToolbarPosition(option) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Posición accesible del botón de micrófono de dictado por voz (Fase D.5.3.5)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.mic_pos_section_title),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.mic_pos_section_desc),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VoiceMicrophonePosition.entries.forEach { option ->
+                        val labelRes = when (option) {
+                            VoiceMicrophonePosition.BOTTOM_TOOLBAR -> R.string.mic_pos_bottom
+                            VoiceMicrophonePosition.TOP_STRIP -> R.string.mic_pos_top
+                            VoiceMicrophonePosition.BOTH -> R.string.mic_pos_both
+                        }
+                        val label = stringResource(labelRes)
+                        DragReleaseOptionButton(
+                            label = if (option == voiceMicPosition) "✓ $label" else label,
+                            selected = option == voiceMicPosition,
+                            onClick = { viewModel.updateVoiceMicrophonePosition(option) },
                             modifier = Modifier.weight(1f)
                         )
                     }

@@ -73,6 +73,7 @@ fun WorkspaceToolbar(
     keyboardMode: KeyboardMode,
     isWorkspaceSwapped: Boolean,
     swapEnabled: Boolean,
+    showMicrophoneButton: Boolean = true,
     voiceDictationPhase: VoiceDictationPhase = VoiceDictationPhase.IDLE,
     onOpenSettings: () -> Unit,
     onProductivityAction: (ProductivityAction) -> Unit,
@@ -89,7 +90,7 @@ fun WorkspaceToolbar(
         modifier = modifier
             .fillMaxWidth()
             .height(48.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 1. Ajustes
@@ -172,6 +173,18 @@ fun WorkspaceToolbar(
             modifier = Modifier.weight(1f)
         )
 
+        // 4b. Dictado por voz accesible junto a Copiar/Cortar/Pegar (Fase D.5.3.5, por defecto activo)
+        if (showMicrophoneButton) {
+            MicrophoneToolbarButton(
+                phase = voiceDictationPhase,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onMicrophoneClick()
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
         // 5. Cambiar ventana (toque corto: Alt+Tab | pulsación larga 550 ms: Win+Tab Vista de tareas)
         SwitchWindowToolbarButton(
             enabled = isConnected,
@@ -199,7 +212,7 @@ fun WorkspaceToolbar(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onToggleKeyboardMode()
             },
-            modifier = Modifier.weight(1.35f)
+            modifier = Modifier.weight(if (showMicrophoneButton) 1.22f else 1.35f)
         )
     }
 }

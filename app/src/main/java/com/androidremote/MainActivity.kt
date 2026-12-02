@@ -110,12 +110,16 @@ import com.androidremote.domain.model.SavedComputerProfile
 import com.androidremote.domain.model.SettingsTabId
 import com.androidremote.domain.model.SpecialKeysPosition
 import com.androidremote.domain.model.ToolbarPosition
+import com.androidremote.domain.model.VoiceMicrophonePosition
 import com.androidremote.ui.AppLocaleHelper
 import com.androidremote.ui.AppearanceSettingsSection
 import com.androidremote.ui.BackgroundExecutionCard
 import com.androidremote.ui.BluetoothConnectionSettingsSection
 import com.androidremote.ui.ConnectionTransportSelectorCard
 import com.androidremote.ui.ConstantSpeedDiagnosticCard
+import com.androidremote.ui.ConnectionDetailBackBar
+import com.androidremote.ui.ConnectionSettingsDestination
+import com.androidremote.ui.ConnectionsOverviewScreen
 import com.androidremote.ui.ConnectionViewModel
 import com.androidremote.ui.WordInspectionDialogState
 import com.androidremote.ui.KeyboardSettingsSection
@@ -358,6 +362,7 @@ private fun AndroidRemoteRootScreen(
     val wordSuggestions by viewModel.wordSuggestions.collectAsState()
     val wordInspectionDialog by viewModel.wordInspectionDialog.collectAsState()
     val voiceDictationState by viewModel.voiceDictationState.collectAsState()
+    val voiceMicrophonePosition by viewModel.voiceMicrophonePosition.collectAsState()
     val spacebarCaretConfig by viewModel.spacebarCaretConfig.collectAsState()
     val activeHeldModifierMask by viewModel.activeHeldModifierMask.collectAsState()
     val keepModifiersOnAppSwitch by viewModel.keepModifiersOnAppSwitch.collectAsState()
@@ -439,6 +444,7 @@ private fun AndroidRemoteRootScreen(
                 onNavigateForward = viewModel::onNavigateForward,
                 onProductivityAction = viewModel::onProductivityAction,
                 voiceDictationState = voiceDictationState,
+                voiceMicrophonePosition = voiceMicrophonePosition,
                 onMicrophoneClick = {
                     if (voiceDictationState.isListening || voiceDictationState.isProcessing) {
                         viewModel.onMicrophoneButtonTapped(hasAudioPermission())
@@ -893,6 +899,7 @@ private fun TrackpadWorkspaceView(
     onNavigateForward: () -> Unit,
     onProductivityAction: (ProductivityAction) -> Unit,
     voiceDictationState: VoiceDictationUiState = VoiceDictationUiState(),
+    voiceMicrophonePosition: VoiceMicrophonePosition = VoiceMicrophonePosition.DEFAULT,
     onMicrophoneClick: () -> Unit = {},
     onCancelVoiceDictation: () -> Unit = {},
     spacebarCaretConfig: SpacebarCaretConfig = SpacebarCaretConfig(),
@@ -959,6 +966,7 @@ private fun TrackpadWorkspaceView(
                 onShiftModeChanged = onShiftModeChanged,
                 onAlphabeticTouchObserved = onAlphabeticTouchObserved,
                 voiceDictationState = voiceDictationState,
+                showTopMicrophoneButton = voiceMicrophonePosition.showInTopStrip,
                 onMicrophoneClick = onMicrophoneClick,
                 onCancelVoiceDictation = onCancelVoiceDictation,
                 spacebarCaretConfig = spacebarCaretConfig,
@@ -978,9 +986,12 @@ private fun TrackpadWorkspaceView(
                 keyboardMode = keyboardMode,
                 isWorkspaceSwapped = isWorkspaceSwapped,
                 swapEnabled = swapEnabled,
+                showMicrophoneButton = voiceMicrophonePosition.showInBottomToolbar,
+                voiceDictationPhase = voiceDictationState.phase,
                 onOpenSettings = onOpenSettingsTab,
                 onProductivityAction = onProductivityAction,
                 onToggleWorkspaceSwap = onToggleWorkspaceSwap,
+                onMicrophoneClick = onMicrophoneClick,
                 onToggleKeyboardMode = onToggleKeyboardMode
             )
 
@@ -1161,32 +1172,17 @@ private fun WifiConnectionScreen(
         autoConnectStatus is AutoConnectStatus.WaitingForComputer ||
         autoConnectStatus is AutoConnectStatus.WaitingForWifi
     val scrollState = rememberPersistentSettingsScrollState(SettingsTabId.CONNECTION, viewModel)
+    val connDestination by viewModel.connectionSettingsDestination.collectAsState()
+
+    BackHandler(enabled = connDestination != ConnectionSettingsDestination.OVERVIEW) {
+        viewModel.backToConnectionsOverview()
+    }
 
     Column(
         modifier = modifier
             .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Tarjeta de estado detallado de conexión
-        ConnectionStatusCard(
-            connectionState = connectionState,
-            autoConnectStatus = autoConnectStatus
-        )
-
-        // Sección de conexión automática y último computador guardado (Fase A.2 + confianza C.2)
-        val savedIsTrusted = savedComputerProfile?.receiverId?.takeIf { it.isNotBlank() }?.let { rid ->
-            trustedReceivers.any { it.receiverId.equals(rid, ignoreCase = true) }
-        } == true
-        AutomaticConnectionSection(
-            settings = autoConnectSettings,
-            savedProfile = savedComputerProfile,
-            savedIsTrusted = savedIsTrusted,
-            onToggleRemember = viewModel::updateRememberLastComputer,
-            onToggleAutoConnectOnLaunch = viewModel::updateAutoConnectOnLaunch,
-            onForgetSavedComputer = viewModel::forgetSavedComputer,
-            onRemoveTrustedComputer = { rid -> viewModel.removeTrustedComputer(rid) }
-        )
-
         pairingDialogState?.let { dialogState ->
             ThreeDigitPairingDialog(
                 state = dialogState,
@@ -1196,38 +1192,84 @@ private fun WifiConnectionScreen(
             )
         }
 
-        // Selector exclusivo de transporte en Ajustes -> Conexión (Enmienda Fase D.3.4)
-        ConnectionTransportSelectorCard(
-            selectedChannel = selectedChannel,
-            onSelectChannel = viewModel::selectConnectionChannel
-        )
+        when (connDestination) {
+            ConnectionSettingsDestination.OVERVIEW -> {
+                ConnectionsOverviewScreen(
+                    activeChannel = selectedChannel,
+                    connectionState = connectionState,
+                    onConfigureMethod = viewModel::openConnectionConfig,
+                    onActivateMethod = viewModel::selectConnectionChannel
+                )
+            }
 
-        if (selectedChannel == ConnectionChannel.BLUETOOTH) {
-            BluetoothConnectionSettingsSection(
-                viewModel = viewModel,
-                onRequestBluetoothPermissions = onRequestBluetoothPermissions,
-                onRequestBluetoothDiscoverable = onRequestBluetoothDiscoverable
-            )
-            ConstantSpeedDiagnosticCard(viewModel = viewModel)
-            BackgroundExecutionCard()
-        } else if (selectedChannel == ConnectionChannel.USB_WINDOWS_RECEIVER) {
-            UsbConnectionSettingsSection(viewModel = viewModel)
-            BackgroundExecutionCard()
-        } else if (selectedChannel == ConnectionChannel.USB_ESP32_HID) {
-            UsbEsp32HidSettingsSection(viewModel = viewModel)
-            BackgroundExecutionCard()
-        } else {
-        // Sección de descubrimiento automático en la red local ("BUSCAR PC")
-        PcDiscoverySection(
-            discoveryState = discoveryState,
-            isConnected = isConnected,
-            onSearchClick = viewModel::searchPcsInNetwork,
-            onSelectPc = viewModel::selectAndConnectPc
-        )
+            ConnectionSettingsDestination.CONFIGURE_ESP32_USB -> {
+                ConnectionDetailBackBar(
+                    title = stringResource(R.string.channel_usb_esp32_hid),
+                    onBack = viewModel::backToConnectionsOverview
+                )
+                UsbEsp32HidSettingsSection(viewModel = viewModel)
+                BackgroundExecutionCard()
+            }
 
-        // Configuración Manual de IP y Puerto del PC (conservada como alternativa)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
+            ConnectionSettingsDestination.CONFIGURE_USB_TETHERING -> {
+                ConnectionDetailBackBar(
+                    title = stringResource(R.string.channel_usb_windows_receiver),
+                    onBack = viewModel::backToConnectionsOverview
+                )
+                UsbConnectionSettingsSection(viewModel = viewModel)
+                BackgroundExecutionCard()
+            }
+
+            ConnectionSettingsDestination.CONFIGURE_BLUETOOTH -> {
+                ConnectionDetailBackBar(
+                    title = stringResource(R.string.channel_bluetooth),
+                    onBack = viewModel::backToConnectionsOverview
+                )
+                BluetoothConnectionSettingsSection(
+                    viewModel = viewModel,
+                    onRequestBluetoothPermissions = onRequestBluetoothPermissions,
+                    onRequestBluetoothDiscoverable = onRequestBluetoothDiscoverable
+                )
+                ConstantSpeedDiagnosticCard(viewModel = viewModel)
+                BackgroundExecutionCard()
+            }
+
+            ConnectionSettingsDestination.CONFIGURE_WIFI -> {
+                ConnectionDetailBackBar(
+                    title = stringResource(R.string.channel_wifi),
+                    onBack = viewModel::backToConnectionsOverview
+                )
+                // Tarjeta de estado detallado de conexión Wi-Fi
+                ConnectionStatusCard(
+                    connectionState = connectionState,
+                    autoConnectStatus = autoConnectStatus
+                )
+
+                // Sección de conexión automática y último computador guardado (Fase A.2 + confianza C.2)
+                val savedIsTrusted = savedComputerProfile?.receiverId?.takeIf { it.isNotBlank() }?.let { rid ->
+                    trustedReceivers.any { it.receiverId.equals(rid, ignoreCase = true) }
+                } == true
+                AutomaticConnectionSection(
+                    settings = autoConnectSettings,
+                    savedProfile = savedComputerProfile,
+                    savedIsTrusted = savedIsTrusted,
+                    onToggleRemember = viewModel::updateRememberLastComputer,
+                    onToggleAutoConnectOnLaunch = viewModel::updateAutoConnectOnLaunch,
+                    onForgetSavedComputer = viewModel::forgetSavedComputer,
+                    onRemoveTrustedComputer = { rid -> viewModel.removeTrustedComputer(rid) }
+                )
+
+                // Sección de descubrimiento automático en la red local ("BUSCAR PC")
+                PcDiscoverySection(
+                    discoveryState = discoveryState,
+                    isConnected = isConnected,
+                    onSearchClick = viewModel::searchPcsInNetwork,
+                    onSelectPc = viewModel::selectAndConnectPc
+                )
+
+                // Configuración Manual de IP y Puerto del PC (conservada como alternativa)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface
@@ -1345,6 +1387,7 @@ private fun WifiConnectionScreen(
                 )
             }
         }
+            }
         }
     }
 }

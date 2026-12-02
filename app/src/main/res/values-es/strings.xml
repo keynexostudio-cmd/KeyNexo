@@ -48,6 +48,25 @@
     <string name="esp32_adv_diag_show">Mostrar</string>
     <string name="esp32_adv_diag_hide">Ocultar</string>
     <string name="esp32_adv_detect_btn">Detectar CH343</string>
+    <string name="connections_overview_title">Conexiones</string>
+    <string name="connections_overview_desc">Elige tu método activo o configura cualquiera sin desconectar tu sesión actual.</string>
+    <string name="connections_btn_configure">Configurar</string>
+    <string name="connections_btn_activate">Activar</string>
+    <string name="connections_badge_active">Activo</string>
+    <string name="connections_back_to_list">Volver a Conexiones</string>
+    <string name="connections_state_connected">Conectado</string>
+    <string name="connections_state_connecting">Conectando…</string>
+    <string name="connections_state_active_idle">Activo (desconectado)</string>
+    <string name="connections_state_available">Disponible</string>
+    <string name="connections_esp32_short_desc">USB OTG directo al ESP32-S3 sin receptor Windows.</string>
+    <string name="connections_wifi_short_desc">Red local mediante receptor Windows.</string>
+    <string name="connections_usb_tether_short_desc">Cable por anclaje USB mediante receptor Windows.</string>
+    <string name="connections_bt_short_desc">Bluetooth HID nativo (compatible con UAC de Windows).</string>
+    <string name="mic_pos_section_title">Posición del botón de micrófono</string>
+    <string name="mic_pos_section_desc">Elige dónde aparece el dictado por voz para un alcance cómodo con una sola mano.</string>
+    <string name="mic_pos_bottom">Barra inferior</string>
+    <string name="mic_pos_top">Posición superior</string>
+    <string name="mic_pos_both">Ambas posiciones</string>
 
     <string name="conn_discovery_title">Descubrimiento Automático en Red</string>
     <string name="conn_discovery_searching_btn">BUSCANDO PC…</string>

@@ -517,6 +517,29 @@ object KeyboardModifierMask {
 }
 
 /**
+ * Posición configurable del botón de micrófono de dictado por voz (Fase D.5.3.5).
+ * Por defecto: [BOTTOM_TOOLBAR] para alcance cómodo con una mano incluso con teclado expandido.
+ */
+enum class VoiceMicrophonePosition(val prefValue: String) {
+    BOTTOM_TOOLBAR("BOTTOM_TOOLBAR"),
+    TOP_STRIP("TOP_STRIP"),
+    BOTH("BOTH");
+
+    val showInBottomToolbar: Boolean
+        get() = this == BOTTOM_TOOLBAR || this == BOTH
+
+    val showInTopStrip: Boolean
+        get() = this == TOP_STRIP || this == BOTH
+
+    companion object {
+        val DEFAULT: VoiceMicrophonePosition = BOTTOM_TOOLBAR
+
+        fun fromPrefValue(raw: String?): VoiceMicrophonePosition =
+            entries.firstOrNull { it.prefValue.equals(raw?.trim(), ignoreCase = true) } ?: DEFAULT
+    }
+}
+
+/**
  * Perfil persistente del último computador conectado con éxito (Etapa C5.2-C21, Fase A.2).
  * Preparado para añadir identidad autenticada y emparejamiento en la Fase C.
  * Nunca almacena contraseñas ni secretos de autenticación.

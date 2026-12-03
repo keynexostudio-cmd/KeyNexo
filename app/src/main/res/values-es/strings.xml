@@ -616,4 +616,15 @@
     <string name="wifi_hist_not_connected">No conectado actualmente por Wi-Fi</string>
     <string name="wifi_hist_other_active">Otro método de conexión (%1$s) está activo actualmente. Los datos de Wi-Fi guardados abajo son solo históricos.</string>
     <string name="wifi_hist_last_computer_title">Último computador utilizado (historial Wi-Fi)</string>
+
+    <!-- D.5.3.7 Arte institucional Savage Studio y correo oficial de soporte -->
+    <string name="about_artwork_cd">Arte institucional de presentación de KeyNexo+ por Savage Studio</string>
+    <string name="about_support_title">Reportar errores o enviar sugerencias</string>
+    <string name="about_support_body">¿Encontraste un problema o tienes una sugerencia? Escribe a keynexostudio@gmail.com desde tu aplicación de correo preferida. KeyNexo+ nunca adjunta archivos personales, registros ni datos del dispositivo automáticamente.</string>
+    <string name="about_support_email_btn">Enviar correo a keynexostudio@gmail.com</string>
+    <string name="about_support_chooser_title">Elegir aplicación de correo</string>
+    <string name="about_support_subject">KeyNexo+ — Reporte o sugerencia</string>
+    <string name="about_support_no_email_app">No se encontró una aplicación de correo instalada en este dispositivo. Puedes escribir a keynexostudio@gmail.com desde cualquier cliente de correo.</string>
+    <string name="about_support_copy_btn">Copiar correo electrónico</string>
+    <string name="about_support_copied">Copiado: keynexostudio@gmail.com</string>
 </resources>

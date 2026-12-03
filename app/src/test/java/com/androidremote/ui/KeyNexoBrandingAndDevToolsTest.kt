@@ -28,7 +28,21 @@ class KeyNexoBrandingAndDevToolsTest {
         assertEquals("Savage Studio", KeyNexoBranding.STUDIO_NAME)
         assertEquals("Fredy Soto", KeyNexoBranding.CREATOR_NAME)
         assertEquals("Tu computador, a tu alcance.", KeyNexoBranding.TAGLINE_ES)
-        assertNull("No se debe inventar una URL de donación sin aprobación explícita", KeyNexoBranding.OFFICIAL_SUPPORT_URL)
+        assertEquals("keynexostudio@gmail.com", KeyNexoBranding.OFFICIAL_SUPPORT_EMAIL)
+        assertEquals("keynexostudio@gmail.com", KeyNexoBranding.PAYPAL_ACCOUNT_EMAIL)
+        assertNull("No se debe inventar ni derivar una URL de PayPal sin aprobación explícita", KeyNexoBranding.OFFICIAL_SUPPORT_URL)
+    }
+
+    @Test
+    fun supportEmailUriPrepopulatesRecipientAndSubjectWithoutPrivateData() {
+        val uri = SupportEmailIntentBuilder.buildMailtoUriString(
+            recipient = KeyNexoBranding.OFFICIAL_SUPPORT_EMAIL,
+            subject = "KeyNexo+ — Reporte o sugerencia"
+        )
+        assertTrue(uri.startsWith("mailto:keynexostudio@gmail.com?subject="))
+        assertTrue(uri.contains("KeyNexo%2B"))
+        assertFalse("No debe incluir cuerpo automático con datos del dispositivo", uri.contains("&body="))
+        assertFalse("No debe incluir adjuntos", uri.contains("attachment"))
     }
 
     @Test
@@ -134,5 +148,37 @@ class KeyNexoBrandingAndDevToolsTest {
         val withoutMic = resolveWorkspaceToolbarOrder(showMicrophoneButton = false)
         assertFalse(withoutMic.contains(WorkspaceToolbarItem.MICROPHONE))
         assertEquals(7, withoutMic.size)
+    }
+
+    @Test
+    fun androidLauncherIconsSavageArtworkAndWindowsIcoExistWithExpectedDimensions() {
+        val projectRoot = java.io.File(System.getProperty("user.dir") ?: ".").let { cwd ->
+            if (java.io.File(cwd, "src/main/res").exists()) cwd.parentFile else cwd
+        }
+        val resDir = java.io.File(projectRoot, "app/src/main/res")
+
+        val densities = listOf("mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi")
+        val variants = listOf("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png", "ic_launcher_monochrome.png")
+        for (density in densities) {
+            for (variant in variants) {
+                val f = java.io.File(resDir, "$density/$variant")
+                assertTrue("Falta recurso Android $density/$variant", f.exists() && f.length() > 0)
+            }
+        }
+        assertTrue(java.io.File(resDir, "mipmap-anydpi-v26/ic_launcher.xml").exists())
+        assertTrue(java.io.File(resDir, "mipmap-anydpi-v26/ic_launcher_round.xml").exists())
+        assertTrue(java.io.File(resDir, "values/ic_launcher_background.xml").exists())
+        assertTrue(java.io.File(resDir, "drawable-nodpi/savage_studio_presentation.png").exists())
+
+        val icoFile = java.io.File(projectRoot, "windows-receiver/AndroidRemote.Receiver/Assets/keynexo.ico")
+        assertTrue("Falta keynexo.ico en Windows Receiver", icoFile.exists() && icoFile.length() > 1024)
+        val bytes = icoFile.readBytes()
+        val count = ((bytes[5].toInt() and 0xFF) shl 8) or (bytes[4].toInt() and 0xFF)
+        assertEquals("keynexo.ico debe contener 7 resoluciones", 7, count)
+        val widths = (0 until count).map { i ->
+            val w = bytes[6 + i * 16].toInt() and 0xFF
+            if (w == 0) 256 else w
+        }
+        assertEquals(listOf(16, 24, 32, 48, 64, 128, 256), widths)
     }
 }

@@ -1,20 +1,42 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace AndroidRemote.Receiver.UI;
 
 /// <summary>
-/// Creates a crisp, recognizable AndroidRemote icon for the window and system tray
-/// without requiring external binary assets.
+/// Loads the official multiresolution KeyNexo+ application icon (Proposal 2) for the window,
+/// taskbar and system tray, falling back to a programmatic icon only if the embedded asset is missing.
 /// </summary>
 public static class TrayIconFactory
 {
+    private const string EmbeddedKeyNexoIconResource = "AndroidRemote.Receiver.Assets.keynexo.ico";
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
     public static Icon CreateAppIcon()
+    {
+        try
+        {
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(EmbeddedKeyNexoIconResource);
+            if (stream != null)
+            {
+                using var loaded = new Icon(stream, new Size(32, 32));
+                return (Icon)loaded.Clone();
+            }
+        }
+        catch
+        {
+            // Fall through to safe programmatic fallback icon below.
+        }
+
+        return CreateFallbackIcon();
+    }
+
+    private static Icon CreateFallbackIcon()
     {
         using var bmp = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         using (Graphics g = Graphics.FromImage(bmp))

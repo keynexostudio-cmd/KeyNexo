@@ -1,20 +1,28 @@
 package com.androidremote.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -36,7 +44,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +55,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import com.androidremote.R
 import com.androidremote.domain.model.AutoConnectStatus
 import com.androidremote.domain.model.SettingsTabId
@@ -52,7 +65,7 @@ import com.androidremote.data.transport.ConnectionState
 import com.androidremote.ui.theme.AndroidRemoteThemeTokens
 
 /**
- * Constantes oficiales de identidad visual y marca para KeyNexo+ (Fase D.5.3.6).
+ * Constantes oficiales de identidad visual y marca para KeyNexo+ (Fases D.5.3.6 / D.5.3.7).
  * El applicationId y los paquetes Kotlin internos permanecen sin cambios.
  */
 object KeyNexoBranding {
@@ -61,8 +74,33 @@ object KeyNexoBranding {
     const val CREATOR_NAME = "Fredy Soto"
     const val TAGLINE_ES = "Tu computador, a tu alcance."
     const val DEFAULT_VERSION_FALLBACK = "0.1.0"
-    /** Sin enlace de donación inventado hasta aprobación explícita del usuario. */
+    const val OFFICIAL_SUPPORT_EMAIL = "keynexostudio@gmail.com"
+    /** Correo confirmado de la cuenta PayPal; nunca se construye una URL de pago automáticamente a partir de él. */
+    const val PAYPAL_ACCOUNT_EMAIL = "keynexostudio@gmail.com"
+    /** Sin enlace público de donación hasta que el usuario provea y apruebe una URL verificada. */
     val OFFICIAL_SUPPORT_URL: String? = null
+}
+
+/**
+ * Constructor puro de URI mailto: respetuoso con la privacidad (Fase D.5.3.7).
+ * Solo incluye destinatario y asunto; nunca adjunta archivos, registros ni datos del dispositivo.
+ */
+object SupportEmailIntentBuilder {
+    fun buildMailtoUriString(
+        recipient: String = KeyNexoBranding.OFFICIAL_SUPPORT_EMAIL,
+        subject: String = "KeyNexo+ — Reporte o sugerencia"
+    ): String {
+        val encodedSubject = URLEncoder.encode(subject, StandardCharsets.UTF_8.name())
+            .replace("+", "%20")
+        return "mailto:$recipient?subject=$encodedSubject"
+    }
+
+    fun createSendToIntent(
+        recipient: String = KeyNexoBranding.OFFICIAL_SUPPORT_EMAIL,
+        subject: String = "KeyNexo+ — Reporte o sugerencia"
+    ): Intent = Intent(Intent.ACTION_SENDTO).apply {
+        data = Uri.parse(buildMailtoUriString(recipient, subject))
+    }
 }
 
 /**
@@ -233,12 +271,16 @@ private fun AboutSettingsScreen(
     val unlockTracker = remember { DeveloperModeUnlockTracker() }
     var remainingTapsHint by remember { mutableIntStateOf(0) }
     var justUnlockedBanner by remember { mutableStateOf(false) }
+    var noEmailAppFound by remember { mutableStateOf(false) }
+    var emailCopiedFeedback by remember { mutableStateOf(false) }
+    val supportSubject = stringResource(R.string.about_support_subject)
+    val supportChooserTitle = stringResource(R.string.about_support_chooser_title)
 
     Column(
         modifier = modifier.verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Tarjeta principal de marca: KeyNexo+ / Savage Studio / Fredy Soto
+        // 1. Tarjeta principal de marca: Arte institucional Savage Studio + KeyNexo+ / Fredy Soto
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -256,6 +298,25 @@ private fun AboutSettingsScreen(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // Arte institucional oficial de Savage Studio (Imagen 2) manteniendo relación 1:1 sin distorsión
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.savage_studio_presentation),
+                        contentDescription = stringResource(R.string.about_artwork_cd),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .widthIn(max = 210.dp)
+                            .fillMaxWidth(0.62f)
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(22.dp))
+                    )
+                }
+
                 Text(
                     text = KeyNexoBranding.APP_NAME,
                     fontSize = 28.sp,
@@ -361,7 +422,93 @@ private fun AboutSettingsScreen(
             }
         }
 
-        // 3. Apoyo voluntario ("Invítame a un café") — sin URL inventada ni muro de pago
+        // 3. Reportar errores o enviar sugerencias (correo oficial sin adjuntos automáticos)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.about_support_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.about_support_body),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        emailCopiedFeedback = false
+                        val emailIntent = SupportEmailIntentBuilder.createSendToIntent(
+                            recipient = KeyNexoBranding.OFFICIAL_SUPPORT_EMAIL,
+                            subject = supportSubject
+                        )
+                        try {
+                            val chooser = Intent.createChooser(emailIntent, supportChooserTitle)
+                            context.startActivity(chooser)
+                            noEmailAppFound = false
+                        } catch (_: ActivityNotFoundException) {
+                            noEmailAppFound = true
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_support_email_btn),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                if (noEmailAppFound) {
+                    Text(
+                        text = stringResource(R.string.about_support_no_email_app),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(
+                            ClipData.newPlainText(
+                                KeyNexoBranding.APP_NAME,
+                                KeyNexoBranding.OFFICIAL_SUPPORT_EMAIL
+                            )
+                        )
+                        emailCopiedFeedback = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (emailCopiedFeedback) R.string.about_support_copied else R.string.about_support_copy_btn
+                        ),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // 4. Apoyo voluntario ("Invítame a un café") — sin URL inventada ni muro de pago
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),

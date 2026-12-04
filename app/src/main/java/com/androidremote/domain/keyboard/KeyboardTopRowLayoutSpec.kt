@@ -60,7 +60,7 @@ data class TopRowGeometrySpec(
  * Contrato de geometría y precedencia para la franja integrada de sugerencias (Fase D.4.1 Checkpoint A).
  */
 object KeyboardTopRowLayoutSpec {
-    const val MAX_VISIBLE_SUGGESTIONS: Int = 3
+    const val MAX_VISIBLE_SUGGESTIONS: Int = 4
 
     fun geometryFor(keyboardSize: KeyboardSize): TopRowGeometrySpec = when (keyboardSize) {
         KeyboardSize.NORMAL -> TopRowGeometrySpec(

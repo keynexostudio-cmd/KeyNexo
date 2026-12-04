@@ -65,7 +65,7 @@ class PhaseD411ContinuousPredictionTest {
         assertEquals("Hola ", transport.output.toString())
         assertEquals(PredictionContextState.NEXT_WORD_PREDICTION, coordinator.currentContextState)
         val afterHola = coordinator.currentSuggestions
-        assertEquals(3, afterHola.size)
+        assertEquals(KeyboardTopRowLayoutSpec.MAX_VISIBLE_SUGGESTIONS, afterHola.size)
         assertTrue(afterHola.all { SingleWordValidator.isSingleWord(it.text) })
         val como = afterHola.firstOrNull { it.text == "cómo" }
         assertNotNull("Expected 'cómo' immediately after selecting 'Hola'", como)

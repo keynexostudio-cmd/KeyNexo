@@ -15,19 +15,83 @@ import java.util.zip.GZIPInputStream
  *   thousands of entries.
  * - Partitioned `(firstChar, length)` buckets for bounded Damerau-Levenshtein correction in < 1 ms.
  */
+/**
+ * Normalizador fonético ligero y determinista para español/bilingüe (Fase D.5.3.9).
+ * Agrupa confusiones frecuentes (seseo s/c/z, betacismo b/v, g/j ante e/i, ll/y, qu/k, h muda
+ * y letras duplicadas accidentales) para recuperar candidatos multi-error como
+ * "nesecitomos" -> "necesitamos" en < 1 ms sin elevar globalmente la distancia cruda.
+ */
+object SpanishPhoneticNormalizer {
+    fun normalize(folded: String): String {
+        if (folded.isEmpty()) return ""
+        val sb = StringBuilder(folded.length)
+        var i = 0
+        val len = folded.length
+        while (i < len) {
+            val ch = folded[i]
+            val next = if (i + 1 < len) folded[i + 1] else '\u0000'
+            val mapped: Char = when {
+                ch == 'h' -> {
+                    i++
+                    continue
+                }
+                ch == 'q' && next == 'u' -> {
+                    i += 2
+                    'k'
+                }
+                ch == 'l' && next == 'l' -> {
+                    i += 2
+                    'y'
+                }
+                ch == 'c' && (next == 'e' || next == 'i') -> {
+                    i++
+                    's'
+                }
+                ch == 'c' -> {
+                    i++
+                    'k'
+                }
+                ch == 'z' -> {
+                    i++
+                    's'
+                }
+                ch == 'v' -> {
+                    i++
+                    'b'
+                }
+                ch == 'j' && (next == 'e' || next == 'i') -> {
+                    i++
+                    'g'
+                }
+                else -> {
+                    i++
+                    ch
+                }
+            }
+            if (sb.isEmpty() || sb[sb.length - 1] != mapped) {
+                sb.append(mapped)
+            }
+        }
+        return if (sb.isEmpty()) folded else sb.toString()
+    }
+}
+
 class OfflineLexiconIndex private constructor(
     val languageCode: String,
     val entryCount: Int,
     private val sortedByFolded: Array<Entry>,
     private val topByFirstChar: Map<Char, List<Entry>>,
     private val topByTwoChars: Map<String, List<Entry>>,
-    private val byFirstCharAndLength: Map<Int, List<Entry>>
+    private val byFirstCharAndLength: Map<Int, List<Entry>>,
+    private val byPhoneticExact: Map<String, List<Entry>>,
+    private val byPhoneticFirstAndLength: Map<Int, List<Entry>>
 ) {
     data class Entry(
         val word: String,
         val folded: String,
         val rankScore: Int,
-        val languageCode: String
+        val languageCode: String,
+        val phonetic: String = SpanishPhoneticNormalizer.normalize(folded)
     )
 
     fun containsExact(foldedWord: String): Boolean {
@@ -106,6 +170,24 @@ class OfflineLexiconIndex private constructor(
         return result
     }
 
+    /**
+     * Recuperación acotada de candidatos por clave fonética (Fase D.5.3.9):
+     * 1. Coincidencias fonéticas exactas en O(1) (ej. "grasias" -> "gracias", "hasiendo" -> "haciendo").
+     * 2. Cubetas `(primeraLetraFonetica, longitudFonetica ± 1)` para detectar combinaciones
+     *    fonética + error de tecla (ej. "nesecitomos" -> "necesitamos").
+     */
+    fun phoneticCandidatesFor(phoneticKey: String): List<Entry> {
+        if (phoneticKey.length < 3) return emptyList()
+        val result = ArrayList<Entry>(128)
+        byPhoneticExact[phoneticKey]?.let { result.addAll(it) }
+        val fc = phoneticKey[0]
+        val pLen = phoneticKey.length
+        for (l in maxOf(3, pLen - 1)..(pLen + 1)) {
+            byPhoneticFirstAndLength[bucketKey(fc, l)]?.let { result.addAll(it) }
+        }
+        return result
+    }
+
     private fun lowerBound(prefix: String): Int {
         var lo = 0
         var hi = sortedByFolded.size
@@ -129,6 +211,17 @@ class OfflineLexiconIndex private constructor(
         private fun bucketKey(firstChar: Char, length: Int): Int =
             (firstChar.code shl 8) or (length and 0xFF)
 
+        fun empty(languageCode: String): OfflineLexiconIndex = OfflineLexiconIndex(
+            languageCode = languageCode,
+            entryCount = 0,
+            sortedByFolded = emptyArray(),
+            topByFirstChar = emptyMap(),
+            topByTwoChars = emptyMap(),
+            byFirstCharAndLength = emptyMap(),
+            byPhoneticExact = emptyMap(),
+            byPhoneticFirstAndLength = emptyMap()
+        )
+
         fun build(
             languageCode: String,
             entries: List<Entry>
@@ -151,6 +244,8 @@ class OfflineLexiconIndex private constructor(
             val top1 = HashMap<Char, ArrayList<Entry>>(32)
             val top2 = HashMap<String, ArrayList<Entry>>(512)
             val buckets = HashMap<Int, ArrayList<Entry>>(512)
+            val phoneticExact = HashMap<String, ArrayList<Entry>>(all.size)
+            val phoneticBuckets = HashMap<Int, ArrayList<Entry>>(512)
 
             for (e in byScoreDesc) {
                 val c0 = e.folded[0]
@@ -166,6 +261,15 @@ class OfflineLexiconIndex private constructor(
                 val bk = bucketKey(c0, e.folded.length)
                 val bList = buckets.getOrPut(bk) { ArrayList(32) }
                 if (bList.size < MAX_BUCKET_ENTRIES) bList.add(e)
+
+                if (e.phonetic.length >= 3) {
+                    val peList = phoneticExact.getOrPut(e.phonetic) { ArrayList(4) }
+                    if (peList.size < 8) peList.add(e)
+
+                    val pbk = bucketKey(e.phonetic[0], e.phonetic.length)
+                    val pbList = phoneticBuckets.getOrPut(pbk) { ArrayList(32) }
+                    if (pbList.size < MAX_BUCKET_ENTRIES) pbList.add(e)
+                }
             }
 
             return OfflineLexiconIndex(
@@ -174,7 +278,9 @@ class OfflineLexiconIndex private constructor(
                 sortedByFolded = sorted,
                 topByFirstChar = top1,
                 topByTwoChars = top2,
-                byFirstCharAndLength = buckets
+                byFirstCharAndLength = buckets,
+                byPhoneticExact = phoneticExact,
+                byPhoneticFirstAndLength = phoneticBuckets
             )
         }
 

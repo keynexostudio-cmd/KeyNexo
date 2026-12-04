@@ -126,8 +126,8 @@ class PhaseD41CheckpointALayoutTest {
             fnState = FnLayerState.OFF,
             suggestions = sampleSuggestions
         )
-        assertEquals(3, visible.size)
-        assertEquals(listOf("hola", "hoy", "hora"), visible.map { it.text })
+        assertEquals(4, visible.size)
+        assertEquals(listOf("hola", "hoy", "hora", "hombre"), visible.map { it.text })
 
         assertEquals(
             TopRowBandMode.FUNCTION_LABELS,

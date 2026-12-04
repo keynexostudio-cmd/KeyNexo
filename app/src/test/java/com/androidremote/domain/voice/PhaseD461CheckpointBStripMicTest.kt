@@ -37,7 +37,7 @@ class PhaseD461CheckpointBStripMicTest {
             fnState = FnLayerState.OFF,
             suggestions = sampleSuggestions
         )
-        assertEquals(3, visible.size)
+        assertEquals(KeyboardTopRowLayoutSpec.MAX_VISIBLE_SUGGESTIONS, visible.size)
         assertEquals(
             TopRowBandMode.SUGGESTIONS,
             KeyboardTopRowLayoutSpec.resolveUpperBandMode(

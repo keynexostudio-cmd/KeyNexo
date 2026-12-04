@@ -381,7 +381,7 @@ class RemoteTypingContextTracker(
         lastInvalidationReason = reason
     }
 
-    fun currentSuggestions(config: KeyboardPredictionConfig, maxSuggestions: Int = 3): List<WordSuggestion> {
+    fun currentSuggestions(config: KeyboardPredictionConfig, maxSuggestions: Int = 4): List<WordSuggestion> {
         if (!config.enabled || !synchronized || maxSuggestions <= 0) return emptyList()
         val raw = when {
             buffer.isNotEmpty() -> {

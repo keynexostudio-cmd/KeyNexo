@@ -1,0 +1,20 @@
+KeyNexo+ Unified Offline Vocabulary & Onomastic Attribution Notice (Phase D.5.3.9)
+
+1. Base Frequency Lexicons (es_words.tsv.gz, en_words.tsv.gz):
+   - Source: Hermit Dave FrequencyWords (2016)
+   - License: MIT License (see LICENSE-FrequencyWords.txt)
+
+2. KeyNexo+ Curated Spanish & English Unified Supplements (D.5.3.8 & D.5.3.9):
+   - Author: KeyNexo+ / Savage Studio (original project curation)
+   - Scope: Accented Spanish vocabulary, ñ/ü forms, regular & irregular verb conjugations,
+     regional Latin American vocabulary, computing/3D/accessibility terminology, and
+     Spanish/English customer-support, shipping, billing, returns, and tracking terms.
+   - License: Redistributable under the project MIT-compatible license.
+
+3. Latin American & US Common Given Names and Surnames (names_latam_us.tsv.gz):
+   - Source: Original curated compilation of widely used public given names and surnames
+     across Latin America, the Caribbean, Brazil, Hispanic communities in the US, and
+     general US census/public onomastics, including legitimate spelling variants and accents.
+   - Privacy: Contains ZERO private customer records, order numbers, addresses, or
+     proprietary third-party customer datasets.
+   - License: Public-domain onomastic facts / project MIT-compatible license.

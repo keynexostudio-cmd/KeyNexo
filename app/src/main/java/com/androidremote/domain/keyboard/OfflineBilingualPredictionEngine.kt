@@ -69,6 +69,9 @@ class OfflineBilingualPredictionEngine(
     private var englishIndex: OfflineLexiconIndex = OfflineLexiconIndex.build("en", coreEnglishEntries)
 
     @Volatile
+    private var namesIndex: OfflineLexiconIndex = OfflineLexiconIndex.empty("names")
+
+    @Volatile
     private var expandedSpanishContext: OfflineContextGraph = OfflineContextGraph.empty("es")
 
     @Volatile
@@ -79,6 +82,7 @@ class OfflineBilingualPredictionEngine(
 
     val spanishVocabularySize: Int get() = spanishIndex.entryCount
     val englishVocabularySize: Int get() = englishIndex.entryCount
+    val namesVocabularySize: Int get() = namesIndex.entryCount
     val isExpandedDictionaryLoaded: Boolean get() = expandedLoaded
 
     fun loadExpandedContextGraphs(spanishStream: InputStream?, englishStream: InputStream?) {
@@ -106,7 +110,11 @@ class OfflineBilingualPredictionEngine(
      * Loads the expanded offline gzipped frequency dictionaries from streams (safe to call on Dispatchers.IO).
      * Merges with core fallback entries and swaps indexes atomically without blocking UI.
      */
-    fun loadExpandedDictionaries(spanishGzipStream: InputStream?, englishGzipStream: InputStream?) {
+    fun loadExpandedDictionaries(
+        spanishGzipStream: InputStream?,
+        englishGzipStream: InputStream?,
+        namesGzipStream: InputStream? = null
+    ) {
         val nextEs = if (spanishGzipStream != null) {
             OfflineLexiconIndex.loadFromGzipTsv(spanishGzipStream, "es", coreSpanishEntries)
         } else {
@@ -117,19 +125,31 @@ class OfflineBilingualPredictionEngine(
         } else {
             englishIndex
         }
+        val nextNames = if (namesGzipStream != null) {
+            OfflineLexiconIndex.loadFromGzipTsv(namesGzipStream, "names", emptyList())
+        } else {
+            namesIndex
+        }
         spanishIndex = nextEs
         englishIndex = nextEn
+        namesIndex = nextNames
         expandedLoaded = true
     }
 
     /**
-     * Convenience loader for Android [AssetManager] (`assets/dict/es_words.tsv.gz` & `en_words.tsv.gz`).
+     * Convenience loader for Android [AssetManager] (`assets/dict/es_words.tsv.gz`, `en_words.tsv.gz`,
+     * and unified Latin American / US `names_latam_us.tsv.gz`).
      * Call exclusively from a background IO dispatcher.
      */
     fun loadExpandedDictionariesFromAssets(assets: AssetManager): Boolean = try {
         val esStream = assets.open(ASSET_ES_DICT)
         val enStream = assets.open(ASSET_EN_DICT)
-        loadExpandedDictionaries(esStream, enStream)
+        val namesStream = try {
+            assets.open(ASSET_NAMES_DICT)
+        } catch (_: Exception) {
+            null
+        }
+        loadExpandedDictionaries(esStream, enStream, namesStream)
         true
     } catch (_: Exception) {
         false
@@ -165,7 +185,7 @@ class OfflineBilingualPredictionEngine(
     fun suggestForWord(
         currentWord: String,
         config: KeyboardPredictionConfig,
-        maxSuggestions: Int = 3,
+        maxSuggestions: Int = 4,
         touchHints: List<TouchCharHint> = emptyList(),
         touchStrength: TouchCorrectionStrength = TouchCorrectionStrength.LOW
     ): List<WordSuggestion> {
@@ -273,6 +293,34 @@ class OfflineBilingualPredictionEngine(
             }
         }
 
+        // 1b. Unified Latin American & US names/surnames prefix completion (preserving proper capitalization)
+        val namesIdx = namesIndex
+        if (namesIdx.entryCount > 0 && foldedPrefix.length >= 2) {
+            val nameEntries = namesIdx.lookupPrefix(foldedPrefix, maxCandidates = maxSuggestions * 4)
+            for (entry in nameEntries) {
+                val formatted = if (casing == WordCasing.UPPER) {
+                    entry.word.uppercase(ES_LOCALE)
+                } else {
+                    entry.word
+                }
+                if (formatted != trimmed) {
+                    val exactFoldBonus = if (entry.folded == foldedPrefix) 560 else 0
+                    val capBonus = if (trimmed.firstOrNull()?.isUpperCase() == true) 220 else 0
+                    val lengthDiffPenalty = (entry.folded.length - foldedPrefix.length) * 14
+                    candidates.add(
+                        WordSuggestion(
+                            text = formatted,
+                            languageCode = if (config.language == PredictionLanguage.ENGLISH_ONLY) "en" else "es",
+                            score = entry.rankScore + 800 + exactFoldBonus + capBonus - lengthDiffPenalty,
+                            replacesCurrentWord = true,
+                            kind = SuggestionKind.COMPLETION,
+                            caseStyle = CapitalizationEngine.classifyCanonicalCaseStyle(entry.word)
+                        )
+                    )
+                }
+            }
+        }
+
         // 2. Intelligent offline multi-candidate spelling correction (single words only)
         if (config.spellingCorrectionEnabled && foldedPrefix.length >= 2) {
             val corrections = suggestCorrectionsInternal(
@@ -363,6 +411,7 @@ class OfflineBilingualPredictionEngine(
         val personalHit = personalizedProvider?.lookupPrefix(raw, 5)
             ?.any { foldForMatch(it.text) == folded } == true
         if (personalHit) return true
+        if (namesIndex.containsExact(folded)) return true
         return when (language) {
             PredictionLanguage.SPANISH_ONLY -> spanishIndex.containsExact(folded)
             PredictionLanguage.ENGLISH_ONLY -> englishIndex.containsExact(folded)
@@ -409,13 +458,14 @@ class OfflineBilingualPredictionEngine(
     ): List<WordSuggestion> {
         val results = ArrayList<WordSuggestion>(maxResults * 2)
 
-        // Fase D.5.3.8: proteger nombres propios canónicos/marcas y acrónimos técnicos en mayúsculas
-        // (ej. USB, HID, UART, CAD, STL, KeyNexo, Blender) contra correcciones ortográficas indebidas.
+        // Fase D.5.3.8 / D.5.3.9: proteger nombres propios canónicos/marcas, nombres/apellidos conocidos
+        // y acrónimos técnicos en mayúsculas contra correcciones ortográficas indebidas.
         val isAllCapsTechnicalAcronym = trimmed.length in 2..6 &&
             trimmed.any { it in 'A'..'Z' } &&
             trimmed.all { it in 'A'..'Z' || it in '0'..'9' }
         val isExactCanonicalBrand = CANONICAL_BRAND_ENTRIES.any { it.folded == folded }
-        if (isAllCapsTechnicalAcronym || isExactCanonicalBrand) {
+        val isExactKnownName = namesIndex.containsExact(folded)
+        if (isAllCapsTechnicalAcronym || isExactCanonicalBrand || isExactKnownName) {
             return results
         }
 
@@ -515,34 +565,54 @@ class OfflineBilingualPredictionEngine(
             }
         }
 
+        val isCapitalizedInput = trimmed.isNotEmpty() && trimmed[0].isUpperCase() && casing == WordCasing.TITLE
+        val maxWeightedCost = when {
+            isCapitalizedInput -> 1.05f // Conservative for capitalized unfamiliar customer names
+            folded.length >= 7 -> 2.25f
+            folded.length >= 5 -> 1.85f
+            else -> 1.15f
+        }
+        val queryPhonetic = SpanishPhoneticNormalizer.normalize(folded)
+
         fun collectFuzzy(index: OfflineLexiconIndex, langBonus: Int) {
             val neighborFirstChars = KEY_PROXIMITY_AND_PHONETIC[folded[0]].orEmpty()
-            val candidates = index.fuzzyCandidatesFor(folded, maxDist, neighborFirstChars)
-            for (entry in candidates) {
-                if (entry.folded == folded) continue
-                if (entry.folded.startsWith(folded)) continue
+            val primaryCandidates = index.fuzzyCandidatesFor(folded, maxDist, neighborFirstChars)
+            val phoneticCandidates = if (folded.length >= 4) index.phoneticCandidatesFor(queryPhonetic) else emptyList()
 
-                val dist = boundedDamerauLevenshtein(folded, entry.folded, maxDist)
-                if (dist in 1..maxDist) {
-                    if (dist >= 2 && folded[0] != entry.folded[0]) continue
-                    val formatted = applyCasing(entry.word, casing)
-                    if (formatted == trimmed) continue
-                    val distancePenalty = if (dist == 1) 180 else 460
-                    val sameFirstCharBonus = if (folded[0] == entry.folded[0]) 95 else 0
-                    val proximityBonus = if (dist == 1) singleEditProximityBonus(folded, entry.folded) else 0
-                    val touchBonus = TouchProximityScorer.computeCandidateBonus(entry.folded, touchHints, touchStrength)
-                    val score = entry.rankScore + langBonus + sameFirstCharBonus + proximityBonus + touchBonus - distancePenalty
-                    results.add(
-                        WordSuggestion(
-                            text = formatted,
-                            languageCode = entry.languageCode,
-                            score = score,
-                            replacesCurrentWord = true,
-                            kind = SuggestionKind.SPELLING_CORRECTION
-                        )
-                    )
+            val seenEntryWords = HashSet<String>(primaryCandidates.size + phoneticCandidates.size + 16)
+            fun evaluateCandidate(entry: OfflineLexiconIndex.Entry) {
+                if (!seenEntryWords.add(entry.word)) return
+                if (entry.folded == folded) return
+                if (entry.folded.startsWith(folded)) return
+                if (abs(folded.length - entry.folded.length) > maxDist + 1) return
+
+                val wCost = weightedDamerauLevenshtein(folded, entry.folded, maxWeightedCost)
+                if (wCost <= 0f || wCost > maxWeightedCost) return
+                if (wCost >= 1.40f && folded[0] != entry.folded[0] && queryPhonetic.firstOrNull() != entry.phonetic.firstOrNull()) {
+                    return
                 }
+
+                val formatted = applyCasing(entry.word, casing)
+                if (formatted == trimmed) return
+                val costPenalty = (wCost * 340f).toInt()
+                val sameFirstCharBonus = if (folded[0] == entry.folded[0]) 95 else 0
+                val phoneticExactBonus = if (queryPhonetic == entry.phonetic) 130 else 0
+                val proximityBonus = if (wCost <= 1.0f) singleEditProximityBonus(folded, entry.folded) else 0
+                val touchBonus = TouchProximityScorer.computeCandidateBonus(entry.folded, touchHints, touchStrength)
+                val score = entry.rankScore + langBonus + sameFirstCharBonus + phoneticExactBonus + proximityBonus + touchBonus - costPenalty
+                results.add(
+                    WordSuggestion(
+                        text = formatted,
+                        languageCode = entry.languageCode,
+                        score = score,
+                        replacesCurrentWord = true,
+                        kind = SuggestionKind.SPELLING_CORRECTION
+                    )
+                )
             }
+
+            for (entry in primaryCandidates) evaluateCandidate(entry)
+            for (entry in phoneticCandidates) evaluateCandidate(entry)
         }
 
         val esIdx = spanishIndex
@@ -762,6 +832,7 @@ class OfflineBilingualPredictionEngine(
     companion object {
         const val ASSET_ES_DICT = "dict/es_words.tsv.gz"
         const val ASSET_EN_DICT = "dict/en_words.tsv.gz"
+        const val ASSET_NAMES_DICT = "dict/names_latam_us.tsv.gz"
         private const val MAX_PREFIX_LEN = 32
         private val ES_LOCALE = Locale("es", "ES")
 
@@ -860,6 +931,72 @@ class OfflineBilingualPredictionEngine(
                     if (best < rowMin) rowMin = best
                 }
                 if (rowMin > maxDist) return maxDist + 1
+            }
+            return dp[n][m]
+        }
+
+        private fun isSpanishPhoneticPair(a: Char, b: Char): Boolean =
+            (a == 's' && (b == 'c' || b == 'z')) ||
+                (b == 's' && (a == 'c' || a == 'z')) ||
+                (a == 'c' && b == 'z') || (a == 'z' && b == 'c') ||
+                (a == 'b' && b == 'v') || (a == 'v' && b == 'b') ||
+                (a == 'g' && b == 'j') || (a == 'j' && b == 'g') ||
+                (a == 'y' && b == 'i') || (a == 'i' && b == 'y') ||
+                (a == 'k' && b == 'c') || (a == 'c' && b == 'k')
+
+        private fun isVowel(c: Char): Boolean =
+            c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u'
+
+        /**
+         * Distancia Damerau-Levenshtein ponderada por geometría QWERTY 2D y fonética española (Fase D.5.3.9).
+         * Permite recuperar combinaciones realistas de errores (como "nesecitomos" -> "necesitamos")
+         * manteniendo rechazo estricto de palabras no relacionadas y baja latencia mediante salida temprana.
+         */
+        internal fun weightedDamerauLevenshtein(a: String, b: String, maxCost: Float): Float {
+            val n = a.length
+            val m = b.length
+            if (n == 0) return m.toFloat()
+            if (m == 0) return n.toFloat()
+            if (abs(n - m) * 0.45f > maxCost) return maxCost + 1f
+
+            val inf = maxCost + 10f
+            val dp = Array(n + 1) { FloatArray(m + 1) { inf } }
+            dp[0][0] = 0f
+            for (i in 1..n) {
+                val delCost = if (a[i - 1] == 'h' || (i > 1 && a[i - 1] == a[i - 2])) 0.45f else 0.85f
+                dp[i][0] = dp[i - 1][0] + delCost
+            }
+            for (j in 1..m) {
+                val insCost = if (b[j - 1] == 'h' || (j > 1 && b[j - 1] == b[j - 2])) 0.45f else 0.85f
+                dp[0][j] = dp[0][j - 1] + insCost
+            }
+
+            for (i in 1..n) {
+                var rowMin = inf
+                val ca = a[i - 1]
+                val delCost = if (ca == 'h' || (i > 1 && ca == a[i - 2])) 0.45f else 0.85f
+                for (j in 1..m) {
+                    val cb = b[j - 1]
+                    val insCost = if (cb == 'h' || (j > 1 && cb == b[j - 2])) 0.45f else 0.85f
+                    val subCost = when {
+                        ca == cb -> 0f
+                        isSpanishPhoneticPair(ca, cb) -> 0.35f
+                        TouchProximityScorer.keyDistance(ca, cb) <= 1.15f -> 0.55f
+                        TouchProximityScorer.keyDistance(ca, cb) <= 1.65f || (isVowel(ca) && isVowel(cb)) -> 0.75f
+                        else -> 1.20f
+                    }
+                    var best = minOf(
+                        dp[i - 1][j] + delCost,
+                        dp[i][j - 1] + insCost,
+                        dp[i - 1][j - 1] + subCost
+                    )
+                    if (i > 1 && j > 1 && ca == b[j - 2] && a[i - 2] == cb) {
+                        best = minOf(best, dp[i - 2][j - 2] + 0.75f)
+                    }
+                    dp[i][j] = best
+                    if (best < rowMin) rowMin = best
+                }
+                if (rowMin > maxCost) return maxCost + 1f
             }
             return dp[n][m]
         }

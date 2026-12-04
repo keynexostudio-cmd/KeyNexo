@@ -92,6 +92,31 @@ object TouchProximityScorer {
     // Horizontal row stagger offsets in key-width units (row 2 is indented relative to rows 0 & 1)
     private val ROW_X_OFFSET = floatArrayOf(0.0f, 0.0f, 1.5f)
 
+    // Precomputed 2D QWERTY coordinates (col, row) for fast O(1) keyboard-aware typo distance (Phase D.5.3.9)
+    private val QWERTY_COORDS: Map<Char, Pair<Float, Float>> = buildMap {
+        SPANISH_ROWS.forEachIndexed { rowIdx, row ->
+            val offset = ROW_X_OFFSET[rowIdx]
+            row.forEachIndexed { colIdx, ch ->
+                put(ch, (colIdx.toFloat() + offset) to rowIdx.toFloat())
+            }
+        }
+    }
+
+    /**
+     * Returns Euclidean distance in key-width units between two letters on the active Spanish QWERTY layout.
+     * Same key = 0f; horizontally/vertically adjacent <= 1.15f; diagonally adjacent <= 1.55f.
+     */
+    fun keyDistance(a: Char, b: Char): Float {
+        val ca = a.lowercaseChar()
+        val cb = b.lowercaseChar()
+        if (ca == cb) return 0f
+        val pa = QWERTY_COORDS[ca] ?: return 99f
+        val pb = QWERTY_COORDS[cb] ?: return 99f
+        val dx = pa.first - pb.first
+        val dy = pa.second - pb.second
+        return kotlin.math.sqrt(dx * dx + dy * dy)
+    }
+
     /**
      * Backward-compatible horizontal neighbor resolver used by D.4.2 tests.
      */

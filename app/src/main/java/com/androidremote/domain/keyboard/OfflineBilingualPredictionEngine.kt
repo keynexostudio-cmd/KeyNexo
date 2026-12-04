@@ -185,7 +185,7 @@ class OfflineBilingualPredictionEngine(
     fun suggestForWord(
         currentWord: String,
         config: KeyboardPredictionConfig,
-        maxSuggestions: Int = 4,
+        maxSuggestions: Int = 3,
         touchHints: List<TouchCharHint> = emptyList(),
         touchStrength: TouchCorrectionStrength = TouchCorrectionStrength.LOW
     ): List<WordSuggestion> {

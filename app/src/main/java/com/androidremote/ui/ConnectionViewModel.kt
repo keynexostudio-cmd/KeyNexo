@@ -1750,7 +1750,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     fun stopVoiceListening() {
         val phase = voiceDictationStateMachine.state.phase
         if (phase == VoiceDictationPhase.LISTENING || phase == VoiceDictationPhase.STREAMING) {
-            voiceDictationStateMachine.onEndOfSpeech(voiceDictationStateMachine.state.activeSessionId)
+            val activeId = voiceDictationStateMachine.state.activeSessionId
+            voiceDictationStateMachine.markUserStopRequested(activeId)
+            voiceDictationStateMachine.onEndOfSpeech(activeId)
             publishVoiceState(voiceDictationStateMachine.state)
             viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
                 speechRecognizerController.stopListening()

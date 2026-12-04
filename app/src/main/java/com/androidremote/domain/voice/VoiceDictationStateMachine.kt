@@ -38,6 +38,7 @@ class VoiceDictationStateMachine(
     private var lastSegmentTimestampMs: Long = Long.MIN_VALUE
     private var recoveryAttemptedForCurrentTap: Boolean = false
     private var lastRecoveryAction: SpeechRecoveryAction = SpeechRecoveryAction.NONE
+    private var userStoppedSessionId: Long = -1L
 
     val pendingRecoveryAction: SpeechRecoveryAction get() = lastRecoveryAction
 
@@ -87,6 +88,7 @@ class VoiceDictationStateMachine(
             return -1L
         }
         if (state.phase == VoiceDictationPhase.LISTENING || state.phase == VoiceDictationPhase.STREAMING) {
+            userStoppedSessionId = state.activeSessionId
             state = state.copy(phase = VoiceDictationPhase.PROCESSING)
             return 0L
         }
@@ -139,6 +141,7 @@ class VoiceDictationStateMachine(
         }
         val sessionId = ++nextSessionId
         finalDeliveredForSession = -1L
+        userStoppedSessionId = -1L
         lastSegmentTextForSession = null
         lastSegmentSessionId = -1L
         state = state.copy(
@@ -166,6 +169,12 @@ class VoiceDictationStateMachine(
         }
         state = state.copy(partialTranscript = rawPartial.trim())
         return state
+    }
+
+    fun markUserStopRequested(sessionId: Long = state.activeSessionId) {
+        if (sessionId > 0L && sessionId == state.activeSessionId) {
+            userStoppedSessionId = sessionId
+        }
     }
 
     fun onEndOfSpeech(sessionId: Long): VoiceDictationUiState {
@@ -255,11 +264,21 @@ class VoiceDictationStateMachine(
             enablePunctuationCommands = state.punctuationCommandsEnabled
         )
         if (normalized.isEmpty()) {
+            val wasIntentionalStop = sessionId == userStoppedSessionId
             state = if (state.draftTranscript.isNotBlank()) {
                 state.copy(
                     phase = VoiceDictationPhase.REVIEW,
                     partialTranscript = "",
-                    error = VoiceDictationError.NO_SPEECH
+                    error = if (wasIntentionalStop) null else VoiceDictationError.NO_SPEECH,
+                    lastErrorDetail = null
+                )
+            } else if (wasIntentionalStop) {
+                state.copy(
+                    phase = VoiceDictationPhase.IDLE,
+                    activeSessionId = 0L,
+                    partialTranscript = "",
+                    error = null,
+                    lastErrorDetail = null
                 )
             } else {
                 state.copy(
@@ -314,6 +333,33 @@ class VoiceDictationStateMachine(
         if (finalDeliveredForSession == sessionId) return state
         finalDeliveredForSession = sessionId
         lastRecoveryAction = SpeechRecoveryAction.NONE
+
+        // Fase D.5.3.9.2: cancelación / detención intencional por el usuario antes o durante la escucha.
+        // Suprimir ERROR_NO_MATCH (7), ERROR_SPEECH_TIMEOUT (6), ERROR_CLIENT (5) y NO_SPEECH para no
+        // mostrar mensajes de error falsos al cancelar deliberadamente.
+        val isIntentionalCancellationTerminalError = sessionId == userStoppedSessionId &&
+            (detail.code == 7 || detail.code == 6 || detail.code == 5 || detail.mappedError == VoiceDictationError.NO_SPEECH)
+        if (isIntentionalCancellationTerminalError) {
+            userStoppedSessionId = -1L
+            state = if (state.draftTranscript.isNotBlank()) {
+                state.copy(
+                    phase = VoiceDictationPhase.REVIEW,
+                    partialTranscript = "",
+                    error = null,
+                    lastErrorDetail = null
+                )
+            } else {
+                state.copy(
+                    phase = VoiceDictationPhase.IDLE,
+                    activeSessionId = 0L,
+                    partialTranscript = "",
+                    error = null,
+                    lastErrorDetail = null
+                )
+            }
+            return state
+        }
+
         diagnostics = diagnostics.copy(
             errorCount = diagnostics.errorCount + 1,
             lastErrorCode = detail.code

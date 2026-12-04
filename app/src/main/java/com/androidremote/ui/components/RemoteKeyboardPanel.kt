@@ -2772,7 +2772,7 @@ private fun IntegratedWordSuggestionStrip(
         modifier = Modifier
             .fillMaxWidth()
             .height(height),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         suggestions.take(KeyboardTopRowLayoutSpec.MAX_VISIBLE_SUGGESTIONS).forEachIndexed { index, suggestion ->

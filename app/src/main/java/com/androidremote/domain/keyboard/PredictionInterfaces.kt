@@ -105,7 +105,7 @@ interface WordPredictionEngine {
     fun suggest(
         currentWord: String,
         language: PredictionLanguage = PredictionLanguage.SPANISH_FIRST,
-        maxSuggestions: Int = 4
+        maxSuggestions: Int = 3
     ): List<WordSuggestion>
 
     /**
@@ -114,7 +114,7 @@ interface WordPredictionEngine {
     fun suggestForWord(
         currentWord: String,
         config: KeyboardPredictionConfig,
-        maxSuggestions: Int = 4
+        maxSuggestions: Int = 3
     ): List<WordSuggestion> = suggest(currentWord, config.language, maxSuggestions)
 
     /**
@@ -123,7 +123,7 @@ interface WordPredictionEngine {
     fun suggestNext(
         recentWords: List<String>,
         config: KeyboardPredictionConfig,
-        maxSuggestions: Int = 4
+        maxSuggestions: Int = 3
     ): List<WordSuggestion> = emptyList()
 
     /**
@@ -132,7 +132,7 @@ interface WordPredictionEngine {
     fun suggestAfterTerminalPhrase(
         lastPhrase: String,
         config: KeyboardPredictionConfig,
-        maxSuggestions: Int = 4
+        maxSuggestions: Int = 3
     ): List<WordSuggestion> = emptyList()
 }
 

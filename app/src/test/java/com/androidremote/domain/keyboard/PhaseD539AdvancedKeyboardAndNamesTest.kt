@@ -94,7 +94,7 @@ class PhaseD539AdvancedKeyboardAndNamesTest {
     @Test
     fun upToFourRelevantUniqueSuggestionsAreSupportedWithoutDuplicates() {
         val (engine, _) = loadUnifiedEngine()
-        assertEquals(4, KeyboardTopRowLayoutSpec.MAX_VISIBLE_SUGGESTIONS)
+        assertEquals(3, KeyboardTopRowLayoutSpec.MAX_VISIBLE_SUGGESTIONS)
 
         val cfg = KeyboardPredictionConfig(
             enabled = true,
@@ -102,10 +102,10 @@ class PhaseD539AdvancedKeyboardAndNamesTest {
             spellingCorrectionEnabled = true
         )
 
-        val four = engine.suggestForWord("comp", cfg, maxSuggestions = 4)
-        assertEquals("Debe devolver 4 sugerencias cuando existen suficientes candidatos ($four)", 4, four.size)
-        val distinctLower = four.map { it.text.lowercase() }.toSet()
-        assertEquals("No debe haber sugerencias duplicadas", four.size, distinctLower.size)
+        val three = engine.suggestForWord("comp", cfg, maxSuggestions = 3)
+        assertEquals("Debe devolver 3 sugerencias legibles cuando existen suficientes candidatos ($three)", 3, three.size)
+        val distinctLower = three.map { it.text.lowercase() }.toSet()
+        assertEquals("No debe haber sugerencias duplicadas", three.size, distinctLower.size)
     }
 
     @Test

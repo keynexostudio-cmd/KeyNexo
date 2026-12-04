@@ -176,34 +176,35 @@ class OfflineLexiconIndex private constructor(
     }
 
     /**
-     * Returns bounded candidate buckets for Damerau-Levenshtein correction:
-     * - For length 3..4 (maxDist = 1): checks same first char AND adjacent-QWERTY first chars
-     *   in length range `len-1..len+1`.
-     * - For length >= 5 (maxDist = 2): checks same first char in length range `len-2..len+2`.
+     * Returns bounded candidate buckets for weighted Damerau-Levenshtein correction (Phase D.5.3.9.2):
+     * - Exact first char in length range `len-maxDist..len+maxDist`.
+     * - Adjacent QWERTY/phonetic first chars in strictly bounded length range `len-1..len+1`
+     *   (supports first-letter typos such as "ficcionario" -> "diccionario" without full-dictionary scans).
      */
     fun fuzzyCandidatesFor(folded: String, maxDist: Int, neighborChars: String): List<Entry> {
         if (folded.isEmpty() || maxDist <= 0) return emptyList()
         val len = folded.length
         val minLen = maxOf(2, len - maxDist)
         val maxLen = len + maxDist
-        val result = ArrayList<Entry>(256)
+        val result = ArrayList<Entry>(320)
 
-        val firstChars = if (maxDist == 1 && neighborChars.isNotEmpty()) {
-            // Check exact first char + up to 4 nearest QWERTY neighbors for 1-edit first-letter typos
-            buildString(1 + neighborChars.length) {
-                append(folded[0])
-                append(neighborChars)
-            }
-        } else {
-            folded[0].toString()
+        val exactFirst = folded[0]
+        for (l in minLen..maxLen) {
+            val bucket = byFirstCharAndLength[bucketKey(exactFirst, l)] ?: continue
+            result.addAll(bucket)
         }
 
-        val seenChars = HashSet<Char>(8)
-        for (fc in firstChars) {
-            if (!seenChars.add(fc)) continue
-            for (l in minLen..maxLen) {
-                val bucket = byFirstCharAndLength[bucketKey(fc, l)] ?: continue
-                result.addAll(bucket)
+        if (neighborChars.isNotEmpty()) {
+            val neighborMinLen = maxOf(2, len - 1)
+            val neighborMaxLen = len + 1
+            val seenNeighbors = HashSet<Char>(8)
+            seenNeighbors.add(exactFirst)
+            for (fc in neighborChars) {
+                if (!seenNeighbors.add(fc)) continue
+                for (l in neighborMinLen..neighborMaxLen) {
+                    val bucket = byFirstCharAndLength[bucketKey(fc, l)] ?: continue
+                    result.addAll(bucket)
+                }
             }
         }
         return result

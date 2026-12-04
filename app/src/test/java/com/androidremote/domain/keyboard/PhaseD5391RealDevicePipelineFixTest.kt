@@ -104,7 +104,7 @@ class PhaseD5391RealDevicePipelineFixTest {
                 "Caso '$typed' debe mostrar '$expected' en chips visibles de UI (visibles=$texts)",
                 texts.contains(expected)
             )
-            assertTrue("Máximo 4 chips visibles", visible.size <= 4)
+            assertTrue("Máximo 3 chips visibles", visible.size <= 3)
 
             // Verificar reemplazo manual limpio al seleccionar explícitamente la sugerencia
             val selected = visible.first { it.text == expected }

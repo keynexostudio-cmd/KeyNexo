@@ -124,7 +124,7 @@ class OfflineLexiconIndex private constructor(
         private const val MAX_PREFIX_SCAN = 256
         private const val TOP_PER_CHAR = 32
         private const val TOP_PER_TWO_CHARS = 24
-        private const val MAX_BUCKET_ENTRIES = 160
+        private const val MAX_BUCKET_ENTRIES = 360
 
         private fun bucketKey(firstChar: Char, length: Int): Int =
             (firstChar.code shl 8) or (length and 0xFF)

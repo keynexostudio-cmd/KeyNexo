@@ -409,6 +409,16 @@ class OfflineBilingualPredictionEngine(
     ): List<WordSuggestion> {
         val results = ArrayList<WordSuggestion>(maxResults * 2)
 
+        // Fase D.5.3.8: proteger nombres propios canónicos/marcas y acrónimos técnicos en mayúsculas
+        // (ej. USB, HID, UART, CAD, STL, KeyNexo, Blender) contra correcciones ortográficas indebidas.
+        val isAllCapsTechnicalAcronym = trimmed.length in 2..6 &&
+            trimmed.any { it in 'A'..'Z' } &&
+            trimmed.all { it in 'A'..'Z' || it in '0'..'9' }
+        val isExactCanonicalBrand = CANONICAL_BRAND_ENTRIES.any { it.folded == folded }
+        if (isAllCapsTechnicalAcronym || isExactCanonicalBrand) {
+            return results
+        }
+
         // 2a. Curated high-confidence single-word typo / shorthand corrections
         fun addCurated(map: Map<String, List<String>>, langCode: String, langBonus: Int) {
             val targets = map[folded] ?: return
@@ -781,6 +791,8 @@ class OfflineBilingualPredictionEngine(
             brand("ChatGPT"),
             brand("OpenAI"),
             brand("AndroidRemote"),
+            brand("KeyNexo"),
+            brand("Savage"),
             brand("Android"),
             brand("Bluetooth"),
             brand("GitHub"),
@@ -788,6 +800,13 @@ class OfflineBilingualPredictionEngine(
             brand("Gmail"),
             brand("Chrome"),
             brand("Xiaomi"),
+            brand("Poco"),
+            brand("HyperOS"),
+            brand("PayPal"),
+            brand("Blender"),
+            brand("AutoCAD"),
+            brand("SolidWorks"),
+            brand("Espressif"),
             brand("Windows", lang = "en", crossLingual = false)
         )
 

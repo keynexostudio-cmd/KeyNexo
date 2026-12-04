@@ -3160,19 +3160,36 @@ private fun SpacebarCaretKeyButton(
         }
     }
 
-    fun startEdgeTickerIfNeeded() {
+    fun startEdgeTickerIfNeeded(activeGeneration: Long) {
         if (edgeTickerJob?.isActive == true) return
         edgeTickerJob = scope.launch {
             var lastTickMs = SystemClock.elapsedRealtime()
-            while (isActive && currentEnabled && controller.navigating) {
+            while (
+                isActive &&
+                currentEnabled &&
+                controller.navigating &&
+                controller.gestureGeneration == activeGeneration &&
+                controller.activeEdgeDirection != 0
+            ) {
                 delay(SpacebarCaretGestureController.EDGE_TICK_INTERVAL_MS)
-                if (!currentEnabled || !controller.navigating) break
+                if (
+                    !currentEnabled ||
+                    !controller.navigating ||
+                    controller.gestureGeneration != activeGeneration ||
+                    controller.activeEdgeDirection == 0
+                ) {
+                    break
+                }
                 val nowMs = SystemClock.elapsedRealtime()
                 val dtMs = (nowMs - lastTickMs).coerceAtLeast(1L)
                 lastTickMs = nowMs
-                val steps = controller.onEdgeHoldTick(dtMs, currentConfig)
+                val steps = controller.onEdgeHoldTick(
+                    elapsedMs = dtMs,
+                    config = currentConfig,
+                    expectedGeneration = activeGeneration
+                )
                 edgeDirection = controller.activeEdgeDirection
-                if (steps != 0) {
+                if (steps != 0 && controller.gestureGeneration == activeGeneration) {
                     val moveRight = steps > 0
                     repeat(kotlin.math.abs(steps)) {
                         currentOnCaretStep(moveRight)
@@ -3180,6 +3197,7 @@ private fun SpacebarCaretKeyButton(
                 }
             }
             edgeDirection = 0
+            edgeTickerJob = null
         }
     }
 
@@ -3208,6 +3226,7 @@ private fun SpacebarCaretKeyButton(
                     isNavigating = false
                     edgeDirection = 0
                     controller.onTouchDown((down.position.x / widthPx).coerceIn(0f, 1f))
+                    val activeGen = controller.gestureGeneration
                     currentOnPressHaptic()
 
                     var wasCancelled = false
@@ -3231,9 +3250,15 @@ private fun SpacebarCaretKeyButton(
                             )
                             if (stepRes.isNavigating) {
                                 isNavigating = true
-                                edgeDirection = controller.activeEdgeDirection
+                                val currentEdge = controller.activeEdgeDirection
+                                edgeDirection = currentEdge
                                 change.consume()
-                                startEdgeTickerIfNeeded()
+                                // Detención síncrona inmediata al salir de un borde hacia el centro
+                                if (currentEdge != 0) {
+                                    startEdgeTickerIfNeeded(activeGen)
+                                } else {
+                                    stopEdgeTicker()
+                                }
                                 val count = kotlin.math.abs(stepRes.steps)
                                 val moveRight = stepRes.steps > 0
                                 repeat(count) {

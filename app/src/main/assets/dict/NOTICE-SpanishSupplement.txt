@@ -1,0 +1,12 @@
+KeyNexo+ Offline Spanish Dictionary Attribution & Supplement Notice (Phase D.5.3.8)
+
+1. Base Lexicon (30,002 entries):
+   - Source: Hermit Dave FrequencyWords (Spanish, 2016)
+   - License: MIT License (see LICENSE-FrequencyWords.txt in this directory)
+
+2. KeyNexo+ Curated Spanish Supplement (Phase D.5.3.8):
+   - Author: KeyNexo+ / Savage Studio (original project curation)
+   - Scope: Properly accented Spanish nouns, adjectives, regular verb conjugations,
+     regional Latin-American and Spanish vocabulary, ñ/ü forms, accessibility,
+     computing, and 3D design/modeling terminology.
+   - License: Redistributable under the KeyNexo+ / MIT-compatible project license.

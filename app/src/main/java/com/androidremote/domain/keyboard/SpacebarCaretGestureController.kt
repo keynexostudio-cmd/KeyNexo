@@ -87,11 +87,15 @@ class SpacebarCaretGestureController {
     private var currentXNormalized: Float = 0.5f
     private var lastEdgeDirection: Int = 0 // -1 = left, 0 = center, +1 = right
     private var edgeResidualSteps: Float = 0f
+    @Volatile
+    private var currentGeneration: Long = 0L
 
     val navigating: Boolean get() = isNavigating
     val activeEdgeDirection: Int get() = if (isNavigating) lastEdgeDirection else 0
+    val gestureGeneration: Long get() = currentGeneration
 
     fun onTouchDown(initialXNormalized: Float = 0.5f) {
+        currentGeneration++
         isNavigating = false
         totalDragDp = 0f
         residualDp = 0f
@@ -189,9 +193,10 @@ class SpacebarCaretGestureController {
     fun onEdgeHoldTick(
         elapsedMs: Long,
         config: SpacebarCaretConfig,
-        xNormalized: Float = currentXNormalized
+        xNormalized: Float = currentXNormalized,
+        expectedGeneration: Long = currentGeneration
     ): Int {
-        if (!config.enabled || !isNavigating || elapsedMs <= 0L) {
+        if (expectedGeneration != currentGeneration || !config.enabled || !isNavigating || elapsedMs <= 0L) {
             edgeResidualSteps = 0f
             return 0
         }
@@ -224,6 +229,7 @@ class SpacebarCaretGestureController {
      * Returns `true` ONLY when a normal Space tap should be emitted.
      */
     fun onTouchEnd(wasCancelled: Boolean): Boolean {
+        currentGeneration++
         val shouldEmitSpace = !wasCancelled && !isNavigating
         isNavigating = false
         totalDragDp = 0f

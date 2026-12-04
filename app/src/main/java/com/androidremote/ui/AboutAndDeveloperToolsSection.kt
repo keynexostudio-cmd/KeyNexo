@@ -633,6 +633,7 @@ private fun DeveloperToolsSubScreen(
 ) {
     val activeChannel by viewModel.selectedChannel.collectAsState()
     val esp32Stats by viewModel.usbEsp32TransportStats.collectAsState()
+    val dictStatus by viewModel.keyboardDictionaryStatus.collectAsState()
     val scrollState = rememberPersistentSettingsScrollState(SettingsTabId.ABOUT, viewModel)
 
     // Seguridad: al salir de Herramientas de desarrollo detener cualquier prueba activa de movimiento.
@@ -745,6 +746,7 @@ private fun DeveloperToolsSubScreen(
                     append("\nUART ACK=${esp32Stats.uartAcknowledgedCommands} | Queue drops=${esp32Stats.queueOverflowDrops}")
                     append("\nRTT: PING=${esp32Stats.lastPingRttMs ?: "-"} ms | STATUS=${esp32Stats.lastStatusRttMs ?: "-"} ms")
                     append("\nHeld: buttons=${esp32Stats.heldMouseButtonsCount} | modHID=0x%02X".format(esp32Stats.heldHidModifierMask))
+                    append("\nKeyboard Dict: $dictStatus")
                     esp32Stats.lastError?.takeIf { it.isNotBlank() }?.let { err ->
                         append("\nLast error=$err")
                     }

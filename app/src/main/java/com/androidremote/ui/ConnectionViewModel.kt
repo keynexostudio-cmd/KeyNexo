@@ -415,6 +415,9 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
     private val _wordSuggestions = MutableStateFlow<List<WordSuggestion>>(emptyList())
     val wordSuggestions: StateFlow<List<WordSuggestion>> = _wordSuggestions.asStateFlow()
+
+    private val _keyboardDictionaryStatus = MutableStateFlow("Cargando diccionarios offline...")
+    val keyboardDictionaryStatus: StateFlow<String> = _keyboardDictionaryStatus.asStateFlow()
     private val _lastPredictionDiagnostic = MutableStateFlow<SuggestionLifecycleDiagnostic?>(null)
     val lastPredictionDiagnostic: StateFlow<SuggestionLifecycleDiagnostic?> = _lastPredictionDiagnostic.asStateFlow()
     private val _wordInspectionDialog = MutableStateFlow<WordInspectionDialogState?>(null)
@@ -450,9 +453,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         // Fases D.4.2 / D.4.3: carga asíncrona en hilo IO de diccionarios offline (48k palabras + educativo)
         // sin bloquear el hilo principal de Compose; mientras termina, operan los léxicos base inmediatos.
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            predictionEngine.loadExpandedDictionariesFromAssets(appContext.assets)
-            predictionEngine.loadExpandedContextFromAssets(appContext.assets)
-            educationalDictionary.loadFromAssets(appContext.assets)
+            val loadedDicts = predictionEngine.loadExpandedDictionariesFromAssets(appContext.assets)
+            val loadedCtx = predictionEngine.loadExpandedContextFromAssets(appContext.assets)
+            val loadedEdu = educationalDictionary.loadFromAssets(appContext.assets)
+            _keyboardDictionaryStatus.value =
+                "loaded=$loadedDicts (ctx=$loadedCtx, edu=$loadedEdu) | " +
+                    "ES=${predictionEngine.spanishVocabularySize} | " +
+                    "EN=${predictionEngine.englishVocabularySize} | " +
+                    "Names=${predictionEngine.namesVocabularySize}"
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (predictionCoordinator.currentWordSnapshot().isNotEmpty()) {
+                    publishPredictionState(predictionCoordinator.refreshSuggestions())
+                }
+            }
         }
         // Fase D.4.6.2 Checkpoint C: consumidor FIFO fuera del hilo UI para segmentos de voz finalizados.
         // Nunca cancela un segmento en curso cuando llega el siguiente (evita pérdida de palabras cortas como "y").

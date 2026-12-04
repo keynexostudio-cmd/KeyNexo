@@ -142,15 +142,15 @@ class OfflineBilingualPredictionEngine(
      * Call exclusively from a background IO dispatcher.
      */
     fun loadExpandedDictionariesFromAssets(assets: AssetManager): Boolean = try {
-        val esStream = assets.open(ASSET_ES_DICT)
-        val enStream = assets.open(ASSET_EN_DICT)
-        val namesStream = try {
-            assets.open(ASSET_NAMES_DICT)
-        } catch (_: Exception) {
-            null
+        val esStream = OfflineAssetStreamOpener.openAssetAutoDecompressed(assets, ASSET_ES_DICT)
+        val enStream = OfflineAssetStreamOpener.openAssetAutoDecompressed(assets, ASSET_EN_DICT)
+        val namesStream = OfflineAssetStreamOpener.openAssetAutoDecompressed(assets, ASSET_NAMES_DICT)
+        if (esStream == null && enStream == null && namesStream == null) {
+            false
+        } else {
+            loadExpandedDictionaries(esStream, enStream, namesStream)
+            true
         }
-        loadExpandedDictionaries(esStream, enStream, namesStream)
-        true
     } catch (_: Exception) {
         false
     }
@@ -617,6 +617,7 @@ class OfflineBilingualPredictionEngine(
 
         val esIdx = spanishIndex
         val enIdx = englishIndex
+        val namesIdx = namesIndex
         when (language) {
             PredictionLanguage.SPANISH_FIRST -> {
                 collectFuzzy(esIdx, langBonus = 400)
@@ -631,6 +632,40 @@ class OfflineBilingualPredictionEngine(
             }
             PredictionLanguage.ENGLISH_ONLY -> {
                 collectFuzzy(enIdx, langBonus = 400)
+            }
+        }
+
+        // Fase D.5.3.9.1: permitir sugerencias manuales de nombres conocidos mal escritos (ej. "ximema" -> "Ximena")
+        // conservando mayúscula canónica, sin tocar variantes legítimas ni nombres desconocidos capitalizados.
+        if (namesIdx.entryCount > 0 && folded.length >= 4 && !isCapitalizedInput) {
+            val nameMaxCost = 1.15f
+            val neighborFirstChars = KEY_PROXIMITY_AND_PHONETIC[folded[0]].orEmpty()
+            val nameCandidates = namesIdx.fuzzyCandidatesFor(folded, 1, neighborFirstChars) +
+                namesIdx.phoneticCandidatesFor(queryPhonetic)
+            val seenNames = HashSet<String>(nameCandidates.size + 8)
+            for (entry in nameCandidates) {
+                if (!seenNames.add(entry.word)) continue
+                if (entry.folded == folded || entry.folded.startsWith(folded)) continue
+                if (abs(folded.length - entry.folded.length) > 1) continue
+                val wCost = weightedDamerauLevenshtein(folded, entry.folded, nameMaxCost)
+                if (wCost <= 0f || wCost > nameMaxCost) continue
+                if (folded[0] != entry.folded[0] && queryPhonetic.firstOrNull() != entry.phonetic.firstOrNull()) continue
+                val formatted = if (casing == WordCasing.UPPER) entry.word.uppercase(ES_LOCALE) else entry.word
+                if (formatted == trimmed) continue
+                val costPenalty = (wCost * 340f).toInt()
+                val sameFirstCharBonus = if (folded[0] == entry.folded[0]) 95 else 0
+                val phoneticExactBonus = if (queryPhonetic == entry.phonetic) 130 else 0
+                val touchBonus = TouchProximityScorer.computeCandidateBonus(entry.folded, touchHints, touchStrength)
+                results.add(
+                    WordSuggestion(
+                        text = formatted,
+                        languageCode = if (language == PredictionLanguage.ENGLISH_ONLY) "en" else "es",
+                        score = entry.rankScore + 420 + sameFirstCharBonus + phoneticExactBonus + touchBonus - costPenalty,
+                        replacesCurrentWord = true,
+                        kind = SuggestionKind.SPELLING_CORRECTION,
+                        caseStyle = CapitalizationEngine.classifyCanonicalCaseStyle(entry.word)
+                    )
+                )
             }
         }
 

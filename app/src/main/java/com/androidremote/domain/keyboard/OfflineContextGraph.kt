@@ -41,8 +41,8 @@ class OfflineContextGraph private constructor(
         fun loadFromGzipTsv(stream: InputStream, languageCode: String): OfflineContextGraph {
             val bi = HashMap<String, List<Entry>>(256)
             val tri = HashMap<String, List<Entry>>(128)
-            GZIPInputStream(stream).use { gz ->
-                BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).use { reader ->
+            OfflineAssetStreamOpener.unwrapOptionalGzip(stream).use { decoded ->
+                BufferedReader(InputStreamReader(decoded, Charsets.UTF_8)).use { reader ->
                     var line = reader.readLine()
                     while (line != null) {
                         if (line.isNotBlank() && !line.startsWith("#")) {
@@ -78,7 +78,9 @@ class OfflineContextGraph private constructor(
         }
 
         fun loadFromAssets(assets: AssetManager, assetPath: String, languageCode: String): OfflineContextGraph? = try {
-            assets.open(assetPath).use { stream -> loadFromGzipTsv(stream, languageCode) }
+            OfflineAssetStreamOpener.openAssetAutoDecompressed(assets, assetPath)?.use { stream ->
+                loadFromGzipTsv(stream, languageCode)
+            }
         } catch (_: Exception) {
             null
         }

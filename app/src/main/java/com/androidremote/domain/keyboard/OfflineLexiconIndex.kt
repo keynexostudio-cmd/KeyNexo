@@ -1,9 +1,48 @@
 package com.androidremote.domain.keyboard
 
+import android.content.res.AssetManager
+import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.util.zip.GZIPInputStream
+
+/**
+ * Helper compatible con AAPT2 (Fase D.5.3.9.1):
+ * En compilaciones Android reales, AAPT2 descomprime automáticamente los archivos `.tsv.gz` en `assets/`
+ * y elimina la extensión `.gz` dentro del APK (por ejemplo `dict/es_words.tsv.gz` -> `dict/es_words.tsv`).
+ * Este helper abre tanto la ruta `.tsv` descomprimida como `.tsv.gz` y detecta la cabecera GZIP (0x1F 0x8B)
+ * de forma transparente en Android real y en pruebas JVM.
+ */
+object OfflineAssetStreamOpener {
+    fun unwrapOptionalGzip(stream: InputStream): InputStream {
+        val buffered = if (stream is BufferedInputStream) stream else BufferedInputStream(stream, 8192)
+        buffered.mark(2)
+        val b0 = buffered.read()
+        val b1 = buffered.read()
+        buffered.reset()
+        return if (b0 == 0x1F && b1 == 0x8B) {
+            GZIPInputStream(buffered)
+        } else {
+            buffered
+        }
+    }
+
+    fun openAssetAutoDecompressed(assets: AssetManager, assetPath: String): InputStream? {
+        val candidates = if (assetPath.endsWith(".gz", ignoreCase = true)) {
+            listOf(assetPath.removeSuffix(".gz"), assetPath)
+        } else {
+            listOf(assetPath, "$assetPath.gz")
+        }
+        for (path in candidates) {
+            try {
+                return assets.open(path)
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+}
 
 /**
  * Immutable, pre-indexed offline lexicon for fast O(log N) prefix completion and bounded
@@ -296,8 +335,8 @@ class OfflineLexiconIndex private constructor(
             val loaded = ArrayList<Entry>(coreFallbackEntries.size + 20_000)
             loaded.addAll(coreFallbackEntries)
 
-            GZIPInputStream(stream).use { gz ->
-                BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).use { reader ->
+            OfflineAssetStreamOpener.unwrapOptionalGzip(stream).use { decoded ->
+                BufferedReader(InputStreamReader(decoded, Charsets.UTF_8)).use { reader ->
                     var line = reader.readLine()
                     while (line != null) {
                         val tab = line.indexOf('\t')

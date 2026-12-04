@@ -71,18 +71,22 @@ class EducationalDictionaryRepository {
     }
 
     fun loadFromAssets(assets: AssetManager): Boolean = try {
-        val es = assets.open(ASSET_EDUCATIONAL_ES)
-        val en = assets.open(ASSET_EDUCATIONAL_EN)
-        loadFromGzipStreams(es, en)
-        true
+        val es = OfflineAssetStreamOpener.openAssetAutoDecompressed(assets, ASSET_EDUCATIONAL_ES)
+        val en = OfflineAssetStreamOpener.openAssetAutoDecompressed(assets, ASSET_EDUCATIONAL_EN)
+        if (es == null && en == null) {
+            false
+        } else {
+            loadFromGzipStreams(es, en)
+            true
+        }
     } catch (_: Exception) {
         false
     }
 
     private fun parseGzipTsv(stream: InputStream, defaultLang: String): List<EducationalDictionaryEntry> {
         val result = ArrayList<EducationalDictionaryEntry>(64)
-        GZIPInputStream(stream).use { gz ->
-            BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).use { reader ->
+        OfflineAssetStreamOpener.unwrapOptionalGzip(stream).use { decoded ->
+            BufferedReader(InputStreamReader(decoded, Charsets.UTF_8)).use { reader ->
                 var line = reader.readLine()
                 while (line != null) {
                     if (line.isNotBlank() && !line.startsWith("#")) {

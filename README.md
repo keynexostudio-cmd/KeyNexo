@@ -87,10 +87,12 @@ Descarga los instaladores oficiales y el archivo `SHA256SUMS.txt` desde **[GitHu
 - **Escritorio seguro UAC de Windows (modos con receptor):** En Wi-Fi y Anclaje USB, Windows bloquea la inyección de entrada desde aplicaciones de usuario estándar sobre ventanas elevadas UAC. Para controlar pantallas UAC sin software en Windows, utiliza **ESP32-S3 USB HID directo**.
 - **Programación inicial del ESP32-S3 desde Android:** El aprovisionamiento/flasheo automático del firmware ESP32-S3 desde Android **aún no está disponible** en la versión `1.0.0`. El código fuente del firmware validado se encuentra en `Experimental/ESP32-S3/AndroidRemote-D5.2.1-HID`.
 
-### Licencia (EULA), soporte y créditos
+### Licencia (EULA), código fuente, soporte y créditos
+- **Modelo de distribución y código fuente (Todos los derechos reservados):** KeyNexo+ es **gratuito para usuarios finales**, pero **NO es software de código abierto (open-source)**. El repositorio es públicamente visible únicamente con fines de consulta, evaluación, transparencia y revisión de seguridad. Todo el código fuente original y la marca están protegidos por **Todos los derechos reservados** — consulta [`LICENSE`](LICENSE).
 - **Acuerdo de Licencia de Usuario Final (EULA — obligatorio antes de usar/instalar):** [`docs/legal/EULA-ES.txt`](docs/legal/EULA-ES.txt) (Español) · [`docs/legal/EULA-EN.txt`](docs/legal/EULA-EN.txt) (English)
-- **Distribución:** Gratuita para usuarios finales.
-- **Soporte y sugerencias:** **keynexostudio@gmail.com**
+- **Avisos de componentes de terceros:** [`LICENSES-THIRD-PARTY.md`](LICENSES-THIRD-PARTY.md)
+- **Nota técnica para compilación local (JDK 17):** Android Gradle Plugin `8.5.2` requiere **JDK 17**. Configura `JAVA_HOME` apuntando a tu instalación local de JDK 17 o define `org.gradle.java.home` en tu archivo de usuario `~/.gradle/gradle.properties` (fuera del repositorio).
+- **Soporte y solicitudes de autorización:** **keynexostudio@gmail.com**
 - **Créditos:** Desarrollado por **Fredy Soto** — **Savage Studio**.
 
 ---
@@ -136,9 +138,10 @@ Download official installers and `SHA256SUMS.txt` from **[GitHub Releases](https
 - **Windows UAC Secure Desktop (Receiver Modes):** Over Wi-Fi and USB Tethering, Windows restricts standard user-mode input injection into elevated UAC prompts. Use **Direct ESP32-S3 USB HID** for receiver-free UAC interaction.
 - **ESP32-S3 Provisioning from Android:** Automatic first-time ESP32-S3 firmware flashing from Android is **not available yet** in v1.0.0. The validated firmware source is located in `Experimental/ESP32-S3/AndroidRemote-D5.2.1-HID`.
 
-### EULA, Third-Party Notices, Support & Credits
+### Source-Code Copyright, EULA, Third-Party Notices, Support & Credits
+- **Distribution & Source-Code Model (All Rights Reserved — Not Open Source):** KeyNexo+ is **free of charge for end users**, but it is **NOT open-source software**. This repository is publicly visible solely for viewing, evaluation, transparency, and security review. Original source code and branding are **Copyright (c) 2026 Fredy Soto — Savage Studio. All rights reserved** — see [`LICENSE`](LICENSE).
 - **Mandatory End User License Agreement (EULA):** [`docs/legal/EULA-ES.txt`](docs/legal/EULA-ES.txt) (Español) · [`docs/legal/EULA-EN.txt`](docs/legal/EULA-EN.txt) (English)
-- **Third-Party Open-Source Notices:** `app/src/main/assets/dict/LICENSE-FrequencyWords.txt`, `app/src/main/assets/dict/NOTICE-UnifiedVocabulary.txt`, and `app/src/main/assets/dict/LICENSE-EducationalDictionary.txt`.
-- **Distribution:** Free of charge for end users.
-- **Official Support Email:** **keynexostudio@gmail.com**
+- **Third-Party Open-Source Notices:** [`LICENSES-THIRD-PARTY.md`](LICENSES-THIRD-PARTY.md), `app/src/main/assets/dict/LICENSE-FrequencyWords.txt`, `app/src/main/assets/dict/NOTICE-UnifiedVocabulary.txt`, and `app/src/main/assets/dict/LICENSE-EducationalDictionary.txt`.
+- **Building from Source (JDK 17):** Android Gradle Plugin `8.5.2` requires **JDK 17**. Set `JAVA_HOME` to a local JDK 17 installation or configure `org.gradle.java.home` in your user-level `~/.gradle/gradle.properties` (outside the repository).
+- **Official Support & Authorization Requests:** **keynexostudio@gmail.com**
 - **Credits:** Created by **Fredy Soto** — **Savage Studio**.

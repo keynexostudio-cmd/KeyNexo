@@ -1,0 +1,46 @@
+KeyNexo+ — Copyright Notice (All Rights Reserved)
+=================================================
+
+Copyright (c) 2026 Fredy Soto — Savage Studio.
+All rights reserved.
+
+NOTICE: THIS IS A PROPRIETARY, SOURCE-AVAILABLE COPYRIGHT NOTICE.
+IT IS NOT AN OSI-APPROVED OPEN-SOURCE LICENSE.
+
+1. End-User Distribution (Free of Charge)
+KeyNexo+ (including the official Android application and optional KeyNexo+
+Windows Receiver) is provided free of charge for authorized end-user use,
+subject to acceptance of the applicable End User License Agreement (EULA):
+  - Spanish: docs/legal/EULA-ES.txt
+  - English: docs/legal/EULA-EN.txt
+
+2. Public Repository Purpose & Reserved Source-Code Rights
+The public availability of this GitHub repository is provided solely for
+viewing, evaluation, transparency, and security review.
+
+Except where expressly permitted by applicable law, GitHub's applicable
+Terms of Service (such as viewing and platform-standard repository features),
+or a separate written authorization signed by the copyright holder, no
+license or right is granted to:
+  - Copy, reproduce, or redistribute the original KeyNexo+ source code.
+  - Create, publish, or distribute modified or derivative versions.
+  - Sublicense or commercially exploit copies or modified versions.
+  - Repackage or redistribute the application under another name or brand.
+
+3. Trademarks & Brand Assets
+The names "KeyNexo+" and "Savage Studio", together with the official logos,
+icons, and institutional artwork, are reserved by Fredy Soto — Savage Studio
+and may not be used without prior written authorization.
+
+4. Third-Party Components & Licenses
+This copyright notice applies strictly to the original KeyNexo+ source code
+and original branding created by Fredy Soto — Savage Studio. It does not
+claim exclusive ownership over, nor restrict rights separately granted by,
+third-party open-source libraries, firmware frameworks, or dictionaries
+included or referenced in this repository. All third-party components remain
+governed by their respective licenses as documented in LICENSES-THIRD-PARTY.md
+and the accompanying notice files.
+
+5. Authorization & Contact
+For licensing inquiries or written authorization requests, contact:
+keynexostudio@gmail.com

@@ -16,7 +16,7 @@ Desarrollado por **Fredy Soto** bajo **Savage Studio**.
 | Método | ¿Requiere receptor Windows? | Notas clave |
 | --- | --- | --- |
 | **USB HID directo vía ESP32-S3 (CH343)** | **No** | El PC reconoce el ESP32-S3 como teclado y mouse USB HID estándar. Funciona incluso en pantallas seguras UAC de Windows. |
-| **Bluetooth HID nativo** | **No** | Emparejamiento directo por Bluetooth como teclado/mouse HID (sujeto a compatibilidad del dispositivo Android/Windows). |
+| **Bluetooth HID nativo** | **No** | Emparejamiento directo por Bluetooth como teclado/mouse HID (sujeto a compatibilidad del dispositivo; **limitación conocida:** el cursor del mouse puede presentar ligera vibración/jitter según la pila Bluetooth de Android/Windows). |
 | **Wi-Fi (red local)** | **Sí** (`KeyNexo+ Windows Receiver`) | Conexión cifrada TLS local con descubrimiento automático y emparejamiento de 3 dígitos. |
 | **Anclaje USB (USB Tethering)** | **Sí** (`KeyNexo+ Windows Receiver`) | Alternativa por cable usando el receptor de Windows. |
 
@@ -33,10 +33,12 @@ Desarrollado por **Fredy Soto** bajo **Savage Studio**.
 
 ### Requisitos
 - **Android:** Android 8.0 (API 26) o superior; soporte USB Host (OTG) para modo ESP32-S3.
-- **Windows (solo para Wi-Fi / USB Tethering):** Windows 10/11 x64.
+- **Windows (solo para Wi-Fi / USB Tethering):** Windows 10/11 x64. El instalador `KeyNexo-Windows-Setup-v1.0.0.exe` es **autocontenido** (incluye el runtime .NET 10 necesario; no requiere descargas adicionales).
 
-### Soporte y sugerencias
-- Correo oficial: **keynexostudio@gmail.com**
+### Licencia, distribución gratuita y soporte
+- **Distribución:** Gratuita para usuarios finales. Las donaciones voluntarias futuras son opcionales (aún no hay un enlace de pago público activo).
+- **Acuerdo de Licencia (EULA):** Obligatorio antes de instalar en Windows y en el primer inicio de Android (`docs/legal/EULA-ES.txt` y `docs/legal/EULA-EN.txt`).
+- **Correo oficial de soporte y sugerencias:** **keynexostudio@gmail.com**
 
 ---
 
@@ -47,11 +49,18 @@ Desarrollado por **Fredy Soto** bajo **Savage Studio**.
 
 ### Supported Connection Methods
 - **Direct ESP32-S3 USB HID (No Windows receiver required):** Windows sees a standard USB HID keyboard & mouse, including on Windows UAC secure desktop screens.
-- **Native Bluetooth HID (No Windows receiver required):** Direct Bluetooth HID peripheral mode where supported.
+- **Native Bluetooth HID (No Windows receiver required):** Direct Bluetooth HID peripheral mode where supported (**known limitation:** mouse cursor movement may exhibit jitter depending on Android/Windows Bluetooth stack compatibility; for ultra-smooth cursor precision, use ESP32-S3 USB HID or Wi-Fi/USB Tethering).
 - **Local Wi-Fi / USB Tethering (Requires KeyNexo+ Windows Receiver):** Local TLS-encrypted connection with 3-digit pairing. Note that Windows UAC elevated prompts restrict standard user-mode input injection when using the Windows receiver.
 
-### Support & Feedback
-- Official email: **keynexostudio@gmail.com**
+> **ESP32-S3 Note:** Automatic first-time ESP32-S3 firmware flashing from Android is **not yet implemented** in v1.0.0. The validated firmware source lives in `Experimental/ESP32-S3/AndroidRemote-D5.2.1-HID` for dual USB-C ESP32-S3 boards with a CH343 bridge (`VID 0x1A86 / PID 0x55D3`).
+
+### Requirements & Windows Installer
+- **Android:** Android 8.0 (API 26) or higher; USB Host (OTG) for ESP32-S3 mode.
+- **Windows (Wi-Fi / USB Tethering only):** Windows 10/11 x64. `KeyNexo-Windows-Setup-v1.0.0.exe` is **self-contained** (includes the required .NET 10 runtime).
+
+### Support, Free Distribution & Donations
+- **Distribution:** Free of charge for end users. Optional donations may be enabled in a future release (no active public payment link yet).
+- **Official support & feedback email:** **keynexostudio@gmail.com**
 
 ### Third-Party Licenses & End User License Agreement (EULA)
 - End User License Agreement: [`docs/legal/EULA-ES.txt`](docs/legal/EULA-ES.txt) (Español) | [`docs/legal/EULA-EN.txt`](docs/legal/EULA-EN.txt) (English)

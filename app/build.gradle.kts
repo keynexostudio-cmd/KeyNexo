@@ -1,7 +1,34 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.android)
 }
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
+val releaseStoreFilePath: String? =
+    keystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("KEYNEXO_STORE_FILE")?.takeIf { it.isNotBlank() }
+val releaseStorePassword: String? =
+    keystoreProps.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("KEYNEXO_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias: String? =
+    keystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("KEYNEXO_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword: String? =
+    keystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("KEYNEXO_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val hasAuthorizedReleaseSigning =
+    releaseStoreFilePath != null &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null &&
+        file(releaseStoreFilePath).exists()
 
 android {
     namespace = "com.androidremote"
@@ -11,8 +38,19 @@ android {
         applicationId = "com.androidremote"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        if (hasAuthorizedReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFilePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -22,6 +60,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasAuthorizedReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

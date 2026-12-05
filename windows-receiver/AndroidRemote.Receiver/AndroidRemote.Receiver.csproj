@@ -9,10 +9,14 @@
     <RootNamespace>AndroidRemote.Receiver</RootNamespace>
     <AssemblyName>AndroidRemote.Receiver</AssemblyName>
     <ApplicationIcon>Assets\keynexo.ico</ApplicationIcon>
-    <Version>1.2.6.2</Version>
-    <AssemblyVersion>1.2.6.2</AssemblyVersion>
-    <FileVersion>1.2.6.2</FileVersion>
-    <InformationalVersion>1.2.6.2-phase-d.2.6.2</InformationalVersion>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>1.0.0-keynexo</InformationalVersion>
+    <Product>KeyNexo+ Windows Receiver</Product>
+    <Company>Savage Studio</Company>
+    <Authors>Fredy Soto</Authors>
+    <Description>KeyNexo+ Windows Receiver (optional companion for Wi-Fi and USB Tethering modes)</Description>
   </PropertyGroup>
 
   <ItemGroup>

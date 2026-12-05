@@ -28,16 +28,22 @@ windows-receiver/*.user
 Thumbs.db
 Desktop.ini
 
-# Release, testing, backup, historical and diagnostic directories
+# Release, testing, backup, historical, private and diagnostic directories
 Actual/
 Pruebas/
 Respaldo/
 backups/
 staging/
 diag-c5-2-c8/
+Private/
+Releases/
+AndroidRemote-RawInput-Diag-*.txt
 windows-receiver/iniciar-receptor.bat
+windows-receiver/**/bin-*/
+Experimental/ESP32-S3/**/build/
 
 # Secrets, signing material, certificates, credentials & trusted device stores
+keystore.properties
 *.jks
 *.keystore
 *.pfx

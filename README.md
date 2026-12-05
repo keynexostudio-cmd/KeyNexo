@@ -2,8 +2,47 @@
 
 **Tu computador, a tu alcance.** / **Your computer, within reach.**
 
-Desarrollado por **Fredy Soto** bajo **Savage Studio**.  
+Desarrollado por **Fredy Soto** bajo **Savage Studio** · **Versión estable `1.0.0`**  
 **Gratis para siempre** — sin muros de pago, sin funciones bloqueadas y sin anuncios intrusivos.
+
+📥 **[Descargar KeyNexo+ v1.0.0 en GitHub Releases / Download from GitHub Releases](https://github.com/keynexostudio-cmd/KeyNexo/releases/latest)**
+
+---
+
+## Capturas reales / Real Application Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/keynexo_capture_combined_top.png" alt="KeyNexo+ teclado principal y trackpad" width="240" /><br />
+      <sub><strong>ES:</strong> Teclado inteligente superior y trackpad con botones de mouse y barra accesible.<br /><strong>EN:</strong> Main keyboard on top with precision trackpad, mouse buttons and accessible toolbar.</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/keynexo_capture_combined_trackpad.png" alt="KeyNexo+ vista alternativa trackpad arriba y teclado abajo" width="240" /><br />
+      <sub><strong>ES:</strong> Vista alternativa (trackpad arriba, teclado abajo) para uso ergonómico con una sola mano.<br /><strong>EN:</strong> Alternative combined layout (trackpad on top, keyboard below) for one-handed reach.</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/keynexo_capture_mouse_settings.png" alt="KeyNexo+ ajustes de mouse y accesibilidad" width="240" /><br />
+      <sub><strong>ES:</strong> Ajustes de mouse y accesibilidad: bloqueo de arrastre e inercia configurable.<br /><strong>EN:</strong> Mouse & accessibility settings: drag-lock activation delay and configurable cursor inertia.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="3">
+      <table>
+        <tr>
+          <td align="center" width="50%">
+            <img src="docs/screenshots/keynexo_capture_connections_top.png" alt="KeyNexo+ conexión ESP32-S3 USB HID directo" width="240" /><br />
+            <sub><strong>ES:</strong> Conexiones: ESP32-S3 USB HID directo (sin receptor Windows), Wi-Fi y USB.<br /><strong>EN:</strong> Connections: Direct ESP32-S3 USB HID (no Windows receiver), Wi-Fi and USB.</sub>
+          </td>
+          <td align="center" width="50%">
+            <img src="docs/screenshots/keynexo_capture_connections_lower.png" alt="KeyNexo+ conexiones Wi-Fi, Anclaje USB y Bluetooth HID" width="240" /><br />
+            <sub><strong>ES:</strong> Configuración de Wi-Fi, Anclaje USB (Receptor Windows) y Bluetooth HID nativo.<br /><strong>EN:</strong> Wi-Fi, USB Tethering (Windows Receiver) and native Bluetooth HID settings.</sub>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -12,33 +51,47 @@ Desarrollado por **Fredy Soto** bajo **Savage Studio**.
 ### ¿Qué es KeyNexo+?
 **KeyNexo+** convierte tu teléfono Android en un teclado inteligente, trackpad de precisión y controlador de dictado por voz para Windows, diseñado con especial atención a la **accesibilidad para personas con movilidad reducida**, la productividad diaria con una sola mano y flujos creativos como diseño y modelado 3D.
 
+### Características principales (v1.0.0)
+- **Teclado inteligente offline y corrección manual:** Diccionario unificado ampliado (34,696 palabras en español, 18,053 en inglés y 1,483 nombres/apellidos de Latinoamérica y EE.UU.). Corrección ortográfica **estrictamente manual** con hasta 3 sugerencias legibles, detección fonética y de teclas vecinas QWERTY (incluyendo errores en la primera letra).
+- **Navegación de cursor estilo Gboard en la barra espaciadora:** Toque corto inserta espacio; arrastre horizontal mueve el cursor con parada inmediata en el centro y repetición controlada en los bordes izquierdo y derecho.
+- **Trackpad y controles de mouse accesibles:** Sensibilidad ajustable, inercia configurable, botones izquierdo/central/derecho con **bloqueo de arrastre** para operar sin mantener pulsado y rueda/flechas dedicadas.
+- **Dictado por voz accesible:** Reconocimiento por voz con cancelación silenciosa y botón de micrófono configurable tras *Cambiar ventana*.
+- **Personalización accesible:** Modificadores persistentes (`Ctrl`, `Shift`, `Alt`, `Win`), distribución reversible (teclado arriba o trackpad arriba), tamaños y temas claro/oscuro/alto contraste.
+
 ### Métodos de conexión soportados
-| Método | ¿Requiere receptor Windows? | Notas clave |
+| Método | ¿Requiere receptor Windows? | Descripción y notas clave |
 | --- | --- | --- |
-| **USB HID directo vía ESP32-S3 (CH343)** | **No** | El PC reconoce el ESP32-S3 como teclado y mouse USB HID estándar. Funciona incluso en pantallas seguras UAC de Windows. |
-| **Bluetooth HID nativo** | **No** | Emparejamiento directo por Bluetooth como teclado/mouse HID (sujeto a compatibilidad del dispositivo; **limitación conocida:** el cursor del mouse puede presentar ligera vibración/jitter según la pila Bluetooth de Android/Windows). |
-| **Wi-Fi (red local)** | **Sí** (`KeyNexo+ Windows Receiver`) | Conexión cifrada TLS local con descubrimiento automático y emparejamiento de 3 dígitos. |
-| **Anclaje USB (USB Tethering)** | **Sí** (`KeyNexo+ Windows Receiver`) | Alternativa por cable usando el receptor de Windows. |
+| **ESP32-S3 — USB HID directo** | **No** | Opera con hardware compatible verificado (placa ESP32-S3 doble USB-C con puente CH343 `VID 0x1A86 / PID 0x55D3`) sin instalar software en Windows. Compatible con pantallas seguras UAC. |
+| **Bluetooth HID nativo** | **No** | Emparejamiento directo por Bluetooth como teclado/mouse HID sin receptor en Windows (sujeto a compatibilidad del dispositivo). |
+| **Wi-Fi (red local)** | **Sí** (`KeyNexo+ Windows Receiver`) | Conexión local cifrada con TLS y emparejamiento de 3 dígitos mediante el receptor de Windows. |
+| **Anclaje USB (USB Tethering)** | **Sí** (`KeyNexo+ Windows Receiver`) | Conexión por cable USB utilizando el receptor de Windows. |
 
-> **Nota sobre ESP32-S3:** La programación inicial automática del ESP32-S3 desde Android **aún no está implementada** en la versión `1.0.0`. El código fuente del firmware validado se encuentra en `Experimental/ESP32-S3/AndroidRemote-D5.2.1-HID` para placas ESP32-S3 doble USB-C con puente CH343 (`VID 0x1A86 / PID 0x55D3`). No se garantiza compatibilidad con otros modelos no probados.
+### Requisitos del sistema
+- **Android:** Android 8.0 (API 26) o superior; soporte USB Host (OTG) para el modo ESP32-S3 USB HID directo.
+- **Windows (solo para Wi-Fi y Anclaje USB):** Windows 10/11 x64. El instalador `KeyNexo-Windows-Setup-v1.0.0.exe` es **autocontenido** (incluye el runtime `.NET 10` necesario y no requiere descargas adicionales).
 
-> **Limitación conocida con UAC en modos con receptor Windows:** En Wi-Fi y Anclaje USB, las ventanas elevadas o el escritorio seguro UAC de Windows restringen la inyección de entrada desde aplicaciones de usuario estándar. Para interactuar con pantallas UAC sin software adicional en Windows, utiliza el modo **USB HID directo con ESP32-S3**.
+### Descarga e instalación desde GitHub Releases
+Descarga los instaladores oficiales y el archivo `SHA256SUMS.txt` desde **[GitHub Releases](https://github.com/keynexostudio-cmd/KeyNexo/releases/latest)**:
 
-### Características destacadas (v1.0.0)
-- Teclado español/inglés offline con diccionario unificado ampliado (34,696 palabras en español, 18,053 en inglés y 1,483 nombres/apellidos de Latinoamérica y EE.UU.).
-- Corrección ortográfica **estrictamente manual** con hasta 3 sugerencias legibles, detección fonética y de teclas vecinas QWERTY (incluyendo errores en la primera letra).
-- Navegación de cursor en la barra espaciadora estilo Gboard (toque corto = espacio, arrastre horizontal = cursor, bordes izquierdo/derecho continuos con detención inmediata).
-- Dictado por voz accesible con cancelación silenciosa y botón de micrófono ubicado tras **Cambiar ventana**.
-- Modificadores persistentes (`Ctrl`, `Shift`, `Alt`, `Win`), botones de mouse con bloqueo para arrastre accesible y temas claro/oscuro/alto contraste.
+1. **Android (`KeyNexo-Android-v1.0.0.apk`):**
+   - Descarga el APK oficial firmado desde Releases.
+   - Habilita temporalmente la instalación desde orígenes desconocidos para tu navegador o gestor de archivos.
+   - Instala **KeyNexo+** y acepta el Acuerdo de Licencia (EULA) en el primer inicio.
+2. **Windows — Opcional, solo para Wi-Fi / Anclaje USB (`KeyNexo-Windows-Setup-v1.0.0.exe`):**
+   - Ejecuta `KeyNexo-Windows-Setup-v1.0.0.exe`.
+   - Elige idioma (Español o Inglés), acepta el EULA y completa el asistente (no requiere reiniciar Windows).
+   - Permite los puertos locales TCP `45678` y UDP `45679` en el Firewall de Windows si se solicita y empareja con el código de 3 dígitos.
 
-### Requisitos
-- **Android:** Android 8.0 (API 26) o superior; soporte USB Host (OTG) para modo ESP32-S3.
-- **Windows (solo para Wi-Fi / USB Tethering):** Windows 10/11 x64. El instalador `KeyNexo-Windows-Setup-v1.0.0.exe` es **autocontenido** (incluye el runtime .NET 10 necesario; no requiere descargas adicionales).
+### Limitaciones conocidas
+- **Vibración/jitter del cursor en Bluetooth HID:** El movimiento del cursor mediante Bluetooth HID puede presentar ligera vibración (*jitter*) según la pila Bluetooth de Android/Windows. Para máxima suavidad se recomienda **ESP32-S3 USB HID directo** o **Wi-Fi / Anclaje USB**.
+- **Escritorio seguro UAC de Windows (modos con receptor):** En Wi-Fi y Anclaje USB, Windows bloquea la inyección de entrada desde aplicaciones de usuario estándar sobre ventanas elevadas UAC. Para controlar pantallas UAC sin software en Windows, utiliza **ESP32-S3 USB HID directo**.
+- **Programación inicial del ESP32-S3 desde Android:** El aprovisionamiento/flasheo automático del firmware ESP32-S3 desde Android **aún no está disponible** en la versión `1.0.0`. El código fuente del firmware validado se encuentra en `Experimental/ESP32-S3/AndroidRemote-D5.2.1-HID`.
 
-### Licencia, distribución gratuita y soporte
-- **Distribución:** Gratuita para usuarios finales. Las donaciones voluntarias futuras son opcionales (aún no hay un enlace de pago público activo).
-- **Acuerdo de Licencia (EULA):** Obligatorio antes de instalar en Windows y en el primer inicio de Android (`docs/legal/EULA-ES.txt` y `docs/legal/EULA-EN.txt`).
-- **Correo oficial de soporte y sugerencias:** **keynexostudio@gmail.com**
+### Licencia (EULA), soporte y créditos
+- **Acuerdo de Licencia de Usuario Final (EULA — obligatorio antes de usar/instalar):** [`docs/legal/EULA-ES.txt`](docs/legal/EULA-ES.txt) (Español) · [`docs/legal/EULA-EN.txt`](docs/legal/EULA-EN.txt) (English)
+- **Distribución:** Gratuita para usuarios finales.
+- **Soporte y sugerencias:** **keynexostudio@gmail.com**
+- **Créditos:** Desarrollado por **Fredy Soto** — **Savage Studio**.
 
 ---
 
@@ -47,21 +100,45 @@ Desarrollado por **Fredy Soto** bajo **Savage Studio**.
 ### What is KeyNexo+?
 **KeyNexo+** turns your Android phone into an intelligent keyboard, precision trackpad, and voice-dictation controller for Windows, built with a focus on **accessibility for people with reduced mobility**, one-handed daily productivity, and creative workflows such as 3D design and modeling.
 
+### Key Features (v1.0.0)
+- **Offline Smart Keyboard & Manual Spelling Suggestions:** Expanded unified dictionary (34,696 Spanish words, 18,053 English words, and 1,483 LATAM/US names). **Strictly manual** spelling corrections with up to 3 readable suggestions, phonetic matching, and 2D QWERTY neighbor detection (including first-letter typos).
+- **Gboard-like Spacebar Cursor Navigation:** Short tap types a space; horizontal drag glides the cursor with immediate center stop and controlled left/right edge repeat.
+- **Accessible Trackpad & Mouse Controls:** Adjustable sensitivity, configurable inertia, left/middle/right mouse buttons with **drag-lock**, and dedicated scroll/arrow controls.
+- **Accessible Voice Dictation:** Voice recognition with silent intentional cancellation and configurable microphone button after *Switch Window*.
+- **Accessible Customization:** Persistent keyboard modifiers (`Ctrl`, `Shift`, `Alt`, `Win`), reversible layout (keyboard on top or trackpad on top), sizing, and light/dark/high-contrast themes.
+
 ### Supported Connection Methods
-- **Direct ESP32-S3 USB HID (No Windows receiver required):** Windows sees a standard USB HID keyboard & mouse, including on Windows UAC secure desktop screens.
-- **Native Bluetooth HID (No Windows receiver required):** Direct Bluetooth HID peripheral mode where supported (**known limitation:** mouse cursor movement may exhibit jitter depending on Android/Windows Bluetooth stack compatibility; for ultra-smooth cursor precision, use ESP32-S3 USB HID or Wi-Fi/USB Tethering).
-- **Local Wi-Fi / USB Tethering (Requires KeyNexo+ Windows Receiver):** Local TLS-encrypted connection with 3-digit pairing. Note that Windows UAC elevated prompts restrict standard user-mode input injection when using the Windows receiver.
+| Method | Requires Windows Receiver? | Description & Key Notes |
+| --- | --- | --- |
+| **Direct ESP32-S3 USB HID** | **No** | Operates with verified compatible hardware (dual USB-C ESP32-S3 board with CH343 bridge `VID 0x1A86 / PID 0x55D3`) with no Windows software required. Works on Windows UAC screens. |
+| **Native Bluetooth HID** | **No** | Direct Bluetooth HID keyboard & mouse pairing without installing a Windows receiver (subject to device compatibility). |
+| **Wi-Fi (Local Network)** | **Yes** (`KeyNexo+ Windows Receiver`) | Local TLS-encrypted connection with 3-digit pairing via the Windows receiver. |
+| **USB Tethering** | **Yes** (`KeyNexo+ Windows Receiver`) | Wired USB tethering connection via the Windows receiver. |
 
-> **ESP32-S3 Note:** Automatic first-time ESP32-S3 firmware flashing from Android is **not yet implemented** in v1.0.0. The validated firmware source lives in `Experimental/ESP32-S3/AndroidRemote-D5.2.1-HID` for dual USB-C ESP32-S3 boards with a CH343 bridge (`VID 0x1A86 / PID 0x55D3`).
+### System Requirements
+- **Android:** Android 8.0 (API 26) or higher; USB Host (OTG) support for Direct ESP32-S3 USB HID mode.
+- **Windows (Wi-Fi & USB Tethering only):** Windows 10/11 x64. `KeyNexo-Windows-Setup-v1.0.0.exe` is **self-contained** (bundles the required `.NET 10` runtime with no separate downloads).
 
-### Requirements & Windows Installer
-- **Android:** Android 8.0 (API 26) or higher; USB Host (OTG) for ESP32-S3 mode.
-- **Windows (Wi-Fi / USB Tethering only):** Windows 10/11 x64. `KeyNexo-Windows-Setup-v1.0.0.exe` is **self-contained** (includes the required .NET 10 runtime).
+### Download & Installation via GitHub Releases
+Download official installers and `SHA256SUMS.txt` from **[GitHub Releases](https://github.com/keynexostudio-cmd/KeyNexo/releases/latest)**:
 
-### Support, Free Distribution & Donations
-- **Distribution:** Free of charge for end users. Optional donations may be enabled in a future release (no active public payment link yet).
-- **Official support & feedback email:** **keynexostudio@gmail.com**
+1. **Android (`KeyNexo-Android-v1.0.0.apk`):**
+   - Download the signed release APK from Releases.
+   - Allow installing unknown apps for your browser or file manager on Android.
+   - Install **KeyNexo+** and accept the End User License Agreement (EULA) on first launch.
+2. **Windows — Optional, Wi-Fi / USB Tethering only (`KeyNexo-Windows-Setup-v1.0.0.exe`):**
+   - Run `KeyNexo-Windows-Setup-v1.0.0.exe`.
+   - Select your language (Spanish or English), accept the EULA, and complete installation (no Windows restart required).
+   - Allow local TCP `45678` and UDP `45679` in Windows Firewall if prompted, then pair using the 3-digit code.
 
-### Third-Party Licenses & End User License Agreement (EULA)
-- End User License Agreement: [`docs/legal/EULA-ES.txt`](docs/legal/EULA-ES.txt) (Español) | [`docs/legal/EULA-EN.txt`](docs/legal/EULA-EN.txt) (English)
-- Third-party open-source notices: `app/src/main/assets/dict/LICENSE-FrequencyWords.txt`, `app/src/main/assets/dict/NOTICE-UnifiedVocabulary.txt`, and `Releases/KeyNexo-v1.0.0/LICENSES-THIRD-PARTY.md`.
+### Known Limitations
+- **Bluetooth HID Cursor Jitter:** Mouse cursor movement over Bluetooth HID may exhibit jitter depending on Android/Windows Bluetooth stack compatibility. For ultra-smooth precision, use **Direct ESP32-S3 USB HID** or **Wi-Fi / USB Tethering**.
+- **Windows UAC Secure Desktop (Receiver Modes):** Over Wi-Fi and USB Tethering, Windows restricts standard user-mode input injection into elevated UAC prompts. Use **Direct ESP32-S3 USB HID** for receiver-free UAC interaction.
+- **ESP32-S3 Provisioning from Android:** Automatic first-time ESP32-S3 firmware flashing from Android is **not available yet** in v1.0.0. The validated firmware source is located in `Experimental/ESP32-S3/AndroidRemote-D5.2.1-HID`.
+
+### EULA, Third-Party Notices, Support & Credits
+- **Mandatory End User License Agreement (EULA):** [`docs/legal/EULA-ES.txt`](docs/legal/EULA-ES.txt) (Español) · [`docs/legal/EULA-EN.txt`](docs/legal/EULA-EN.txt) (English)
+- **Third-Party Open-Source Notices:** `app/src/main/assets/dict/LICENSE-FrequencyWords.txt`, `app/src/main/assets/dict/NOTICE-UnifiedVocabulary.txt`, and `app/src/main/assets/dict/LICENSE-EducationalDictionary.txt`.
+- **Distribution:** Free of charge for end users.
+- **Official Support Email:** **keynexostudio@gmail.com**
+- **Credits:** Created by **Fredy Soto** — **Savage Studio**.

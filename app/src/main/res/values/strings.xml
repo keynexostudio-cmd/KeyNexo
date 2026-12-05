@@ -627,4 +627,14 @@
     <string name="about_support_no_email_app">No email app was found on this device. You can write to keynexostudio@gmail.com from any email client.</string>
     <string name="about_support_copy_btn">Copy email address</string>
     <string name="about_support_copied">Copied: keynexostudio@gmail.com</string>
+
+    <!-- D.5.4.1 Mandatory EULA & Legal -->
+    <string name="eula_title">End User License Agreement (EULA)</string>
+    <string name="eula_subtitle">Please read and accept the license terms before using KeyNexo+.</string>
+    <string name="eula_btn_accept">Accept and continue</string>
+    <string name="eula_btn_decline">Decline and exit</string>
+    <string name="about_legal_title">Legal &amp; License Agreement</string>
+    <string name="about_legal_body">Review the KeyNexo+ End User License Agreement (EULA) offline at any time. Acceptance is stored strictly locally on this device.</string>
+    <string name="about_legal_open_btn">View License Agreement (EULA)</string>
+    <string name="about_legal_close_btn">Close</string>
 </resources>

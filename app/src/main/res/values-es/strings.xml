@@ -627,4 +627,14 @@
     <string name="about_support_no_email_app">No se encontró una aplicación de correo instalada en este dispositivo. Puedes escribir a keynexostudio@gmail.com desde cualquier cliente de correo.</string>
     <string name="about_support_copy_btn">Copiar correo electrónico</string>
     <string name="about_support_copied">Copiado: keynexostudio@gmail.com</string>
+
+    <!-- D.5.4.1 Acuerdo de Licencia Obligatorio (EULA) y Legal -->
+    <string name="eula_title">Acuerdo de Licencia de Usuario Final (EULA)</string>
+    <string name="eula_subtitle">Por favor, lee y acepta los términos de licencia antes de utilizar KeyNexo+.</string>
+    <string name="eula_btn_accept">Aceptar y continuar</string>
+    <string name="eula_btn_decline">Rechazar y salir</string>
+    <string name="about_legal_title">Legal y Acuerdo de Licencia</string>
+    <string name="about_legal_body">Consulta el Acuerdo de Licencia de Usuario Final (EULA) de KeyNexo+ sin conexión en cualquier momento. La aceptación se guarda únicamente de forma local en este dispositivo.</string>
+    <string name="about_legal_open_btn">Ver Acuerdo de Licencia (EULA)</string>
+    <string name="about_legal_close_btn">Cerrar</string>
 </resources>

@@ -27,6 +27,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\Releases\KeyNexo-v1.0.0
 OutputBaseFilename=KeyNexo-Windows-Setup-v{#MyAppVersion}
+LicenseFile=..\docs\legal\EULA-ES.txt
 SetupIconFile=..\docs\branding\installer\keynexo_installer_icon.ico
 WizardImageFile=..\docs\branding\installer\savage_studio_wizard_164x314.bmp
 WizardStyle=modern
@@ -42,8 +43,8 @@ RestartApplications=no
 AlwaysRestart=no
 
 [Languages]
-Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
-Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"; LicenseFile: "..\docs\legal\EULA-ES.txt"
+Name: "english"; MessagesFile: "compiler:Default.isl"; LicenseFile: "..\docs\legal\EULA-EN.txt"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

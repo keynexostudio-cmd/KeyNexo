@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -57,7 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import com.androidremote.R
+import com.androidremote.domain.legal.EulaAcceptanceManager
 import com.androidremote.domain.model.AutoConnectStatus
 import com.androidremote.domain.model.SettingsTabId
 import com.androidremote.data.transport.ConnectionChannel
@@ -273,8 +278,46 @@ private fun AboutSettingsScreen(
     var justUnlockedBanner by remember { mutableStateOf(false) }
     var noEmailAppFound by remember { mutableStateOf(false) }
     var emailCopiedFeedback by remember { mutableStateOf(false) }
+    var showEulaDialog by remember { mutableStateOf(false) }
     val supportSubject = stringResource(R.string.about_support_subject)
     val supportChooserTitle = stringResource(R.string.about_support_chooser_title)
+    val activeLocale = LocalConfiguration.current.locales.get(0) ?: Locale.getDefault()
+    val eulaFullText = remember(context, activeLocale) {
+        EulaAcceptanceManager.loadEulaTextFromAssets(context.assets, activeLocale)
+    }
+
+    if (showEulaDialog) {
+        AlertDialog(
+            onDismissRequest = { showEulaDialog = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.eula_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = eulaFullText,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showEulaDialog = false }) {
+                    Text(stringResource(R.string.about_legal_close_btn))
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier.verticalScroll(scrollState),
@@ -551,6 +594,48 @@ private fun AboutSettingsScreen(
             }
         }
 
+        // 4b. Legal y Acuerdo de Licencia (EULA) offline accesible en cualquier momento
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.about_legal_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.about_legal_body),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = { showEulaDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_legal_open_btn),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
         // 4. Acceso a Herramientas de desarrollo (oculto por defecto; visible solo al desbloquear)
         if (developerToolsEnabled) {
             Card(
@@ -792,5 +877,109 @@ private fun DeveloperToolsSubScreen(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+/**
+ * Pantalla obligatoria de aceptación del Acuerdo de Licencia de Usuario Final (EULA)
+ * en el primer inicio de KeyNexo+ (Fase D.5.4.1).
+ * - Sin conexión y almacenamiento estrictamente local.
+ * - Impide activar cualquier transporte de control remoto hasta aceptación afirmativa.
+ * - Botones grandes y accesibles para operación con una sola mano en temas claro y oscuro.
+ */
+@Composable
+fun EulaFirstLaunchScreen(
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val activeLocale = LocalConfiguration.current.locales.get(0) ?: Locale.getDefault()
+    val eulaText = remember(context, activeLocale) {
+        EulaAcceptanceManager.loadEulaTextFromAssets(context.assets, activeLocale)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = KeyNexoBranding.APP_NAME,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = stringResource(R.string.eula_title),
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = stringResource(R.string.eula_subtitle),
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            ),
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = eulaText,
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        Button(
+            onClick = onAccept,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.eula_btn_accept),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        OutlinedButton(
+            onClick = onDecline,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = AndroidRemoteThemeTokens.colors.statusError
+            )
+        ) {
+            Text(
+                text = stringResource(R.string.eula_btn_decline),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }

@@ -53,5 +53,6 @@ Desarrollado por **Fredy Soto** bajo **Savage Studio**.
 ### Support & Feedback
 - Official email: **keynexostudio@gmail.com**
 
-### Third-Party Licenses
-See `app/src/main/assets/dict/LICENSE-FrequencyWords.txt`, `app/src/main/assets/dict/NOTICE-UnifiedVocabulary.txt`, and `Releases/KeyNexo-v1.0.0/LICENSES-THIRD-PARTY.md`.
+### Third-Party Licenses & End User License Agreement (EULA)
+- End User License Agreement: [`docs/legal/EULA-ES.txt`](docs/legal/EULA-ES.txt) (Español) | [`docs/legal/EULA-EN.txt`](docs/legal/EULA-EN.txt) (English)
+- Third-party open-source notices: `app/src/main/assets/dict/LICENSE-FrequencyWords.txt`, `app/src/main/assets/dict/NOTICE-UnifiedVocabulary.txt`, and `Releases/KeyNexo-v1.0.0/LICENSES-THIRD-PARTY.md`.

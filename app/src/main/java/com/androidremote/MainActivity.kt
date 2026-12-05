@@ -129,6 +129,7 @@ import com.androidremote.ui.MouseTrackpadSettingsSection
 import com.androidremote.ui.ThreeDigitPairingDialog
 import com.androidremote.ui.UsbConnectionSettingsSection
 import com.androidremote.ui.AboutAndDeveloperToolsSection
+import com.androidremote.ui.EulaFirstLaunchScreen
 import com.androidremote.ui.UsbEsp32HidSettingsSection
 import com.androidremote.ui.WifiLiveStatusFilter
 import com.androidremote.ui.labelRes
@@ -203,11 +204,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        activeViewModel?.onAppResumed()
+        activeViewModel?.let { vm ->
+            if (vm.eulaState.value.isRemoteControlAllowed) {
+                vm.onAppResumed()
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
     private fun dispatchUsbAttachedIntentIfPresent(intent: Intent?, viewModel: ConnectionViewModel) {
+        if (!viewModel.eulaState.value.isRemoteControlAllowed) return
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
         val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
@@ -257,19 +263,30 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        AndroidRemoteRootScreen(
-                            viewModel = viewModel,
-                            onRequestBluetoothPermissions = { onResult ->
-                                requestBluetoothPermissionsSafely(onResult)
-                            },
-                            onRequestBluetoothDiscoverable = {
-                                requestBluetoothDiscoverableSafely()
-                            },
-                            hasAudioPermission = { hasRecordAudioPermission() },
-                            onRequestAudioPermission = { onResult ->
-                                requestAudioPermissionSafely(onResult)
-                            }
-                        )
+                        val eulaState by viewModel.eulaState.collectAsState()
+                        if (eulaState.requiresAcceptance) {
+                            EulaFirstLaunchScreen(
+                                onAccept = viewModel::acceptEula,
+                                onDecline = {
+                                    viewModel.declineEula()
+                                    finish()
+                                }
+                            )
+                        } else {
+                            AndroidRemoteRootScreen(
+                                viewModel = viewModel,
+                                onRequestBluetoothPermissions = { onResult ->
+                                    requestBluetoothPermissionsSafely(onResult)
+                                },
+                                onRequestBluetoothDiscoverable = {
+                                    requestBluetoothDiscoverableSafely()
+                                },
+                                hasAudioPermission = { hasRecordAudioPermission() },
+                                onRequestAudioPermission = { onResult ->
+                                    requestAudioPermissionSafely(onResult)
+                                }
+                            )
+                        }
                     }
                 }
             }

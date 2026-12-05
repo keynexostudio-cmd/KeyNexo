@@ -1,0 +1,45 @@
+ACUERDO DE LICENCIA DE USUARIO FINAL (EULA) — KeyNexo+ v1.0.0
+Desarrollado por Savage Studio — Fredy Soto
+Versión de términos: 1.0 (v1.0.0)
+Contacto oficial: keynexostudio@gmail.com
+
+IMPORTANTE: LEA DETENIDAMENTE ESTE ACUERDO ANTES DE INSTALAR O UTILIZAR KEYNEXO+.
+Al seleccionar "Aceptar" o instalar y utilizar el software, usted confirma que ha leído, comprendido y aceptado los términos de este Acuerdo. Si no está de acuerdo, seleccione "Rechazar" y no instale ni utilice la aplicación.
+
+1. IDENTIFICACIÓN Y CONCESIÓN DE LICENCIA
+KeyNexo+ (incluyendo su aplicación para Android y el receptor opcional KeyNexo+ Windows Receiver) es desarrollado por Fredy Soto bajo la marca Savage Studio ("el Desarrollador"). Se le concede una licencia personal, gratuita, no exclusiva, revocable e intransferible para instalar y utilizar KeyNexo+ con fines personales, de accesibilidad, educativos o profesionales lícitos. KeyNexo+ es gratuito para los usuarios finales; cualquier apoyo económico futuro que el usuario decida realizar será estrictamente voluntario.
+
+2. USO LÍCITO Y AUTORIZADO
+Usted se compromete a utilizar KeyNexo+ únicamente en computadores, teléfonos y dispositivos que sean de su propiedad o sobre los cuales cuente con autorización expresa y verificable del propietario o administrador. Queda estrictamente prohibido utilizar KeyNexo+ para:
+- Acceder sin autorización a equipos, cuentas, redes o sistemas de terceros.
+- Interferir de forma ilícita en sistemas informáticos, eludir controles de seguridad o vulnerar la privacidad de terceros.
+- Automatizar acciones engañosas, maliciosas o contrarias a la ley aplicable.
+
+3. RESPONSABILIDADES DEL USUARIO Y SEGURIDAD
+Usted es el único responsable de:
+- Verificar que el equipo remoto correcto esté seleccionado y conectado antes de enviar pulsaciones de teclado, clics, dictado por voz o comandos.
+- Mantener copias de seguridad actualizadas de sus archivos y datos importantes.
+- Verificar la seguridad física y eléctrica de cables, adaptadores OTG, hubs USB-C y módulos de hardware externos (como placas ESP32-S3) antes de conectarlos a sus dispositivos.
+- Supervisar el texto dictado o escrito y custodiar el acceso físico a su teléfono y computador.
+
+4. USO INDEBIDO Y RIESGO DE PÉRDIDA DE DATOS
+El control remoto de teclado y mouse puede ejecutar acciones irreversibles en el equipo conectado (como eliminar archivos, modificar documentos o confirmar diálogos del sistema). El Desarrollador no controla el entorno del equipo destino ni las acciones ejecutadas por el usuario; por tanto, usted asume la responsabilidad de usar el software con diligencia y precaución.
+
+5. PRIVACIDAD Y OPERACIÓN LOCAL
+La aceptación de este Acuerdo se almacena únicamente de forma local y sin conexión en su dispositivo. KeyNexo+ no recopila telemetría invasiva, no registra ni envía a servidores externos sus pulsaciones de teclado, nombres ni conversaciones, y no exige registro de cuenta para su uso.
+
+6. LIMITACIÓN DE GARANTÍAS
+En la máxima medida permitida por la ley aplicable, KeyNexo+ se proporciona "TAL CUAL" ("AS IS") y "SEGÚN DISPONIBILIDAD", sin garantías expresas ni implícitas de comerciabilidad, idoneidad para un propósito particular, disponibilidad ininterrumpida o ausencia total de errores. Nada en esta cláusula limita ni excluye las garantías legales obligatorias que no puedan renunciarse conforme a la legislación vigente de protección al consumidor.
+
+7. LIMITACIÓN DE RESPONSABILIDAD
+En la máxima medida permitida por la ley aplicable, Savage Studio y Fredy Soto no serán responsables por daños indirectos, incidentales, especiales, consecuentes o punitivos, ni por pérdida de datos, pérdida de beneficios o interrupción de actividad derivados del uso, imposibilidad de uso o uso indebido de KeyNexo+.
+Esta limitación NO excluye ni restringe ninguna responsabilidad que no pueda excluirse legalmente bajo la normativa aplicable (incluyendo, cuando la ley así lo disponga, dolo, culpa grave, lesiones personales o derechos legales irrenunciables del consumidor).
+
+8. COMPONENTES DE TERCEROS Y LICENCIAS DE CÓDIGO ABIERTO
+KeyNexo+ integra bibliotecas de terceros y diccionarios redistribuibles sujetos a sus propias licencias de código abierto (incluyendo Apache License 2.0, MIT License y Bouncy Castle License), documentados en LICENSES-THIRD-PARTY.md y en los avisos incluidos en la distribución. Este Acuerdo de Usuario Final regula el uso de la aplicación distribuida KeyNexo+ y no restringe ni reemplaza los derechos que le correspondan bajo las licencias de código abierto de dichos componentes de terceros ni bajo la licencia pública del repositorio de código fuente, en lo que resulte aplicable.
+
+9. ACTUALIZACIONES Y MODIFICACIONES DE LOS TÉRMINOS
+Las actualizaciones ordinarias de KeyNexo+ conservarán su aceptación previa de este Acuerdo. Si en una versión futura se introducen cambios sustanciales en estos términos, la aplicación solicitará nuevamente su aceptación expresa antes de continuar.
+
+10. CONTACTO
+Para consultas, reportes de errores o sugerencias relacionadas con KeyNexo+ o este Acuerdo, escriba a: keynexostudio@gmail.com

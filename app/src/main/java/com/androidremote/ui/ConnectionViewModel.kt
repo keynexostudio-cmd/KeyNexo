@@ -117,6 +117,8 @@ import com.androidremote.domain.model.HapticEngine
 import com.androidremote.domain.model.HapticFeedbackConfig
 import com.androidremote.domain.model.HapticIntensity
 import com.androidremote.domain.model.KeyboardModifierMask
+import com.androidremote.domain.legal.EulaAcceptanceManager
+import com.androidremote.domain.legal.EulaAcceptanceState
 import com.androidremote.domain.model.HapticScope
 import com.androidremote.domain.model.KeyboardHapticTriggerMode
 import com.androidremote.domain.model.KeyboardMode
@@ -201,6 +203,24 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         prefs.getBoolean(KEY_DEVELOPER_TOOLS_ENABLED, false)
     )
     val developerToolsEnabled: StateFlow<Boolean> = _developerToolsEnabled.asStateFlow()
+
+    private val eulaAcceptanceManager = EulaAcceptanceManager(
+        initialAcceptedVersion = prefs.getInt(KEY_EULA_ACCEPTED_VERSION, 0),
+        persistAcceptedVersion = { version ->
+            prefs.edit().putInt(KEY_EULA_ACCEPTED_VERSION, version).apply()
+        }
+    )
+    private val _eulaState = MutableStateFlow(eulaAcceptanceManager.currentState)
+    val eulaState: StateFlow<EulaAcceptanceState> = _eulaState.asStateFlow()
+
+    fun acceptEula() {
+        _eulaState.value = eulaAcceptanceManager.acceptCurrentTerms()
+        onAppResumed()
+    }
+
+    fun declineEula() {
+        _eulaState.value = eulaAcceptanceManager.declineCurrentTerms()
+    }
 
     private val usbEsp32Ch343Manager = AndroidUsbCh343Manager(application)
     val usbEsp32Ch343Snapshot: StateFlow<UsbHostCh343UiSnapshot> = usbEsp32Ch343Manager.snapshot
@@ -4164,6 +4184,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_SCROLL_APPEARANCE = "settings_scroll_appearance"
         private const val KEY_SCROLL_ABOUT = "settings_scroll_about"
         private const val KEY_DEVELOPER_TOOLS_ENABLED = "developer_tools_enabled"
+        private const val KEY_EULA_ACCEPTED_VERSION = "eula_accepted_version"
         private const val KEY_HAPTIC_ENABLED = "haptic_enabled"
         private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
         private const val KEY_HAPTIC_SCOPE = "haptic_scope"

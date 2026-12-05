@@ -1,8 +1,15 @@
-﻿AndroidRemote Curated Educational Dictionary Assets
-License: MIT License (Original project-authored educational content)
-Copyright (c) 2026 AndroidRemote Contributors
+﻿KeyNexo+ Independently Authored Educational & Context Dictionary Assets
+=======================================================================
+Copyright (c) 2026 Fredy Soto — Savage Studio. All rights reserved.
 
-These concise educational entries (headword, part of speech, short meaning, usage guidance,
-examples, common confusions, synonyms, and spelling/grammar notes) are original project-authored
-reference material created specifically for AndroidRemote's offline educational keyboard.
-No proprietary third-party dictionary content is copied or redistributed.
+Scope: educational_es.tsv, educational_en.tsv, context_es.tsv, context_en.tsv.
+
+These concise educational and context entries (headword, part of speech, short
+meaning, usage guidance, examples, common confusions, synonyms, and
+spelling/grammar notes) are original project-authored material created
+independently for KeyNexo+'s offline keyboard. They are NOT derived from
+FrequencyWords and no proprietary third-party dictionary content is copied or
+redistributed.
+
+Governed by the KeyNexo+ root LICENSE (All Rights Reserved) and usable by end
+users under the KeyNexo+ EULA.

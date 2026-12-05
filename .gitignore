@@ -29,6 +29,7 @@ Thumbs.db
 Desktop.ini
 
 # Release, testing, backup, historical, private and diagnostic directories
+.agents/
 Actual/
 Pruebas/
 Respaldo/

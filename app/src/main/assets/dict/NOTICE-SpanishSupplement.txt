@@ -1,12 +1,18 @@
-KeyNexo+ Offline Spanish Dictionary Attribution & Supplement Notice (Phase D.5.3.8)
+KeyNexo+ Offline Spanish Dictionary Attribution & Supplement Notice (v1.0.0)
+============================================================================
 
-1. Base Lexicon (30,002 entries):
-   - Source: Hermit Dave FrequencyWords (Spanish, 2016)
-   - License: MIT License (see LICENSE-FrequencyWords.txt in this directory)
+1. Base Lexicon (30,002 initial entries in es_words.tsv):
+   - Upstream Source: Hermit Dave FrequencyWords (Spanish, 2016),
+     https://github.com/hermitdave/FrequencyWords (derived from OpenSubtitles).
+   - Upstream Dataset License: CC BY-SA 4.0
+     (https://creativecommons.org/licenses/by-sa/4.0/).
+   - Upstream Code/Scripts License: MIT License (see LICENSE-FrequencyWords.txt).
 
-2. KeyNexo+ Curated Spanish Supplement (Phase D.5.3.8):
-   - Author: KeyNexo+ / Savage Studio (original project curation)
-   - Scope: Properly accented Spanish nouns, adjectives, regular verb conjugations,
-     regional Latin-American and Spanish vocabulary, ñ/ü forms, accessibility,
-     computing, and 3D design/modeling terminology.
-   - License: Redistributable under the KeyNexo+ / MIT-compatible project license.
+2. KeyNexo+ Curated Spanish Modifications Merged into es_words.tsv (D.5.3.8 & D.5.3.9):
+   - Author of Modifications: Fredy Soto — Savage Studio.
+   - Scope of Changes: Properly accented Spanish nouns, adjectives, regular and
+     irregular verb conjugations, regional Latin-American and Spanish vocabulary,
+     ñ/ü forms, accessibility, computing, and 3D design/modeling terminology.
+   - Dataset License: Because these modifications are merged into the adapted
+     es_words.tsv dataset derived from FrequencyWords, the resulting es_words.tsv
+     file is distributed under CC BY-SA 4.0.

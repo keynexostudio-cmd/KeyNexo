@@ -1,7 +1,7 @@
 # Third-Party Licenses & Notices — KeyNexo+ v1.0.0
 
-> **Scope:** Original KeyNexo+ source code and branding are **Copyright (c) 2026 Fredy Soto — Savage Studio. All rights reserved** (see [`LICENSE`](LICENSE)).  
-> The third-party components listed below remain governed exclusively by their own respective licenses; KeyNexo+'s proprietary copyright notice does not apply to or restrict rights granted under these third-party licenses.
+> **Scope:** Original KeyNexo+ source code, original educational/context dictionary entries (`educational_*.tsv`, `context_*.tsv`), original onomastic compilation (`names_latam_us.tsv`), and official branding are **Copyright (c) 2026 Fredy Soto — Savage Studio. All rights reserved** (see [`LICENSE`](LICENSE)).  
+> The third-party components and CC BY-SA 4.0 datasets listed below remain governed exclusively by their own respective licenses; KeyNexo+'s proprietary copyright notice does **not** apply to or restrict rights granted under these third-party licenses.
 
 | Component | Copyright Holder / Project | Version | License | Attribution / Notice | Redistribution & Coexistence Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -11,15 +11,17 @@
 | **.NET 10 Runtime & Windows Forms** | Microsoft Corporation | `.NET 10` (`net10.0-windows`, SDK `10.0.404`) | **MIT License** | Preserve copyright & MIT notice | Permissive; self-contained Windows installer redistribution allowed. |
 | **ESP-IDF & TinyUSB (`esp_tinyusb`)** *(reference firmware)* | Espressif Systems / Ha Thach (TinyUSB) | ESP-IDF `v5.4.4` | **Apache License 2.0 / MIT License** | Preserve upstream notices | Permissive; compatible with separate source-available application code. |
 | **JUnit 4** *(unit tests only — not shipped in APK)* | JUnit Team | `4.13.2` | **Eclipse Public License 1.0** | Test dependency only | Not redistributed in release APK or Windows installer. |
-| **FrequencyWords Base Lexicons** (`es_words.tsv`, `en_words.tsv`) | Hermit Dave (2016), derived from OpenSubtitles | 2016 base + KeyNexo+ curated supplements | **Upstream scripts: MIT License; Upstream word-list data: CC BY-SA 4.0 (ShareAlike)** *(see audit note below)* | Attribution to Hermit Dave (`LICENSE-FrequencyWords.txt`, `NOTICE-UnifiedVocabulary.txt`) | **IMPORTANT SHAREALIKE NOTE:** See Section 2 below regarding `CC BY-SA 4.0` applicability to adapted word-list datasets vs. separate application source code. |
+| **Adapted FrequencyWords Word Lists** (`app/src/main/assets/dict/es_words.tsv`, `en_words.tsv`) | Hermit Dave (2016), derived from OpenSubtitles; adapted by KeyNexo+ / Savage Studio | 2016 base + D.5.3.8/D.5.3.9 additions | **CC BY-SA 4.0** (word-list data) / **MIT** (upstream scripts) | `app/src/main/assets/dict/LICENSE-FrequencyWords.txt`, `NOTICE-UnifiedVocabulary.txt`, `NOTICE-SpanishSupplement.txt` | **ShareAlike applies strictly to these adapted word-list files (`es_words.tsv`, `en_words.tsv`), which are distributed under CC BY-SA 4.0 (`https://creativecommons.org/licenses/by-sa/4.0/`).** Independent KeyNexo+ application source code remains All Rights Reserved. |
 
 ---
 
-## Important Audit Note on Offline Dictionary Datasets (`es_words.tsv`, `en_words.tsv`)
+## Dataset Provenance Summary
 
-1. The base frequency lists (`es_words.tsv`, `en_words.tsv`) originate from **Hermit Dave's FrequencyWords (2016)**. While the FrequencyWords repository *code/scripts* are licensed under **MIT** (copied in `app/src/main/assets/dict/LICENSE-FrequencyWords.txt`), the upstream FrequencyWords *word-list data* derived from OpenSubtitles is documented upstream under **Creative Commons Attribution-ShareAlike 4.0 International (`CC BY-SA 4.0`)**.
-2. Under `CC BY-SA 4.0`:
-   - Attribution to the upstream creator and indication of modifications are required.
-   - Any adapted word-list dataset derived from a `CC BY-SA 4.0` list (including `es_words.tsv` with merged KeyNexo+ supplements) must itself be shared under `CC BY-SA 4.0` without applying proprietary restrictions to that dataset.
-   - The ShareAlike condition applies to the **adapted dictionary dataset files**, not to the independent KeyNexo+ application source code (Kotlin / C# / C), which remains **All Rights Reserved**.
-3. No proprietary third-party dictionary content, fonts, or unapproved artwork are bundled. All KeyNexo+ logos, icons, and Savage Studio institutional artwork are original assets owned by Fredy Soto — Savage Studio.
+1. **FrequencyWords-Derived Datasets (CC BY-SA 4.0):**
+   - `app/src/main/assets/dict/es_words.tsv` (34,696 entries: Hermit Dave 2016 Spanish base + KeyNexo+ accented/regional/technical additions)
+   - `app/src/main/assets/dict/en_words.tsv` (18,053 entries: Hermit Dave 2016 English base + KeyNexo+ curated additions)
+   - Upstream reference: `https://github.com/hermitdave/FrequencyWords` · License: `https://creativecommons.org/licenses/by-sa/4.0/`
+2. **Independently Authored Project Assets (All Rights Reserved — Fredy Soto / Savage Studio):**
+   - `app/src/main/assets/dict/educational_es.tsv`, `educational_en.tsv`, `context_es.tsv`, `context_en.tsv` (original educational/context entries; see `LICENSE-EducationalDictionary.txt`).
+   - `app/src/main/assets/dict/names_latam_us.tsv` (independently compiled public onomastic list; zero private customer records).
+   - Official KeyNexo+ icons, Savage Studio artwork, and all original Kotlin, C#, C, and Inno Setup source code.

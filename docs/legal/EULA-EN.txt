@@ -26,7 +26,7 @@ You are solely responsible for:
 Remote keyboard and mouse control can trigger irreversible actions on the connected computer (such as deleting files, modifying documents, or confirming system prompts). The Developer does not control the target computer environment or the actions initiated by the user; accordingly, you assume responsibility for operating the software with due care.
 
 5. PRIVACY AND LOCAL OPERATION
-Acceptance of this Agreement is stored strictly locally and offline on your device. KeyNexo+ does not collect invasive telemetry, does not upload your keystrokes, customer names, or conversations to external servers, and does not require account registration.
+Acceptance of this Agreement is stored strictly locally and offline on your device. KeyNexo+ does not operate an invasive telemetry service, does not operate servers to collect or store your keystrokes, customer names, or conversations, and does not require account registration. When using voice dictation, audio processing depends on the speech-recognition service configured on the Android device and the privacy policies applicable to that service.
 
 6. DISCLAIMER OF WARRANTIES
 To the maximum extent permitted by applicable law, KeyNexo+ is provided "AS IS" and "AS AVAILABLE", without express or implied warranties of merchantability, fitness for a particular purpose, uninterrupted operation, or complete absence of defects. Nothing in this section limits or excludes mandatory statutory warranties or consumer rights that cannot be waived under applicable law.
@@ -35,8 +35,8 @@ To the maximum extent permitted by applicable law, KeyNexo+ is provided "AS IS" 
 To the maximum extent permitted by applicable law, Savage Studio and Fredy Soto shall not be liable for indirect, incidental, special, consequential, or punitive damages, nor for loss of data, loss of profits, or business interruption arising from the use, inability to use, or misuse of KeyNexo+.
 This limitation does NOT exclude or restrict any liability that cannot be excluded under applicable law (including, where non-excludable by statute, willful misconduct, gross negligence, personal injury, or non-waivable statutory consumer rights).
 
-8. THIRD-PARTY COMPONENTS AND OPEN-SOURCE LICENSES
-KeyNexo+ incorporates third-party libraries and redistributable dictionaries governed by their own open-source licenses (including Apache License 2.0, MIT License, and the Bouncy Castle License), documented in LICENSES-THIRD-PARTY.md and accompanying notices. This End User License Agreement governs use of the distributed KeyNexo+ application and does not restrict or supersede rights granted under those third-party open-source licenses or any applicable public source-repository license.
+8. THIRD-PARTY COMPONENTS, LICENSED DATASETS, AND SOURCE CODE
+KeyNexo+ incorporates third-party libraries and lexical datasets governed by their own licenses (including Apache License 2.0, MIT License, the Bouncy Castle License, and Creative Commons Attribution-ShareAlike 4.0 / CC BY-SA 4.0 for FrequencyWords-derived word-frequency datasets), documented in LICENSES-THIRD-PARTY.md and accompanying notices. This End User License Agreement governs use of the distributed KeyNexo+ application and does not restrict or supersede rights granted under CC BY-SA 4.0 or any other applicable third-party licenses. The original source code and branding developed for KeyNexo+ remain All Rights Reserved (Fredy Soto — Savage Studio) as stated in the repository LICENSE file and are not distributed under an OSI-approved open-source license.
 
 9. UPDATES AND MATERIAL REVISIONS
 Routine updates to KeyNexo+ preserve your prior acceptance of this Agreement. If a future release introduces materially revised terms, the application will prompt you for renewed affirmative acceptance before continuing.

@@ -51,6 +51,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\LICENSES-THIRD-PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\legal\EULA-ES.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\legal\EULA-EN.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\KeyNexo+ Windows Receiver"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"

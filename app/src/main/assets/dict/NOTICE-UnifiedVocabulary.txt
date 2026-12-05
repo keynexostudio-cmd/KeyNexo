@@ -1,20 +1,29 @@
-KeyNexo+ Unified Offline Vocabulary & Onomastic Attribution Notice (Phase D.5.3.9)
+KeyNexo+ Unified Offline Vocabulary & Onomastic Attribution Notice (v1.0.0)
+===========================================================================
 
-1. Base Frequency Lexicons (es_words.tsv.gz, en_words.tsv.gz):
-   - Source: Hermit Dave FrequencyWords (2016)
-   - License: MIT License (see LICENSE-FrequencyWords.txt)
+1. Adapted Frequency Lexicons (es_words.tsv, en_words.tsv) — CC BY-SA 4.0:
+   - Upstream Source: Hermit Dave FrequencyWords (2016),
+     https://github.com/hermitdave/FrequencyWords (derived from OpenSubtitles).
+   - Upstream Dataset License: Creative Commons Attribution-ShareAlike 4.0
+     International (CC BY-SA 4.0) — https://creativecommons.org/licenses/by-sa/4.0/
+     (Upstream repository code/scripts: MIT License; see LICENSE-FrequencyWords.txt.)
+   - Modifications by KeyNexo+ / Savage Studio (D.5.3.8 & D.5.3.9):
+     Curated accented Spanish vocabulary, ñ/ü forms, regular & irregular verb
+     conjugations, regional Latin American vocabulary, computing/3D/accessibility
+     terminology, and Spanish/English customer-support, shipping, billing, returns,
+     and tracking terms were added and normalized into es_words.tsv and en_words.tsv.
+   - Distribution License for Adapted Datasets: Because es_words.tsv and
+     en_words.tsv adapt CC BY-SA 4.0 word-frequency lists, these adapted dataset
+     files are distributed under CC BY-SA 4.0. KeyNexo+'s All Rights Reserved
+     source-code notice does NOT restrict rights granted under CC BY-SA 4.0
+     for these dataset files.
 
-2. KeyNexo+ Curated Spanish & English Unified Supplements (D.5.3.8 & D.5.3.9):
-   - Author: KeyNexo+ / Savage Studio (original project curation)
-   - Scope: Accented Spanish vocabulary, ñ/ü forms, regular & irregular verb conjugations,
-     regional Latin American vocabulary, computing/3D/accessibility terminology, and
-     Spanish/English customer-support, shipping, billing, returns, and tracking terms.
-   - License: Redistributable under the project MIT-compatible license.
-
-3. Latin American & US Common Given Names and Surnames (names_latam_us.tsv.gz):
-   - Source: Original curated compilation of widely used public given names and surnames
-     across Latin America, the Caribbean, Brazil, Hispanic communities in the US, and
-     general US census/public onomastics, including legitimate spelling variants and accents.
-   - Privacy: Contains ZERO private customer records, order numbers, addresses, or
-     proprietary third-party customer datasets.
-   - License: Public-domain onomastic facts / project MIT-compatible license.
+2. Independently Created Onomastic List (names_latam_us.tsv):
+   - Source: Independently compiled list of widely used public given names and
+     surnames across Latin America, the Caribbean, Brazil, Hispanic communities
+     in the US, and general US public onomastics, including legitimate spelling
+     variants and accents. Not derived from FrequencyWords.
+   - Privacy: Contains ZERO private customer records, order numbers, addresses,
+     or proprietary third-party customer datasets.
+   - Copyright: Compilation Copyright (c) 2026 Fredy Soto — Savage Studio.
+     All rights reserved (facts of common public names are not exclusively claimed).

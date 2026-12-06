@@ -2,10 +2,10 @@
 
 **Tu computador, a tu alcance.** / **Your computer, within reach.**
 
-Desarrollado por **Fredy Soto** bajo **Savage Studio** · **Versión estable `1.0.0`**  
+Desarrollado por **Fredy Soto** bajo **Savage Studio** · **Versión estable `1.0.1`**  
 **Gratis para siempre** — sin muros de pago, sin funciones bloqueadas y sin anuncios intrusivos.
 
-📥 **[Descargar KeyNexo+ v1.0.0 en GitHub Releases / Download from GitHub Releases](https://github.com/keynexostudio-cmd/KeyNexo/releases/latest)**
+📥 **[Descargar KeyNexo+ v1.0.1 en GitHub Releases / Download from GitHub Releases](https://github.com/keynexostudio-cmd/KeyNexo/releases/latest)**
 
 ---
 
@@ -51,7 +51,8 @@ Desarrollado por **Fredy Soto** bajo **Savage Studio** · **Versión estable `1.
 ### ¿Qué es KeyNexo+?
 **KeyNexo+** convierte tu teléfono Android en un teclado inteligente, trackpad de precisión y controlador de dictado por voz para Windows, diseñado con especial atención a la **accesibilidad para personas con movilidad reducida**, la productividad diaria con una sola mano y flujos creativos como diseño y modelado 3D.
 
-### Características principales (v1.0.0)
+### Características principales (v1.0.1)
+- **Modo zurdo (accesibilidad — Nuevo en v1.0.1):** Activable desde **Ajustes → Mouse → Modo zurdo** (desactivado por defecto en modo diestro, persistente entre reinicios). Mueve la franja vertical de scroll al borde izquierdo del trackpad e intercambia las funciones de clic de los botones izquierdo y derecho (el botón visual izquierdo envía clic derecho y el botón visual derecho envía clic izquierdo), **manteniendo intactas las etiquetas y posiciones originales de los botones** y el botón central sin cambios.
 - **Teclado inteligente offline y corrección manual:** Diccionario unificado ampliado (34,696 palabras en español, 18,053 en inglés y 1,483 nombres/apellidos de Latinoamérica y EE.UU.). Corrección ortográfica **estrictamente manual** con hasta 3 sugerencias legibles, detección fonética y de teclas vecinas QWERTY (incluyendo errores en la primera letra).
 - **Navegación de cursor estilo Gboard en la barra espaciadora:** Toque corto inserta espacio; arrastre horizontal mueve el cursor con parada inmediata en el centro y repetición controlada en los bordes izquierdo y derecho.
 - **Trackpad y controles de mouse accesibles:** Sensibilidad ajustable, inercia configurable, botones izquierdo/central/derecho con **bloqueo de arrastre** para operar sin mantener pulsado y rueda/flechas dedicadas.
@@ -73,11 +74,11 @@ Desarrollado por **Fredy Soto** bajo **Savage Studio** · **Versión estable `1.
 ### Descarga e instalación desde GitHub Releases
 Descarga los instaladores oficiales y el archivo `SHA256SUMS.txt` desde **[GitHub Releases](https://github.com/keynexostudio-cmd/KeyNexo/releases/latest)**:
 
-1. **Android (`KeyNexo-Android-v1.0.0.apk`):**
+1. **Android (`KeyNexo-Android-v1.0.1.apk`):**
    - Descarga el APK oficial firmado desde Releases.
    - Habilita temporalmente la instalación desde orígenes desconocidos para tu navegador o gestor de archivos.
-   - Instala **KeyNexo+** y acepta el Acuerdo de Licencia (EULA) en el primer inicio.
-2. **Windows — Opcional, solo para Wi-Fi / Anclaje USB (`KeyNexo-Windows-Setup-v1.0.0.exe`):**
+   - Instala o actualiza **KeyNexo+** directamente sobre v1.0.0 (sin necesidad de desinstalar; conserva tus preferencias y aceptación del EULA).
+2. **Windows — Opcional, solo para Wi-Fi / Anclaje USB (`KeyNexo-Windows-Setup-v1.0.0.exe` — compatible sin cambios con v1.0.1):**
    - Ejecuta `KeyNexo-Windows-Setup-v1.0.0.exe`.
    - Elige idioma (Español o Inglés), acepta el EULA y completa el asistente (no requiere reiniciar Windows).
    - Permite los puertos locales TCP `45678` y UDP `45679` en el Firewall de Windows si se solicita y empareja con el código de 3 dígitos.
@@ -102,7 +103,8 @@ Descarga los instaladores oficiales y el archivo `SHA256SUMS.txt` desde **[GitHu
 ### What is KeyNexo+?
 **KeyNexo+** turns your Android phone into an intelligent keyboard, precision trackpad, and voice-dictation controller for Windows, built with a focus on **accessibility for people with reduced mobility**, one-handed daily productivity, and creative workflows such as 3D design and modeling.
 
-### Key Features (v1.0.0)
+### Key Features (v1.0.1)
+- **Left-Handed Mode (Accessibility — New in v1.0.1):** Enable under **Settings → Mouse → Left-Handed Mode** (default OFF / right-handed, saved persistently). Moves the vertical scrolling strip to the left edge of the trackpad and swaps the click functions of the visual left and right mouse buttons (visual left button sends right click; visual right button sends left click) while **keeping original button labels and positions unchanged** and leaving the middle button unchanged.
 - **Offline Smart Keyboard & Manual Spelling Suggestions:** Expanded unified dictionary (34,696 Spanish words, 18,053 English words, and 1,483 LATAM/US names). **Strictly manual** spelling corrections with up to 3 readable suggestions, phonetic matching, and 2D QWERTY neighbor detection (including first-letter typos).
 - **Gboard-like Spacebar Cursor Navigation:** Short tap types a space; horizontal drag glides the cursor with immediate center stop and controlled left/right edge repeat.
 - **Accessible Trackpad & Mouse Controls:** Adjustable sensitivity, configurable inertia, left/middle/right mouse buttons with **drag-lock**, and dedicated scroll/arrow controls.
@@ -124,11 +126,11 @@ Descarga los instaladores oficiales y el archivo `SHA256SUMS.txt` desde **[GitHu
 ### Download & Installation via GitHub Releases
 Download official installers and `SHA256SUMS.txt` from **[GitHub Releases](https://github.com/keynexostudio-cmd/KeyNexo/releases/latest)**:
 
-1. **Android (`KeyNexo-Android-v1.0.0.apk`):**
+1. **Android (`KeyNexo-Android-v1.0.1.apk`):**
    - Download the signed release APK from Releases.
    - Allow installing unknown apps for your browser or file manager on Android.
-   - Install **KeyNexo+** and accept the End User License Agreement (EULA) on first launch.
-2. **Windows — Optional, Wi-Fi / USB Tethering only (`KeyNexo-Windows-Setup-v1.0.0.exe`):**
+   - Install or update **KeyNexo+** directly over v1.0.0 (no uninstall required; preserves preferences and EULA acceptance).
+2. **Windows — Optional, Wi-Fi / USB Tethering only (`KeyNexo-Windows-Setup-v1.0.0.exe` — fully compatible with v1.0.1 without changes):**
    - Run `KeyNexo-Windows-Setup-v1.0.0.exe`.
    - Select your language (Spanish or English), accept the EULA, and complete installation (no Windows restart required).
    - Allow local TCP `45678` and UDP `45679` in Windows Firewall if prompted, then pair using the 3-digit code.

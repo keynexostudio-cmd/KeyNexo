@@ -155,6 +155,7 @@ data class PointerMovementConfig(
     val doubleTapProtectionIntervalMs: Long = DEFAULT_DOUBLE_TAP_PROTECTION_INTERVAL_MS,
     val singleTouchHoldActivationMs: Long = DEFAULT_SINGLE_TOUCH_HOLD_ACTIVATION_MS,
     val navigationButtonsPosition: NavigationButtonsPosition = DEFAULT_NAVIGATION_BUTTONS_POSITION,
+    val leftHandedMode: Boolean = DEFAULT_LEFT_HANDED_MODE,
     val inertia: PointerInertiaConfig = PointerInertiaConfig()
 ) {
     companion object {
@@ -197,6 +198,9 @@ data class PointerMovementConfig(
         const val SINGLE_TOUCH_HOLD_ACTIVATION_STEP_MS = 10L
 
         val DEFAULT_NAVIGATION_BUTTONS_POSITION = NavigationButtonsPosition.TOP
+
+        // Fase D.5.5.0: Modo zurdo desactivado por defecto (modo diestro)
+        const val DEFAULT_LEFT_HANDED_MODE = false
     }
 }
 

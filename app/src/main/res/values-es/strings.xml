@@ -263,6 +263,8 @@
     <string name="mouse_tap_to_click_desc">Un toque rápido en el trackpad hace clic izquierdo; dos toques hacen doble clic.</string>
     <string name="mouse_tap_releases_label">Tocar el trackpad suelta los botones</string>
     <string name="mouse_tap_releases_desc">Aplica a los botones izquierdo, derecho y central bloqueados.</string>
+    <string name="mouse_left_handed_mode_label">Modo zurdo</string>
+    <string name="mouse_left_handed_mode_desc">Adapta el scroll y las funciones de los botones del mouse para usar la aplicación con la mano izquierda.</string>
 
     <string name="mouse_group_inertia">Inercia</string>
     <string name="mouse_inertia_enabled">Inercia: ACTIVADA</string>

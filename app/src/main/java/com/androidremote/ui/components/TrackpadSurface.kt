@@ -64,6 +64,8 @@ import com.androidremote.R
 import com.androidremote.data.transport.ConnectionChannel
 import com.androidremote.data.transport.ConnectionState
 import com.androidremote.data.transport.RemoteInputStatus
+import com.androidremote.domain.input.LeftHandedModePolicy
+import com.androidremote.domain.input.ScrollStripSide
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.model.HapticFeedbackConfig
 import com.androidremote.domain.model.MouseHoldState
@@ -109,6 +111,7 @@ fun TrackpadSurface(
     onScrollEnd: () -> Unit = {},
     scrollArrowCancelKey: Any? = Unit,
     navigationButtonsPosition: NavigationButtonsPosition = NavigationButtonsPosition.DEFAULT,
+    leftHandedMode: Boolean = false,
     onScrollArrowRepeatStart: () -> Unit = {},
     onScrollArrowRepeatTick: (scrollUp: Boolean) -> Unit = {},
     onScrollArrowRepeatEnd: () -> Unit = {},
@@ -134,9 +137,9 @@ fun TrackpadSurface(
         tapController.invalidatePending()
     }
 
-    val effectiveScrollCancelKey = Pair(scrollArrowCancelKey, navigationButtonsPosition)
+    val effectiveScrollCancelKey = Triple(scrollArrowCancelKey, navigationButtonsPosition, leftHandedMode)
 
-    LaunchedEffect(navigationButtonsPosition) {
+    LaunchedEffect(navigationButtonsPosition, leftHandedMode) {
         isTouchingScrollStrip = false
         isTouchingNavButton = false
         activeScrollArrowDirection = null
@@ -200,10 +203,116 @@ fun TrackpadSurface(
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
     }
 
+    val scrollStripSide = LeftHandedModePolicy.resolveScrollStripSide(leftHandedMode)
+
+    // Columna lateral de scroll vertical y navegación (42.dp fijos, sin reducir el ancho del trackpad):
+    // - Modo normal (diestro): borde DERECHO.
+    // - Modo zurdo (D.5.5.0): borde IZQUIERDO (mismo ancho, sensibilidad y dirección de scroll).
+    val renderNavigationButtons: @Composable () -> Unit = {
+        TrackpadNavigationButton(
+            isBack = true,
+            enabled = isConnected,
+            hapticConfig = hapticConfig,
+            cancelKey = effectiveScrollCancelKey,
+            onClick = onNavigateBack,
+            onTouchActiveChanged = { isTouchingNavButton = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp)
+        )
+        TrackpadNavigationButton(
+            isBack = false,
+            enabled = isConnected,
+            hapticConfig = hapticConfig,
+            cancelKey = effectiveScrollCancelKey,
+            onClick = onNavigateForward,
+            onTouchActiveChanged = { isTouchingNavButton = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp)
+        )
+    }
+
+    val renderScrollAndNavColumn: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .width(42.dp)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (navigationButtonsPosition == NavigationButtonsPosition.TOP) {
+                renderNavigationButtons()
+            }
+            ScrollArrowRepeatButton(
+                direction = ScrollArrowDirection.UP,
+                enabled = isConnected,
+                otherArrowActive = activeScrollArrowDirection == ScrollArrowDirection.DOWN,
+                hapticConfig = hapticConfig,
+                cancelKey = effectiveScrollCancelKey,
+                onShortTap = { onScrollStep(true) },
+                onRepeatStart = onScrollArrowRepeatStart,
+                onRepeatTick = { onScrollArrowRepeatTick(true) },
+                onRepeatEnd = onScrollArrowRepeatEnd,
+                onPressOwnershipChanged = { active ->
+                    if (active) {
+                        if (activeScrollArrowDirection == null) {
+                            activeScrollArrowDirection = ScrollArrowDirection.UP
+                        }
+                    } else if (activeScrollArrowDirection == ScrollArrowDirection.UP) {
+                        activeScrollArrowDirection = null
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+            )
+            VerticalScrollStrip(
+                isConnected = isConnected,
+                cancelKey = effectiveScrollCancelKey,
+                onScrollStart = onScrollStart,
+                onVerticalScroll = onVerticalScroll,
+                onScrollEnd = onScrollEnd,
+                onStripTouchChanged = { isTouchingScrollStrip = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+            ScrollArrowRepeatButton(
+                direction = ScrollArrowDirection.DOWN,
+                enabled = isConnected,
+                otherArrowActive = activeScrollArrowDirection == ScrollArrowDirection.UP,
+                hapticConfig = hapticConfig,
+                cancelKey = effectiveScrollCancelKey,
+                onShortTap = { onScrollStep(false) },
+                onRepeatStart = onScrollArrowRepeatStart,
+                onRepeatTick = { onScrollArrowRepeatTick(false) },
+                onRepeatEnd = onScrollArrowRepeatEnd,
+                onPressOwnershipChanged = { active ->
+                    if (active) {
+                        if (activeScrollArrowDirection == null) {
+                            activeScrollArrowDirection = ScrollArrowDirection.DOWN
+                        }
+                    } else if (activeScrollArrowDirection == ScrollArrowDirection.DOWN) {
+                        activeScrollArrowDirection = null
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+            )
+            if (navigationButtonsPosition == NavigationButtonsPosition.BOTTOM) {
+                renderNavigationButtons()
+            }
+        }
+    }
+
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        if (scrollStripSide == ScrollStripSide.LEFT) {
+            renderScrollAndNavColumn()
+        }
         Surface(
             modifier = Modifier
                 .weight(1f)
@@ -619,103 +728,8 @@ fun TrackpadSurface(
         }
     }
 
-        // Columna derecha (42.dp fijos, sin reducir el ancho del trackpad principal ni cambiar alturas):
-        // - TOP:    [0] Atrás (←), [1] Adelante (→), [2] Subir (↑), [3] Franja scroll, [4] Bajar (↓).
-        // - BOTTOM: [0] Subir (↑), [1] Franja scroll, [2] Bajar (↓), [3] Atrás (←), [4] Adelante (→).
-        val renderNavigationButtons: @Composable () -> Unit = {
-            TrackpadNavigationButton(
-                isBack = true,
-                enabled = isConnected,
-                hapticConfig = hapticConfig,
-                cancelKey = effectiveScrollCancelKey,
-                onClick = onNavigateBack,
-                onTouchActiveChanged = { isTouchingNavButton = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-            )
-            TrackpadNavigationButton(
-                isBack = false,
-                enabled = isConnected,
-                hapticConfig = hapticConfig,
-                cancelKey = effectiveScrollCancelKey,
-                onClick = onNavigateForward,
-                onTouchActiveChanged = { isTouchingNavButton = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .width(42.dp)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (navigationButtonsPosition == NavigationButtonsPosition.TOP) {
-                renderNavigationButtons()
-            }
-            ScrollArrowRepeatButton(
-                direction = ScrollArrowDirection.UP,
-                enabled = isConnected,
-                otherArrowActive = activeScrollArrowDirection == ScrollArrowDirection.DOWN,
-                hapticConfig = hapticConfig,
-                cancelKey = effectiveScrollCancelKey,
-                onShortTap = { onScrollStep(true) },
-                onRepeatStart = onScrollArrowRepeatStart,
-                onRepeatTick = { onScrollArrowRepeatTick(true) },
-                onRepeatEnd = onScrollArrowRepeatEnd,
-                onPressOwnershipChanged = { active ->
-                    if (active) {
-                        if (activeScrollArrowDirection == null) {
-                            activeScrollArrowDirection = ScrollArrowDirection.UP
-                        }
-                    } else if (activeScrollArrowDirection == ScrollArrowDirection.UP) {
-                        activeScrollArrowDirection = null
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-            )
-            VerticalScrollStrip(
-                isConnected = isConnected,
-                cancelKey = effectiveScrollCancelKey,
-                onScrollStart = onScrollStart,
-                onVerticalScroll = onVerticalScroll,
-                onScrollEnd = onScrollEnd,
-                onStripTouchChanged = { isTouchingScrollStrip = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
-            ScrollArrowRepeatButton(
-                direction = ScrollArrowDirection.DOWN,
-                enabled = isConnected,
-                otherArrowActive = activeScrollArrowDirection == ScrollArrowDirection.UP,
-                hapticConfig = hapticConfig,
-                cancelKey = effectiveScrollCancelKey,
-                onShortTap = { onScrollStep(false) },
-                onRepeatStart = onScrollArrowRepeatStart,
-                onRepeatTick = { onScrollArrowRepeatTick(false) },
-                onRepeatEnd = onScrollArrowRepeatEnd,
-                onPressOwnershipChanged = { active ->
-                    if (active) {
-                        if (activeScrollArrowDirection == null) {
-                            activeScrollArrowDirection = ScrollArrowDirection.DOWN
-                        }
-                    } else if (activeScrollArrowDirection == ScrollArrowDirection.DOWN) {
-                        activeScrollArrowDirection = null
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-            )
-            if (navigationButtonsPosition == NavigationButtonsPosition.BOTTOM) {
-                renderNavigationButtons()
-            }
+        if (scrollStripSide == ScrollStripSide.RIGHT) {
+            renderScrollAndNavColumn()
         }
     }
 }

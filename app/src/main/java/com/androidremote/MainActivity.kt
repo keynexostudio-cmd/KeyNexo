@@ -449,6 +449,7 @@ private fun AndroidRemoteRootScreen(
                 doubleTapProtectionIntervalMs = pointerConfig.doubleTapProtectionIntervalMs,
                 singleTouchHoldActivationMs = pointerConfig.singleTouchHoldActivationMs,
                 navigationButtonsPosition = pointerConfig.navigationButtonsPosition,
+                leftHandedMode = pointerConfig.leftHandedMode,
                 onNormalSingleTap = viewModel::onTrackpadNormalSingleTap,
                 onPersistentDragLock = viewModel::onTrackpadPersistentDragLock,
                 onButtonQuickTap = viewModel::onMouseButtonQuickTap,
@@ -921,6 +922,7 @@ private fun TrackpadWorkspaceView(
     doubleTapProtectionIntervalMs: Long,
     singleTouchHoldActivationMs: Long,
     navigationButtonsPosition: NavigationButtonsPosition,
+    leftHandedMode: Boolean,
     onNormalSingleTap: () -> Unit,
     onPersistentDragLock: () -> Unit,
     onButtonQuickTap: (MouseButton) -> Unit,
@@ -1057,6 +1059,7 @@ private fun TrackpadWorkspaceView(
                 onScrollEnd = onScrollEnd,
                 scrollArrowCancelKey = Triple(isWorkspaceSwapped, toolbarPosition, keyboardSize),
                 navigationButtonsPosition = navigationButtonsPosition,
+                leftHandedMode = leftHandedMode,
                 onScrollArrowRepeatStart = onScrollArrowRepeatStart,
                 onScrollArrowRepeatTick = onScrollArrowRepeatTick,
                 onScrollArrowRepeatEnd = onScrollArrowRepeatEnd,
@@ -1072,7 +1075,8 @@ private fun TrackpadWorkspaceView(
                 holdDurationMs = buttonHoldDurationMs,
                 onButtonQuickTap = onButtonQuickTap,
                 onButtonHoldLock = onButtonHoldLock,
-                hapticConfig = hapticConfig
+                hapticConfig = hapticConfig,
+                leftHandedMode = leftHandedMode
             )
         }
     }

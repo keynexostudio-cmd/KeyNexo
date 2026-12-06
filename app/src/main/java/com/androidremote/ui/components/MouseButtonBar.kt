@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.androidremote.R
+import com.androidremote.domain.input.LeftHandedModePolicy
 import com.androidremote.domain.model.HapticFeedbackConfig
 import com.androidremote.domain.model.MouseButton
 import com.androidremote.domain.model.MouseHoldState
@@ -70,8 +71,27 @@ fun MouseButtonBar(
     onButtonQuickTap: (MouseButton) -> Unit,
     onButtonHoldLock: (MouseButton) -> Unit,
     hapticConfig: HapticFeedbackConfig = HapticFeedbackConfig(),
+    leftHandedMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    // Las posiciones y etiquetas visuales (IZQUIERDO / CENTRAL / DERECHO) nunca cambian.
+    // Solo el estado visual de candado sigue al botón lógico que corresponde a cada botón visible.
+    val isVisualLeftLocked = LeftHandedModePolicy.isVisualMouseButtonLocked(
+        visualButton = MouseButton.LEFT,
+        holdState = mouseHoldState,
+        leftHandedMode = leftHandedMode
+    )
+    val isVisualMiddleLocked = LeftHandedModePolicy.isVisualMouseButtonLocked(
+        visualButton = MouseButton.MIDDLE,
+        holdState = mouseHoldState,
+        leftHandedMode = leftHandedMode
+    )
+    val isVisualRightLocked = LeftHandedModePolicy.isVisualMouseButtonLocked(
+        visualButton = MouseButton.RIGHT,
+        holdState = mouseHoldState,
+        leftHandedMode = leftHandedMode
+    )
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -81,10 +101,10 @@ fun MouseButtonBar(
         HoldableMouseButton(
             button = MouseButton.LEFT,
             contentDescriptionText = stringResource(
-                if (mouseHoldState.isLeftButtonLocked) R.string.cd_mouse_left_locked else R.string.cd_mouse_left
+                if (isVisualLeftLocked) R.string.cd_mouse_left_locked else R.string.cd_mouse_left
             ),
-            isLocked = mouseHoldState.isLeftButtonLocked,
-            enabled = isConnected || mouseHoldState.isLeftButtonLocked,
+            isLocked = isVisualLeftLocked,
+            enabled = isConnected || isVisualLeftLocked,
             holdDurationMs = holdDurationMs,
             hapticConfig = hapticConfig,
             unlockedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -95,9 +115,9 @@ fun MouseButtonBar(
         ) { contentColor ->
             SideMouseButtonContent(
                 label = stringResource(
-                    if (mouseHoldState.isLeftButtonLocked) R.string.mouse_left_locked else R.string.mouse_left
+                    if (isVisualLeftLocked) R.string.mouse_left_locked else R.string.mouse_left
                 ),
-                isLocked = mouseHoldState.isLeftButtonLocked,
+                isLocked = isVisualLeftLocked,
                 contentColor = contentColor
             )
         }
@@ -105,10 +125,10 @@ fun MouseButtonBar(
         HoldableMouseButton(
             button = MouseButton.MIDDLE,
             contentDescriptionText = stringResource(
-                if (mouseHoldState.isMiddleButtonHeld) R.string.cd_mouse_middle_locked else R.string.cd_mouse_middle
+                if (isVisualMiddleLocked) R.string.cd_mouse_middle_locked else R.string.cd_mouse_middle
             ),
-            isLocked = mouseHoldState.isMiddleButtonHeld,
-            enabled = isConnected || mouseHoldState.isMiddleButtonHeld,
+            isLocked = isVisualMiddleLocked,
+            enabled = isConnected || isVisualMiddleLocked,
             holdDurationMs = holdDurationMs,
             hapticConfig = hapticConfig,
             unlockedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -119,7 +139,7 @@ fun MouseButtonBar(
         ) { contentColor ->
             MiddleMouseWheelIcon(
                 color = contentColor,
-                isLocked = mouseHoldState.isMiddleButtonHeld,
+                isLocked = isVisualMiddleLocked,
                 modifier = Modifier.size(28.dp)
             )
         }
@@ -127,10 +147,10 @@ fun MouseButtonBar(
         HoldableMouseButton(
             button = MouseButton.RIGHT,
             contentDescriptionText = stringResource(
-                if (mouseHoldState.isRightButtonLocked) R.string.cd_mouse_right_locked else R.string.cd_mouse_right
+                if (isVisualRightLocked) R.string.cd_mouse_right_locked else R.string.cd_mouse_right
             ),
-            isLocked = mouseHoldState.isRightButtonLocked,
-            enabled = isConnected || mouseHoldState.isRightButtonLocked,
+            isLocked = isVisualRightLocked,
+            enabled = isConnected || isVisualRightLocked,
             holdDurationMs = holdDurationMs,
             hapticConfig = hapticConfig,
             unlockedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -141,9 +161,9 @@ fun MouseButtonBar(
         ) { contentColor ->
             SideMouseButtonContent(
                 label = stringResource(
-                    if (mouseHoldState.isRightButtonLocked) R.string.mouse_right_locked else R.string.mouse_right
+                    if (isVisualRightLocked) R.string.mouse_right_locked else R.string.mouse_right
                 ),
-                isLocked = mouseHoldState.isRightButtonLocked,
+                isLocked = isVisualRightLocked,
                 contentColor = contentColor
             )
         }

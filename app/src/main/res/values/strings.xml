@@ -263,6 +263,8 @@
     <string name="mouse_tap_to_click_desc">A quick tap on the trackpad performs a left click; two taps double-click.</string>
     <string name="mouse_tap_releases_label">Trackpad Tap Releases Buttons</string>
     <string name="mouse_tap_releases_desc">Applies to locked left, right, and middle buttons.</string>
+    <string name="mouse_left_handed_mode_label">Left-Handed Mode</string>
+    <string name="mouse_left_handed_mode_desc">Adjusts scrolling and mouse button functions for left-handed use.</string>
 
     <string name="mouse_group_inertia">Inertia</string>
     <string name="mouse_inertia_enabled">Inertia: ENABLED</string>

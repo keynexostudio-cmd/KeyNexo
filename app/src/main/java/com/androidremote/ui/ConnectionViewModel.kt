@@ -69,6 +69,7 @@ import com.androidremote.domain.input.ConstantSpeedTestConfig
 import com.androidremote.domain.input.FunctionKeysController
 import com.androidremote.domain.input.MovementSuppressionReason
 import com.androidremote.domain.input.PointerMovementProcessor
+import com.androidremote.domain.input.LeftHandedModePolicy
 import com.androidremote.domain.input.TrackpadTapGestureController
 import com.androidremote.domain.keyboard.AdaptiveTouchConfig
 import com.androidremote.domain.keyboard.AdaptiveTouchOffsetModel
@@ -3044,8 +3045,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      *   el clic normal (CLICK) del botón tocado.
      * - Si ningún botón está bloqueado, realiza un clic normal (CLICK = presionar y soltar).
      */
-    fun onMouseButtonQuickTap(targetButton: MouseButton) {
+    fun onMouseButtonQuickTap(visualButton: MouseButton) {
         invalidateTypingPredictionContext()
+        val targetButton = LeftHandedModePolicy.mapVisualMouseButton(
+            visualButton = visualButton,
+            leftHandedMode = _pointerConfig.value.leftHandedMode
+        )
         val current = _mouseHoldState.value
         val isTargetLocked = when (targetButton) {
             MouseButton.LEFT -> current.isLeftButtonLocked
@@ -3107,10 +3112,14 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
      * Activa el modo persistente (DOWN) garantizando exclusividad mutua: si otro botón estaba
      * bloqueado, lo libera primero mediante [releaseHeldMouseButtons] antes de bloquear el nuevo.
      */
-    fun onMouseButtonHoldLock(targetButton: MouseButton) {
+    fun onMouseButtonHoldLock(visualButton: MouseButton) {
         val transport = transportRef.value ?: return
         if (_connectionState.value !is ConnectionState.Connected) return
 
+        val targetButton = LeftHandedModePolicy.mapVisualMouseButton(
+            visualButton = visualButton,
+            leftHandedMode = _pointerConfig.value.leftHandedMode
+        )
         val current = _mouseHoldState.value
         val isTargetAlreadyLocked = when (targetButton) {
             MouseButton.LEFT -> current.isLeftButtonLocked
@@ -3551,6 +3560,15 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         applyAndSavePointerConfig(_pointerConfig.value.copy(navigationButtonsPosition = position))
     }
 
+    fun updateLeftHandedMode(enabled: Boolean) {
+        if (_pointerConfig.value.leftHandedMode == enabled) return
+        // Reconciliación segura: soltar cualquier botón lógico retenido antes de cambiar el mapeo
+        // para garantizar cero estados atascados en Windows / Bluetooth HID / ESP32-S3 USB HID.
+        releaseHeldMouseButtons()
+        transportRef.value?.discardPendingScrollBatch()
+        applyAndSavePointerConfig(_pointerConfig.value.copy(leftHandedMode = enabled))
+    }
+
     fun updateTapToClickEnabled(enabled: Boolean) {
         applyAndSavePointerConfig(_pointerConfig.value.copy(tapToClickEnabled = enabled))
     }
@@ -3637,6 +3655,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             .putLong(KEY_DOUBLE_TAP_PROTECTION_INTERVAL_MS, newConfig.doubleTapProtectionIntervalMs)
             .putLong(KEY_SINGLE_TOUCH_HOLD_ACTIVATION_MS, newConfig.singleTouchHoldActivationMs)
             .putString(KEY_NAVIGATION_BUTTONS_POSITION, newConfig.navigationButtonsPosition.prefValue)
+            .putBoolean(KEY_LEFT_HANDED_MODE, newConfig.leftHandedMode)
 
         if (channel == ConnectionChannel.BLUETOOTH) {
             editor
@@ -3789,6 +3808,11 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             }
         )
 
+        val leftHandedMode = prefs.getBoolean(
+            KEY_LEFT_HANDED_MODE,
+            PointerMovementConfig.DEFAULT_LEFT_HANDED_MODE
+        )
+
         val inertiaEnabled = prefs.getBoolean(
             KEY_INERTIA_ENABLED,
             PointerInertiaConfig.DEFAULT_INERTIA_ENABLED
@@ -3823,6 +3847,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             doubleTapProtectionIntervalMs = doubleTapProtectionIntervalMs,
             singleTouchHoldActivationMs = singleTouchHoldActivationMs,
             navigationButtonsPosition = navigationButtonsPosition,
+            leftHandedMode = leftHandedMode,
             inertia = PointerInertiaConfig(
                 isEnabled = inertiaEnabled,
                 impulseIntensity = inertiaIntensity,
@@ -4213,6 +4238,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_DICTATION_NETWORK_CONSENT = "voice_dictation_network_consent"
         private const val KEY_SPACEBAR_CARET_ENABLED = "keyboard_spacebar_caret_enabled"
         private const val KEY_SPACEBAR_CARET_SENSITIVITY = "keyboard_spacebar_caret_sensitivity"
+        private const val KEY_LEFT_HANDED_MODE = "pointer_left_handed_mode"
 
         private const val INERTIA_FRAME_INTERVAL_MS = 8L
         private const val INERTIA_FRAME_INTERVAL_NS = 8_000_000L

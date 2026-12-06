@@ -289,6 +289,12 @@ fun MouseTrackpadSettingsSection(
 
         SettingsGroupCard(title = stringResource(R.string.mouse_group_clicks)) {
             SettingToggleRow(
+                label = stringResource(R.string.mouse_left_handed_mode_label),
+                description = stringResource(R.string.mouse_left_handed_mode_desc),
+                checked = config.leftHandedMode,
+                onCheckedChange = viewModel::updateLeftHandedMode
+            )
+            SettingToggleRow(
                 label = stringResource(R.string.mouse_tap_to_click_label),
                 description = stringResource(R.string.mouse_tap_to_click_desc),
                 checked = config.tapToClickEnabled,
